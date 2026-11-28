@@ -203,6 +203,18 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
 
+## Running low, costs and drying
+
+- **Low filament warning:** when Orca reports a print that needs more than the loaded spool has left, a warning
+  appears at the top of the app (e.g. "T2 has 40 g left, but Vase needs 65 g").
+- **Cost per print:** add a price on the filament (Filaments page) or on a spool, and every print shows what its
+  filament cost; spools show the total so far.
+- **Drying:** each spool shows how long since it was opened or last dried, and when it's due again (PLA 30 days,
+  PETG 14, TPU 7, nylon 3…), with the drying temperature and time for its material. Click **Dried** to log a dry and
+  restart the countdown.
+- **Running low:** the Spools page lists filaments with under 150 g (or 20% of a spool) left and no full spool
+  waiting, with a **Buy more** link from the filament's store page.
+
 ## Backups
 
 **Orca & backup** tab:

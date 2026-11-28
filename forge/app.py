@@ -1370,22 +1370,33 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     @app.get("/api/orca/live")
     def orca_live():
         r = orca_sync()
-        return {**r, "changed": r["changed"] if time.time() - r["at"] < 5 else []}
+        n = db.one("SELECT COUNT(*) AS n FROM alerts WHERE seen = 0")["n"]
+        return {**r, "changed": r["changed"] if time.time() - r["at"] < 5 else [], "alerts": n}
 
     # ---------------------------------------------------------------- spools
     def spool_view(sp: dict) -> dict:
         prof = db.one("SELECT id, name, material, settings FROM profiles WHERE id = ?", (sp["profile_id"],)) \
             if sp.get("profile_id") else None
-        fil = db.one("SELECT id, brand, name, colour_name, colour_hex FROM filaments WHERE id = ?", (sp["filament_id"],)) \
-            if sp.get("filament_id") else None
+        fil = db.one("SELECT id, brand, name, colour_name, colour_hex, price, currency, weight_g, url, material "
+                     "FROM filaments WHERE id = ?", (sp["filament_id"],)) if sp.get("filament_id") else None
         where = [{"printer_id": pr["id"], "printer": pr["name"], "toolhead": int(n)}
                  for pr in db.all("SELECT * FROM printers ORDER BY id")
                  for n, v in (pr["data"].get("loaded") or {}).items() if v and v.get("spool_id") == sp["id"]]
         used = db.one("SELECT COALESCE(SUM(counted_g), 0) AS g, COUNT(*) AS n FROM usage WHERE spool_id = ? AND kind = 'print'",
                       (sp["id"],))
         name = prof["name"].split(" @")[0] if prof else (f"{fil['brand'] or ''} {fil['name']}".strip() if fil else "Spool")
+        material = (prof["material"] if prof else None) or (fil or {}).get("material")
+        last_dry = db.one("SELECT * FROM dry_log WHERE spool_id = ? ORDER BY id DESC LIMIT 1", (sp["id"],))
+        ppg = spools.price_per_g(sp, fil)
         return {**sp, **spools.spool_status(sp), "name": name, "label": f"{name} #{sp['number']}",
-                "material": prof["material"] if prof else None,
+                "material": material,
+                "price_per_g": round(ppg, 5) if ppg is not None else None,
+                "currency": (fil or {}).get("currency") or "",
+                "store_url": (fil or {}).get("url"),
+                "printed_cost": round(used["g"] * ppg, 2) if ppg is not None else None,
+                "last_dried": last_dry,
+                "dry": {**spools.dry_status(material, sp.get("opened"), (last_dry or {}).get("created"), time.time()),
+                        "how": materials.material_info(material or "").get("dry")},
                 "colour": (prof["settings"].get("default_filament_colour") if prof else None) or (fil or {}).get("colour_hex"),
                 "loaded_in": where, "printed_g": round(used["g"], 1), "prints": used["n"]}
 
@@ -1413,6 +1424,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         net_g: float | None = 1000
         tare_g: float | None = None
         remaining_g: float | None = None
+        price: float | None = None
         count: int = 1
         notes: str | None = None
 
@@ -1433,7 +1445,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 "profile_id": body.profile_id, "filament_id": fid, "number": top + i + 1,
                 "net_g": body.net_g, "tare_g": body.tare_g,
                 "remaining_g": body.remaining_g if body.remaining_g is not None else body.net_g,
-                "notes": body.notes}))
+                "price": body.price, "notes": body.notes,
+                # a spool that's already partly used has been opened
+                "opened": time.time() if body.remaining_g is not None and body.net_g and body.remaining_g < body.net_g else None}))
         return [spool_view(get_spool(i)) for i in made]
 
     class SpoolEdit(BaseModel):
@@ -1443,6 +1457,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         remaining_g: float | None = None
         status: str | None = None
         notes: str | None = None
+        price: float | None = None
+        opened: float | None = None
 
     @app.put("/api/spools/{sid}")
     def edit_spool(sid: int, body: SpoolEdit):
@@ -1530,13 +1546,72 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 db.update("printers", pr["id"], {"data": pr["data"]})
         return {"ok": True}
 
+    class DryIn(BaseModel):
+        temp_c: float | None = None
+        hours: float | None = None
+        notes: str | None = None
+
+    @app.post("/api/spools/{sid}/dry")
+    def dry_spool(sid: int, body: DryIn):
+        """You dried this spool: the re-dry countdown starts again."""
+        get_spool(sid)
+        db.insert("dry_log", {"spool_id": sid, "temp_c": body.temp_c, "hours": body.hours, "notes": body.notes})
+        return spool_view(get_spool(sid))
+
+    @app.get("/api/spools/{sid}/dry")
+    def dry_history(sid: int):
+        get_spool(sid)
+        return db.all("SELECT * FROM dry_log WHERE spool_id = ? ORDER BY id DESC", (sid,))
+
+    @app.get("/api/restock")
+    def restock(threshold_g: float = 150):
+        """Filaments running low: what's left across their open spools is under the threshold
+        (or under 20% of a spool), and there's no full spool waiting."""
+        groups: dict = {}
+        for sp in db.all("SELECT * FROM spools WHERE status = 'active'"):
+            key = ("p", sp["profile_id"]) if sp["profile_id"] else ("f", sp["filament_id"])
+            groups.setdefault(key, []).append(sp)
+        out = []
+        for key, sps in groups.items():
+            views = [spool_view(x) for x in sps]
+            left = sum(x["remaining_g"] or 0 for x in sps)
+            full = [x for x in sps if x["net_g"] and x["remaining_g"] is not None and x["remaining_g"] >= x["net_g"] - 0.5
+                    and not x.get("opened")]
+            net = max((x["net_g"] or 0) for x in sps) or 1000
+            if full or (left >= threshold_g and left >= 0.2 * net):
+                continue
+            v = views[0]
+            out.append({"name": v["name"], "material": v["material"], "colour": v["colour"], "left_g": round(left, 1),
+                        "spools": [x["label"] for x in views], "store_url": v["store_url"],
+                        "price_per_g": v["price_per_g"], "currency": v["currency"],
+                        "profile_id": sps[0]["profile_id"], "filament_id": sps[0]["filament_id"]})
+        out.sort(key=lambda x: x["left_g"])
+        return out
+
+    # ---------------------------------------------------------------- alerts
+    def alert(kind: str, message: str, data: dict | None = None) -> None:
+        db.insert("alerts", {"kind": kind, "message": message, "data": data or {}})
+
+    @app.get("/api/alerts")
+    def list_alerts(include_seen: bool = False):
+        sql = "SELECT * FROM alerts" + ("" if include_seen else " WHERE seen = 0") + " ORDER BY id DESC LIMIT 50"
+        return db.all(sql)
+
+    @app.post("/api/alerts/{aid}/seen")
+    def alert_seen(aid: int):
+        db.update("alerts", aid, {"seen": 1})
+        return {"ok": True}
+
     # ------------------------------------------------------- usage from Orca
     def take(spool_id: int | None, grams: float) -> None:
         if spool_id and grams:
             sp = db.one("SELECT * FROM spools WHERE id = ?", (spool_id,))
             if sp and sp["remaining_g"] is not None:
                 left = round(sp["remaining_g"] - grams, 2)
-                db.update("spools", spool_id, {"remaining_g": max(0.0, left)})
+                vals = {"remaining_g": max(0.0, left)}
+                if grams > 0 and not sp.get("opened"):
+                    vals["opened"] = time.time()
+                db.update("spools", spool_id, vals)
 
     def pick_spool(profile_id: int | None, loaded: dict | None) -> int | None:
         if loaded and loaded.get("spool_id") and db.one("SELECT id FROM spools WHERE id = ?", (loaded["spool_id"],)):
@@ -1583,6 +1658,12 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 loaded = None  # the G-code says another filament is in that slot
             grams = float(s.get("grams") or 0)
             sid = pick_spool(pid, loaded)
+            sp = db.one("SELECT * FROM spools WHERE id = ?", (sid,)) if sid else None
+            if sp and sp["remaining_g"] is not None and sp["remaining_g"] < grams:
+                label = spool_view(sp)["label"]
+                alert("low", f"T{n}: {label} has {sp['remaining_g']:.0f} g left, but {job} needs {grams:.0f} g. "
+                             "Swap in a fuller spool before printing.",
+                      {"spool_id": sid, "slot": n, "needs_g": grams, "left_g": sp["remaining_g"], "job": job})
             uid = db.insert("usage", {"spool_id": sid, "profile_id": pid, "printer_id": (pr or {}).get("id"),
                                       "slot": n, "kind": "print", "job": job, "grams": grams, "counted_g": grams,
                                       "data": {"preset": s.get("preset"), "sig": sig, "colour": s.get("colour")}})
@@ -1599,7 +1680,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def usage_view(r: dict) -> dict:
         sp = db.one("SELECT * FROM spools WHERE id = ?", (r["spool_id"],)) if r.get("spool_id") else None
         prof = db.one("SELECT name FROM profiles WHERE id = ?", (r["profile_id"],)) if r.get("profile_id") else None
-        return {**r, "spool": spool_view(sp)["label"] if sp else None,
+        v = spool_view(sp) if sp else None
+        ppg = (v or {}).get("price_per_g")
+        return {**r, "spool": v["label"] if v else None,
+                "cost": round(r["counted_g"] * ppg, 2) if ppg is not None else None,
+                "currency": (v or {}).get("currency") or "",
                 "filament": prof["name"].split(" @")[0] if prof else (r["data"] or {}).get("preset")}
 
     @app.get("/api/usage")

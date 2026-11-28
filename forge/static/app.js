@@ -1343,6 +1343,7 @@ async function spoolForm(sp, after) {
       <div><label>Filament on a full spool (g)</label><input name="net_g" type="text" inputmode="decimal" value="${esc(sp.net_g ?? 1000)}"></div>
       <div><label>Empty spool weight (g)</label><input name="tare_g" type="text" inputmode="decimal" value="${esc(sp.tare_g ?? "")}" placeholder="e.g. 180"></div>
       <div><label>Left now (g)</label><input name="remaining_g" type="text" inputmode="decimal" value="${esc(sp.remaining_g ?? "")}" placeholder="full"></div>
+      <div><label>Price paid for this spool</label><input name="price" type="text" inputmode="decimal" value="${esc(sp.price ?? "")}" placeholder="from the filament log"></div>
     </div>
     <p class="small muted">The empty spool weight lets you weigh the spool on a kitchen scale to see what's really left.
       Weigh an empty spool of the same brand, or check the maker's site (cardboard spools are often 120–180 g, plastic 180–250 g).</p>
@@ -1350,7 +1351,7 @@ async function spoolForm(sp, after) {
     <div class="actions"><button class="primary" value="save">${edit ? "Save" : "Add"}</button><button value="cancel" formnovalidate>Cancel</button></div>`,
   async (fd) => {
     const num = (k) => { const v = String(fd.get(k) ?? "").trim().replace(",", "."); return v === "" ? null : Number(v); };
-    const body = { net_g: num("net_g"), tare_g: num("tare_g"), remaining_g: num("remaining_g"), notes: fd.get("notes") };
+    const body = { net_g: num("net_g"), tare_g: num("tare_g"), remaining_g: num("remaining_g"), price: num("price"), notes: fd.get("notes") };
     if (edit) {
       body.number = num("number");
       await api(`/api/spools/${sp.id}`, { method: "PUT", json: body });
@@ -1394,11 +1395,40 @@ function weighDialog(sp) {
   });
 }
 
+const money = (v, cur) => `${cur && cur.length === 1 ? cur : ""}${Number(v).toFixed(2)}${cur && cur.length > 1 ? " " + cur : ""}`;
+
+function dryLine(sp) {
+  const d = sp.dry;
+  if (d.days == null) return `Not opened yet · re-dry every ${d.every_days} days once open`;
+  const since = `${Math.floor(d.days)} day${Math.floor(d.days) === 1 ? "" : "s"} since ${d.from === "dried" ? "drying" : "opening"}`;
+  return d.due ? `⚠ Time to dry: ${since} (${esc(sp.material || "this material")} every ${d.every_days})${d.how ? ` · ${esc(d.how)}` : ""}`
+    : `${since} · dry again in ${Math.ceil(d.every_days - d.days)} days`;
+}
+
+function dryDialog(sp) {
+  const m = /(\d+)\s*-?\s*(\d+)?\s*°C.*?(\d+)\s*-?\s*(\d+)?\s*h/.exec(sp.dry.how || "");
+  openDialog(`<h2>Dried ${esc(sp.label)}</h2>
+    <p class="muted">${sp.dry.how ? `For ${esc(sp.material || "this")}: ${esc(sp.dry.how)}.` : ""} Saving this restarts the re-dry countdown
+      (every ${sp.dry.every_days} days for ${esc(sp.material || "this material")}).</p>
+    <div class="row"><div><label>Temperature (°C)</label><input name="temp" type="text" inputmode="decimal" value="${m ? esc(m[2] || m[1]) : ""}"></div>
+      <div><label>Hours</label><input name="hours" type="text" inputmode="decimal" value="${m ? esc(m[4] || m[3]) : ""}"></div></div>
+    <div><label>Notes</label><input name="notes" placeholder="e.g. food dehydrator, 12% humidity after"></div>
+    ${sp.last_dried ? `<p class="small muted">Last dried ${fmtDate(sp.last_dried.created)}${sp.last_dried.hours ? `: ${sp.last_dried.hours} h at ${sp.last_dried.temp_c} °C` : ""}.</p>` : ""}
+    <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const n = (v) => (String(v ?? "").trim() === "" ? null : Number(String(v).replace(",", ".")));
+    await api(`/api/spools/${sp.id}/dry`, { json: { temp_c: n(fd.get("temp")), hours: n(fd.get("hours")), notes: fd.get("notes") } });
+    toast("Saved: re-dry countdown restarted");
+    renderSpools();
+  });
+}
+
 const USE_STATUS = { counted: "Counted", not_printed: "Didn't print", failed: "Failed" };
 
 async function renderSpools() {
   const all = $("#spool-all").checked;
-  const [list, use, hook] = await Promise.all([api(`/api/spools?include_done=${all}`), api("/api/usage?limit=30"), api("/api/usage/hook")]);
+  const [list, use, hook, restock] = await Promise.all([api(`/api/spools?include_done=${all}`), api("/api/usage?limit=30"),
+    api("/api/usage/hook"), api("/api/restock")]);
   state.spools = list;
   const groups = {};
   list.forEach((sp) => (groups[sp.name] ||= []).push(sp));
@@ -1409,14 +1439,24 @@ async function renderSpools() {
           ${sp.status !== "active" ? `<span class="tag">${esc(sp.status)}</span>` : ""}</div>
         <div class="small muted">${esc(sp.material || "")}${sp.loaded_in.length ? ` · in ${sp.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}` : ""}</div>
         <div style="margin:8px 0">${spoolBar(sp)}</div>
-        <div class="small muted">${sp.prints ? `${sp.prints} print${sp.prints > 1 ? "s" : ""}, ${sp.printed_g} g` : "No prints counted yet"}${sp.notes ? ` · ${esc(sp.notes)}` : ""}</div>
+        <div class="small muted">${sp.prints ? `${sp.prints} print${sp.prints > 1 ? "s" : ""}, ${sp.printed_g} g${sp.printed_cost != null ? ` (${money(sp.printed_cost, sp.currency)})` : ""}` : "No prints counted yet"}${sp.notes ? ` · ${esc(sp.notes)}` : ""}</div>
+        <div class="small ${sp.dry.due ? "dry-due" : "muted"}">${dryLine(sp)}</div>
         <div class="actions">
           <button type="button" data-spool="weigh" data-id="${sp.id}">Weigh</button>
+          <button type="button" data-spool="dry" data-id="${sp.id}">Dried</button>
           <button type="button" data-spool="edit" data-id="${sp.id}">Edit</button>
           ${sp.status === "active" ? `<button type="button" data-spool="empty" data-id="${sp.id}">Used up</button>`
             : `<button type="button" data-spool="active" data-id="${sp.id}">Back in use</button>`}
           <button type="button" class="danger" data-spool="del" data-id="${sp.id}">Delete</button>
         </div></div>`).join("")).join("") || `<div class="empty">No spools yet. Add one with <b>+ Add spool</b>, or pick a spool when you scan a swatch.</div>`}</div>
+
+    ${restock.length ? `<h2>Running low</h2><div class="card"><table class="settings">${restock.map((r) => `<tr>
+        <td><span class="swatch" style="background:${esc(r.colour || "#ccc")}"></span> <b>${esc(r.name)}</b>
+          <div class="small muted">${esc(r.spools.join(", "))}</div></td>
+        <td class="nowrap"><b>${Math.round(r.left_g)} g</b> left</td>
+        <td>${r.store_url ? `<a href="${esc(r.store_url)}" target="_blank" rel="noopener noreferrer">Buy more</a>` : `<span class="small muted">no store link (add it on the filament)</span>`}
+          ${r.price_per_g != null ? `<div class="small muted">last paid ${money(r.price_per_g * 1000, r.currency)}/kg</div>` : ""}</td></tr>`).join("")}</table>
+      <p class="small muted" style="margin-bottom:0">Filaments with under 150 g (or 20% of a spool) left and no full spool waiting.</p></div>` : ""}
 
     <h2>Recent prints</h2>
     <div class="card">
@@ -1425,12 +1465,16 @@ async function renderSpools() {
         <td>${esc(u.filament || "?")}<div class="small">
           <select data-use-spool="${u.id}"><option value="">no spool</option>${list.filter((sp) => !u.profile_id || sp.profile_id === u.profile_id || sp.id === u.spool_id).map((sp) =>
             `<option value="${sp.id}" ${sp.id === u.spool_id ? "selected" : ""}>${esc(sp.label)}</option>`).join("")}</select></div></td>
-        <td class="nowrap"><b>${u.counted_g.toFixed(1)} g</b>${u.counted_g !== u.grams ? `<div class="small muted">of ${u.grams.toFixed(1)} g</div>` : ""}</td>
+        <td class="nowrap"><b>${u.counted_g.toFixed(1)} g</b>${u.counted_g !== u.grams ? `<div class="small muted">of ${u.grams.toFixed(1)} g</div>` : ""}
+          ${u.cost != null ? `<div class="small">${money(u.cost, u.currency)}</div>` : ""}</td>
         <td class="nowrap small">${esc(USE_STATUS[u.status])}${u.status === "failed" ? ` at ${esc(u.data.percent)}%` : ""}<div>
           ${u.status !== "not_printed" ? `<button type="button" class="link small" data-use="not_printed" data-id="${u.id}">didn't print</button>` : ""}
           ${u.status !== "failed" ? `<button type="button" class="link small" data-use="failed" data-id="${u.id}">failed part way</button>` : ""}
           ${u.status !== "counted" ? `<button type="button" class="link small" data-use="counted" data-id="${u.id}">printed fully</button>` : ""}</div></td>
-      </tr>`).join("")}</table>` : `<p class="small muted" style="margin:0">No prints counted yet. Set up the Orca hook below, then slice and export or send a print.</p>`}
+      </tr>`).join("")}</table>
+      ${(() => { const c = use.filter((u) => u.cost != null && u.status !== "not_printed"); return c.length
+        ? `<p class="small muted" style="margin-bottom:0">${c.length === 1 ? "This print" : `These ${c.length} prints`}: <b>${money(c.reduce((a, u) => a + u.cost, 0), c[0].currency)}</b> of filament.</p>`
+        : `<p class="small muted" style="margin-bottom:0">Add a price on the filament (or the spool) to see what each print costs.</p>`; })()}` : `<p class="small muted" style="margin:0">No prints counted yet. Set up the Orca hook below, then slice and export or send a print.</p>`}
     </div>
 
     <h2>Count prints from Orca automatically</h2>
@@ -1453,6 +1497,7 @@ async function renderSpools() {
     const sp = list.find((x) => x.id == b.dataset.id), act = b.dataset.spool;
     if (act === "weigh") return weighDialog(sp);
     if (act === "edit") return spoolForm(sp);
+    if (act === "dry") return dryDialog(sp);
     if (act === "del") { if (!confirm(`Delete ${sp.label}? Its print history stays.`)) return; await api(`/api/spools/${sp.id}`, { method: "DELETE" }); }
     if (act === "empty" || act === "active") await api(`/api/spools/${sp.id}`, { method: "PUT", json: { status: act } });
     renderSpools();
@@ -1494,6 +1539,7 @@ async function followOrca() {
   if (document.visibilityState !== "visible") return;
   try {
     const r = await api("/api/orca/live");
+    if (r.alerts !== state.alertCount) { state.alertCount = r.alerts; showAlerts(); }
     if (!r.changed?.length) return;
     const view = localStorage.getItem("ff-view");
     if ($("#dlg").open) return;
@@ -1503,6 +1549,19 @@ async function followOrca() {
   } catch {}
 }
 setInterval(followOrca, 3000);
+
+async function showAlerts() {
+  const box = $("#alerts");
+  const list = state.alertCount ? await api("/api/alerts") : [];
+  box.hidden = !list.length;
+  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>⚠ ${esc(a.message)}</span>
+    <button type="button" class="link" data-alert="${a.id}">dismiss</button></div>`).join("");
+  $$("[data-alert]", box).forEach((b) => (b.onclick = guard(async () => {
+    await api(`/api/alerts/${b.dataset.alert}/seen`, { json: {} });
+    state.alertCount = Math.max(0, (state.alertCount || 1) - 1);
+    showAlerts();
+  })));
+}
 
 /* ======================= ORCA & BACKUP ======================= */
 async function renderBackup() {

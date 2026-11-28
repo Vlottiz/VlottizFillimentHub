@@ -100,6 +100,20 @@ CREATE TABLE IF NOT EXISTS usage (
     data TEXT NOT NULL DEFAULT '{}',
     created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dry_log (
+    id INTEGER PRIMARY KEY,
+    spool_id INTEGER NOT NULL REFERENCES spools(id) ON DELETE CASCADE,
+    temp_c REAL, hours REAL, notes TEXT,
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    seen INTEGER NOT NULL DEFAULT 0,
+    created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS orca_snapshots (
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL, name TEXT, content TEXT NOT NULL,
@@ -138,6 +152,11 @@ class DB:
             self.conn.execute("ALTER TABLE profiles ADD COLUMN trial_of INTEGER")
         if "walls" not in cols:
             self.conn.execute("ALTER TABLE profiles ADD COLUMN walls TEXT NOT NULL DEFAULT '{}'")
+        scols = {r[1] for r in self.conn.execute("PRAGMA table_info(spools)")}
+        if "price" not in scols:
+            self.conn.execute("ALTER TABLE spools ADD COLUMN price REAL")
+        if "opened" not in scols:
+            self.conn.execute("ALTER TABLE spools ADD COLUMN opened REAL")
         self.conn.commit()
 
     # -- generic helpers -------------------------------------------------
