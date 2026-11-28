@@ -356,6 +356,38 @@ def make_bundle(presets: list[dict], name: str, author: str = "", description: s
     return buf.getvalue()
 
 
+def write_local_bundle(presets: list[dict], name: str, account_dir: Path) -> tuple[str, list[str]]:
+    """Write presets straight into Orca's local bundle folder (user/<account>/_local/<id>/).
+
+    This is the layout Orca's Import Configs creates, and the one its plugin API can
+    reload while Orca is running. Existing presets in the bundle are kept; ones with the
+    same file name are replaced. Returns (bundle id, the names Orca will give them).
+    """
+    bid = bundle_id(name)
+    bdir = Path(account_dir) / "_local" / bid
+    fdir = bdir / "filament"
+    fdir.mkdir(parents=True, exist_ok=True)
+    meta_path = bdir / "bundle_metadata.json"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    files = list(meta.get("filament_presets") or [])
+    now = int(time.time())
+    for p in presets:
+        fname = safe_filename(p["name"]) + ".json"
+        (fdir / fname).write_text(json.dumps(p, indent=4), encoding="utf-8")
+        if fname not in files:
+            files.append(fname)
+    meta.update({"id": bid, "name": name, "version": time.strftime("%Y.%m.%d.%H%M", time.localtime(now)),
+                 "description": meta.get("description") or f"{name} filament presets from Filament Forge",
+                 "author": meta.get("author", ""), "imported_time": meta.get("imported_time", now),
+                 "updated_time": now, "print_presets": meta.get("print_presets", []),
+                 "filament_presets": files, "printer_presets": meta.get("printer_presets", [])})
+    meta_path.write_text(json.dumps(meta, indent=4), encoding="utf-8")
+    return bid, [f"_local/{bid}/{p['name']}" for p in presets]
+
+
 # ---------------------------------------------- where values came from
 # Stored inside the preset's Notes (filament_notes) so calibrated values stay
 # calibrated after an export -> import round trip, and reused by the QR code.

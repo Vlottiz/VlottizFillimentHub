@@ -364,14 +364,32 @@ async function swatchCheck(link, fromPhone = null) {
     })));
     box.querySelectorAll("[data-th]").forEach((b) => (b.onclick = guard(async () => {
       const [prid, n] = b.dataset.th.split(":");
-      await api(`/api/printers/${prid}/toolheads/${n}`, { method: "PUT", json: { profile_id: c.app.profile_id } });
-      st.done = `Loaded in toolhead ${n}. In Orca, choose it for filament ${n} on the Prepare tab` +
-        (c.orca.orca_running ? " (restart Orca first if it was just installed)." : ".");
+      const plug = await api("/api/orca/plugin").catch(() => ({ connected: false }));
+      const r = await api(`/api/printers/${prid}/toolheads/${n}`, { method: "PUT",
+        json: { profile_id: c.app.profile_id, push_to_orca: plug.connected } });
+      st.done = plug.connected ? `Loaded in toolhead ${n}. Putting it in Orca's filament slot ${n}…`
+        : `Loaded in toolhead ${n}. In Orca, choose it for filament ${n} on the Prepare tab` +
+          (c.orca.orca_running ? " (restart Orca first if it was just installed)." : ".") +
+          " (With the Filament Forge Link plugin running in Orca, this happens by itself: Printers → Orca plugin.)";
       await refresh();
+      if (r.orca_command) followOrcaCommand(r.orca_command.id, (msg) => { st.done = msg; draw(); });
       await spoolPick(box, c.app.profile_id, prid, n);
     })));
   };
   draw();
+}
+
+/* Watch a load the Orca plugin is doing, and report how it went. */
+async function followOrcaCommand(id, report) {
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 750));
+    const st = await api("/api/orca/plugin").catch(() => null);
+    const c = st?.commands.find((x) => x.id === id);
+    if (!c) return;
+    if (c.state === "done") { report(`✓ Loaded in Orca: filament slot ${c.slot} is now ${c.label}. No restart needed.`); toast("Loaded in Orca"); return; }
+    if (c.state === "failed") { report(`Orca couldn't load it into slot ${c.slot}: ${c.error}. Pick it on Orca's Prepare tab instead.`); return; }
+  }
+  report("Orca hasn't picked it up yet. Is the Filament Forge Link plugin running in Orca? (Printers → Orca plugin)");
 }
 
 /* Which spool is it? Shown after loading a filament in a toolhead. */
@@ -1351,6 +1369,30 @@ $("#printer-list").onclick = guard(async (ev) => {
 
 $("#link-orca-printer").onclick = () => linkOrcaDialog(null);
 $("#phone-btn").onclick = () => phoneDialog();
+$("#plugin-btn").onclick = () => pluginDialog();
+
+async function pluginDialog() {
+  const st = await api("/api/orca/plugin");
+  openDialog(`<h2>Orca plugin: Filament Forge Link</h2>
+    <p>${st.connected ? `<b style="color:var(--good)">● Connected</b> (plugin ${esc(st.version || "")}).`
+      : `<b class="muted">○ Not connected.</b> Start it in Orca (step 3).`}</p>
+    <p class="muted">With it running, choosing a toolhead here (after scanning a swatch, or from your phone) also puts that filament
+      into the same filament slot in OrcaSlicer, with no restart. A filament Orca doesn't have yet is added to your VlottizFF
+      bundle and reloaded live. Needs <b>OrcaSlicer 2.5.2 or newer</b> (Help → About).</p>
+    <ol>
+      <li><a class="btn" href="/api/orca/plugin/file" download>Download the plugin</a> (<code>filament_forge_link.py</code>).</li>
+      <li>In Orca, open the <b>Plugins</b> dialog and install it from that file.</li>
+      <li>Run <b>Filament Forge Link</b> from the Plugins dialog. It keeps running in the background until you close Orca, so do
+        this each time you open Orca.</li>
+      <li>The first time, Orca asks whether the plugin may connect to <code>http://127.0.0.1</code>: allow it. (That's this app,
+        on this computer only.)</li>
+    </ol>
+    <p class="small muted">If the filament preset in that slot has unsaved changes, Orca asks what to do with them first; that's
+      normal. Slot changes you make in Orca still show up here by themselves (Printers → Link from Orca).</p>
+    ${st.commands.length ? `<h3>Recent</h3><ul class="small">${st.commands.slice().reverse().map((c) =>
+      `<li>${esc(c.label)} → slot ${c.slot}: <b>${esc(c.state)}</b>${c.error ? ` (${esc(c.error)})` : ""}</li>`).join("")}</ul>` : ""}
+    <div class="actions"><button value="cancel" formnovalidate>Close</button></div>`, () => {});
+}
 
 async function phoneDialog() {
   const s = await api("/api/settings/phone");

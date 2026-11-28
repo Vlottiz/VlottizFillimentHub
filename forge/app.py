@@ -1262,6 +1262,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     class ToolheadIn(BaseModel):
         profile_id: int | None = None
         spool_id: int | None = None
+        push_to_orca: bool = False  # also select it in that Orca filament slot (needs the plugin)
 
     @app.put("/api/printers/{prid}/toolheads/{n}")
     def set_toolhead(prid: int, n: int, body: ToolheadIn):
@@ -1285,7 +1286,65 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                               "colour": p["settings"].get("default_filament_colour"), "at": time.time()}
         pr["data"]["loaded"] = loaded
         db.update("printers", prid, {"data": pr["data"]})
-        return db.one("SELECT * FROM printers WHERE id = ?", (prid,))
+        out = db.one("SELECT * FROM printers WHERE id = ?", (prid,))
+        if body.push_to_orca and body.profile_id is not None:
+            out["orca_command"] = queue_orca_load(get_profile(body.profile_id), n)
+        return out
+
+    # --------------------------------------------- Orca plugin (live loading)
+    plugin = {"last_seen": 0.0, "version": None, "commands": []}
+    PLUGIN_FILE = ROOT / "orca_plugin" / "filament_forge_link.py"
+
+    def plugin_connected() -> bool:
+        return time.time() - plugin["last_seen"] < 8
+
+    def queue_orca_load(p: dict, slot: int) -> dict:
+        """Ask the Orca plugin to put this filament in a slot. The preset goes into the
+        VlottizFF local bundle first, so Orca can load it without a restart."""
+        target = orca.active_user_dir()
+        if not target:
+            raise HTTPException(409, "Orca's settings folder wasn't found on this computer")
+        group = orca_group()
+        bundle_name = group.get("name", "").strip() or "Filament Forge"
+        preset = preset_for(p, in_bundle=True)
+        bid, local_names = orca.write_local_bundle([preset], bundle_name, target.parent)
+        cmd = {"id": secrets.token_hex(4), "slot": int(slot), "profile_id": p["id"], "bundle_id": bid,
+               "names": [preset_for(p)["name"], preset["name"], *local_names],
+               "label": p["name"].split(" @")[0], "state": "queued", "error": None, "at": time.time()}
+        plugin["commands"] = [c for c in plugin["commands"] if time.time() - c["at"] < 600][-20:] + [cmd]
+        return {k: cmd[k] for k in ("id", "slot", "state", "label")} | {"plugin_connected": plugin_connected()}
+
+    class PluginPollIn(BaseModel):
+        version: str | None = None
+        done: list[dict] = []
+
+    @app.post("/api/orca/plugin/poll")
+    def plugin_poll(body: PluginPollIn):
+        """The plugin running inside Orca checks in: report results, collect work."""
+        plugin["last_seen"] = time.time()
+        plugin["version"] = body.version or plugin["version"]
+        byid = {c["id"]: c for c in plugin["commands"]}
+        for d in body.done:
+            c = byid.get(d.get("id"))
+            if c:
+                c["state"] = "done" if d.get("ok") else "failed"
+                c["error"] = None if d.get("ok") else str(d.get("error") or "failed")[:300]
+                c["orca_name"] = d.get("name")
+        todo = [c for c in plugin["commands"] if c["state"] == "queued"]
+        for c in todo:
+            c["state"] = "sent"
+        return {"commands": [{k: c[k] for k in ("id", "slot", "names", "bundle_id")} for c in todo]}
+
+    @app.get("/api/orca/plugin")
+    def plugin_status():
+        return {"connected": plugin_connected(), "version": plugin["version"],
+                "last_seen": plugin["last_seen"] or None,
+                "commands": [{k: c.get(k) for k in ("id", "slot", "label", "state", "error", "orca_name", "at")}
+                             for c in plugin["commands"][-10:]]}
+
+    @app.get("/api/orca/plugin/file")
+    def plugin_file():
+        return FileResponse(PLUGIN_FILE, media_type="text/x-python", filename=PLUGIN_FILE.name)
 
     # ------------------------------------------------ printers linked to Orca
     def profile_for_preset(name: str | None) -> dict | None:
