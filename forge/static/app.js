@@ -65,7 +65,7 @@ function show(view) {
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
   ({ filaments: renderFilaments, profiles: loadProfiles, calibrate: renderCalibrate,
-    printers: renderPrinters, backup: renderBackup, ai: renderAI, spools: renderSpools })[view]?.();
+    printers: renderPrinters, backup: renderBackup, ai: renderAI, spools: renderSpools, friends: renderFriends })[view]?.();
   try { localStorage.setItem("ff-view", view); } catch {}
 }
 $$("#tabs button").forEach((b) => (b.onclick = () => show(b.dataset.view)));
@@ -914,6 +914,7 @@ const renderProfile = guard(async (id) => {
       <button id="pf-lookup" title="See what Orca's own profiles and people online use for this filament">Look up settings</button>
       <button id="pf-fix">Fix a print problem</button>
       <button id="pf-qr">Print QR swatch</button>
+      <button id="pf-share">Share with a friend</button>
       <button id="pf-preview">Show JSON</button>
       <button id="pf-dup">Duplicate</button>
       <button class="danger" id="pf-del">Delete</button>
@@ -990,6 +991,7 @@ const renderProfile = guard(async (id) => {
     loadProfiles();
   });
   $("#pf-qr").onclick = () => qrDialog(p);
+  $("#pf-share").onclick = () => shareDialog(p);
   $("#pf-add-spool") && ($("#pf-add-spool").onclick = () => spoolForm({ profile_id: p.id }, () => renderProfile(p.id)));
   wireWalls(p, el);
   $("#pf-fix").onclick = () => fixDialog(p);
@@ -1743,9 +1745,16 @@ async function showAlerts() {
   const box = $("#alerts");
   const list = state.alertCount ? await api("/api/alerts") : [];
   box.hidden = !list.length;
-  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${a.kind === "phone" ? "📱" : "⚠"} ${esc(a.message)}</span>
+  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${{ phone: "📱", share: "📦" }[a.kind] || "⚠"} ${esc(a.message)}</span>
     <span>${a.kind === "phone" ? `<button type="button" class="primary" data-review="${a.id}">Review</button> ` : ""}
+    ${a.kind === "share" ? `<button type="button" class="primary" data-open-friends="${a.id}">Open</button> ` : ""}
     <button type="button" class="link" data-alert="${a.id}">dismiss</button></span></div>`).join("");
+  $$("[data-open-friends]", box).forEach((b) => (b.onclick = guard(async () => {
+    await api(`/api/alerts/${b.dataset.openFriends}/seen`, { json: {} });
+    state.alertCount = Math.max(0, (state.alertCount || 1) - 1);
+    showAlerts();
+    show("friends");
+  })));
   $$("[data-review]", box).forEach((b) => (b.onclick = guard(async () => {
     const a = list.find((x) => x.id == b.dataset.review);
     await api(`/api/alerts/${a.id}/seen`, { json: {} });
@@ -1758,6 +1767,129 @@ async function showAlerts() {
     state.alertCount = Math.max(0, (state.alertCount || 1) - 1);
     showAlerts();
   })));
+}
+
+/* ======================= FRIENDS (sharing) ======================= */
+const SHARE_STATUS = { queued: "waiting to send", sent: "sent, waiting for them to open the app", delivered: "delivered ✓",
+  failed: "couldn't deliver within a week", cancelled: "cancelled", new: "new: review it", accepted: "added to your app ✓", declined: "declined" };
+
+async function shareDialog(p) {
+  const [friends, st] = await Promise.all([api("/api/share/friends"), api("/api/share/settings")]);
+  const linked = friends.filter((f) => f.status === "linked");
+  openDialog(`<h2>Share ${esc(p.name.split(" @")[0])}</h2>
+    ${!linked.length ? `<p>You haven't linked any friends yet. On the <b>Friends</b> page, make a friend link and send it to them.</p>
+      <div class="actions"><button type="button" class="primary" onclick="document.getElementById('dlg').close(); show('friends')">Go to Friends</button>
+      <button value="cancel" formnovalidate>Close</button></div>` : `
+    <p class="muted">Sends this profile with its settings, where each value came from (calibrated, proven…) and its walls.
+      They choose whether to add it. Encrypted end to end.</p>
+    ${!st.enabled ? `<p class="small" style="color:var(--bad)">Sharing is turned off: it'll wait and send when you turn it on (Friends page).</p>` : ""}
+    <div class="picks">${linked.map((f) => `<label class="pick"><input type="checkbox" name="f" value="${f.id}"><span><b>${esc(f.name)}</b></span></label>`).join("")}</div>
+    <div class="actions"><button class="primary" value="send">Send</button><button value="cancel" formnovalidate>Cancel</button></div>`}`,
+  async (fd) => {
+    const ids = fd.getAll("f").map(Number);
+    if (!ids.length) { toast("Pick who to send it to", true); return false; }
+    const r = await api("/api/share/send", { json: { profile_id: p.id, friend_ids: ids } });
+    toast(r.shares.every((x) => x.status === "sent") ? "Sent" : "Saved: it'll be sent when sharing is on and online");
+  });
+}
+
+async function renderFriends() {
+  const [st, friends, items] = await Promise.all([api("/api/share/settings"), api("/api/share/friends"), api("/api/share/items")]);
+  const inbox = items.filter((i) => i.direction === "in"), sent = items.filter((i) => i.direction === "out");
+  $("#friends-body").innerHTML = `
+    <div class="cards wide">
+      <div class="card">
+        <div class="title">Sharing</div>
+        <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:6px"><input type="checkbox" id="sh-on" ${st.enabled ? "checked" : ""}>
+          <b>File sharing on</b></label>
+        <p class="small muted">While on and the app is open, it checks for profiles from friends every 30 seconds and sends yours.
+          Off: nothing is sent or received; things you share wait until you turn it back on.</p>
+        <div class="row"><div><label>Your name (what friends see)</label><input id="sh-name" value="${esc(st.my_name)}" maxlength="40" placeholder="e.g. Nick"></div></div>
+        <div class="actions"><button type="button" id="sh-save">Save</button><button type="button" id="sh-sync">Check now</button></div>
+        <details><summary class="small">How it works / relay</summary>
+          <p class="small muted">Your app and your friend's talk through a relay (${esc(st.default_relay)} by default, free, no account).
+            Everything is encrypted with a key that only the two of you have (it's in the friend link), so the relay only sees scrambled
+            data. If your friend is offline the relay holds it for a while, and your app keeps re-sending every few hours until their app
+            confirms it got it (up to a week). You can run your own ntfy relay and put its address here.</p>
+          <div class="row"><div><label>Relay address</label><input id="sh-relay" value="${esc(st.relay)}"></div></div>
+        </details>
+      </div>
+      <div class="card">
+        <div class="title">Add a friend</div>
+        <p class="small muted">Make a link and send it to <b>one</b> friend (text, Discord…). When they open it with Filament Forge running,
+          you're linked, and stay linked.</p>
+        <div class="actions"><button type="button" class="primary" id="sh-invite">Make a friend link</button></div>
+        <div id="sh-link"></div>
+        <label style="margin-top:12px">Got a link from a friend? Paste it here</label>
+        <div class="copyline"><input id="sh-join-link" value="${esc(state.pendingFriendLink || "")}" placeholder="https://…#friend*…">
+          <button type="button" class="primary" id="sh-join">Link up</button></div>
+      </div>
+    </div>
+
+    <h2>Friends</h2>
+    <div class="card">${friends.length ? `<table class="settings">${friends.map((f) => `<tr>
+        <td><b>${esc(f.name)}</b><div class="small muted">${f.status === "linked" ? "linked" : "waiting for them to open your link"}
+          ${f.last_seen ? ` · heard from ${fmtDate(f.last_seen)}` : ""}</div>
+          ${f.error ? `<div class="small" style="color:var(--bad)">Last check failed: ${esc(f.error)}</div>` : ""}</td>
+        <td>${f.new ? `<span class="tag live">${f.new} new</span>` : ""}</td>
+        <td><button type="button" class="link small" data-unfriend="${f.id}">remove</button></td></tr>`).join("")}</table>`
+      : `<p class="small muted" style="margin:0">No friends linked yet.</p>`}</div>
+
+    <h2>Shared with you</h2>
+    <div class="card">${inbox.length ? `<table class="settings">${inbox.map((i) => `<tr>
+        <td><b>${esc((i.name || "").split(" @")[0])}</b><div class="small muted">from ${esc(i.friend)} · ${fmtDate(i.created)}${i.material ? ` · ${esc(i.material)}` : ""}</div></td>
+        <td class="small">${esc(SHARE_STATUS[i.status] || i.status)}</td>
+        <td class="nowrap">${i.status === "new" ? `<button type="button" class="primary" data-accept="${i.id}">Add to my app</button>
+          <button type="button" data-decline="${i.id}">Decline</button>` : i.imported_profile ? `<button type="button" class="link" data-open-prof="${i.imported_profile}">open</button>` : ""}</td></tr>`).join("")}</table>`
+      : `<p class="small muted" style="margin:0">Nothing yet.</p>`}</div>
+
+    <h2>You shared</h2>
+    <div class="card">${sent.length ? `<table class="settings">${sent.map((i) => `<tr>
+        <td><b>${esc((i.name || "").split(" @")[0])}</b><div class="small muted">to ${esc(i.friend)} · ${fmtDate(i.created)}</div></td>
+        <td class="small">${esc(SHARE_STATUS[i.status] || i.status)}</td>
+        <td>${["queued", "sent"].includes(i.status) ? `<button type="button" class="link small" data-decline="${i.id}">cancel</button>` : ""}</td></tr>`).join("")}</table>`
+      : `<p class="small muted" style="margin:0">Share a profile from its page: <b>Share with a friend</b>.</p>`}</div>`;
+
+  const saveSettings = async (extra = {}) => api("/api/share/settings", { method: "PUT", json: {
+    my_name: $("#sh-name").value, relay: $("#sh-relay").value, ...extra } });
+  $("#sh-on").onchange = guard(async () => { await saveSettings({ enabled: $("#sh-on").checked }); toast($("#sh-on").checked ? "Sharing on" : "Sharing off"); renderFriends(); });
+  $("#sh-save").onclick = guard(async () => { await saveSettings(); toast("Saved"); });
+  $("#sh-sync").onclick = guard(async () => {
+    const r = await api("/api/share/sync", { json: {} });
+    toast(r.ok ? "Up to date" : r.message || r.errors.join("; "), !r.ok); renderFriends();
+  });
+  $("#sh-invite").onclick = guard(async () => {
+    await saveSettings();
+    const r = await api("/api/share/invite", { json: {} });
+    $("#sh-link").innerHTML = `<div class="copyline"><code id="sh-link-text">${esc(r.link)}</code><button type="button" id="sh-copy">Copy</button>
+      ${navigator.share ? `<button type="button" id="sh-send">Send…</button>` : ""}</div>
+      <p class="small muted">One link per friend. It's private: whoever has it can link with you.</p>`;
+    $("#sh-copy").onclick = async () => { try { await navigator.clipboard.writeText(r.link); toast("Copied"); }
+      catch { getSelection().selectAllChildren($("#sh-link-text")); toast("Press Ctrl+C to copy"); } };
+    if ($("#sh-send")) $("#sh-send").onclick = () => navigator.share({ title: "Filament Forge friend link", url: r.link }).catch(() => {});
+  });
+  $("#sh-join").onclick = guard(async () => {
+    const link = $("#sh-join-link").value.trim();
+    if (!link) return toast("Paste the link your friend sent", true);
+    const r = await api("/api/share/join", { json: { link } });
+    state.pendingFriendLink = null;
+    toast(r.already ? `Already linked with ${r.friend.name}` : `Linked with ${r.friend.name}`);
+    if (!st.enabled) toast(`Linked with ${r.friend.name}. Turn sharing on to send and receive.`);
+    renderFriends();
+  });
+  $$("[data-unfriend]").forEach((b) => (b.onclick = guard(async () => {
+    if (!confirm("Remove this friend? You'd need a new link to share again.")) return;
+    await api(`/api/share/friends/${b.dataset.unfriend}`, { method: "DELETE" }); renderFriends();
+  })));
+  $$("[data-accept]").forEach((b) => (b.onclick = guard(async () => {
+    const r = await api(`/api/share/items/${b.dataset.accept}/accept`, { json: {} });
+    toast(`Added ${r.name.split(" @")[0]}`); renderFriends();
+  })));
+  $$("[data-decline]").forEach((b) => (b.onclick = guard(async () => {
+    await api(`/api/share/items/${b.dataset.decline}/decline`, { json: {} }); renderFriends();
+  })));
+  $$("[data-open-prof]").forEach((b) => (b.onclick = () => { state.current = Number(b.dataset.openProf); show("profiles"); }));
+  if (state.pendingFriendLink) $("#sh-join-link").focus();
 }
 
 /* ======================= ORCA & BACKUP ======================= */
@@ -1970,6 +2102,20 @@ async function renderAI() {
   if (BUSY.has(st.state) || st.busy) pollAI();
 }
 
+/* A swatch or friend link opened while the app is already open in this tab. */
+window.addEventListener("hashchange", guard(async () => {
+  const h = location.hash;
+  if (h.startsWith("#friend=")) {
+    state.pendingFriendLink = decodeURIComponent(h.slice(8));
+    history.replaceState(null, "", location.pathname);
+    show("friends");
+  } else if (h.startsWith("#swatch=")) {
+    const link = decodeURIComponent(h.slice(8));
+    history.replaceState(null, "", location.pathname);
+    await swatchCheck(link);
+  }
+}));
+
 /* ---------- boot ---------- */
 (async () => {
   try {
@@ -1978,7 +2124,12 @@ async function renderAI() {
     let view = "filaments";
     try { view = localStorage.getItem("ff-view") || view; } catch {}
     const swatchLink = location.hash.startsWith("#swatch=") ? decodeURIComponent(location.hash.slice(8)) : "";
-    if (swatchLink) {
+    const friendLink = location.hash.startsWith("#friend=") ? decodeURIComponent(location.hash.slice(8)) : "";
+    if (friendLink) {
+      history.replaceState(null, "", location.pathname);
+      state.pendingFriendLink = friendLink;
+      show("friends");
+    } else if (swatchLink) {
       history.replaceState(null, "", location.pathname);  // don't import twice on reload
       show(view);
       try { await swatchCheck(swatchLink); } catch (e) { toast("Couldn't read the swatch: " + e.message, true); }

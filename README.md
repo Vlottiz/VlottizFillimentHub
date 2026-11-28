@@ -265,6 +265,23 @@ or from your phone) also selects that filament in the same Orca filament slot. A
 written into your VlottizFF bundle and reloaded live. The other direction (slot changes in Orca showing here)
 works without the plugin: **Printers → Link from Orca**.
 
+## Sharing with friends
+
+**Friends** page:
+
+1. Put in your name and turn **File sharing on**.
+2. **Make a friend link** and send it to one friend. When they open it (or paste it on their Friends page) with
+   Filament Forge running, you're linked for good.
+3. On any profile, **Share with a friend**. It arrives in their **Shared with you** list (and a banner); they choose
+   **Add to my app** or **Decline**. Settings, where each value came from (calibrated, proven, looked up…) and walls
+   all come across. You see **delivered ✓** once their app has it.
+
+How: the two apps talk through a relay ([ntfy.sh](https://ntfy.sh) by default: free, no account), with everything
+encrypted (AES-GCM) using a key that only the two of you have, from the friend link. The relay only sees scrambled
+data and a random mailbox name. If your friend's app is closed, the relay holds it for a while (12 hours on ntfy.sh)
+and your app re-sends every 4 hours until their app confirms it, for up to a week. You can point both apps at your
+own ntfy relay under **How it works / relay**. With sharing off, nothing is sent or fetched.
+
 ## Backups
 
 **Orca & backup** tab:

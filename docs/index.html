@@ -54,6 +54,16 @@
       <a class="button primary" href="http://${esc(pc.host)}/phone?t=${encodeURIComponent(pc.token)}">Open Filament Forge on my PC</a>`;
     return;
   }
+  if (/^#friend\*/.test(location.hash)) {
+    const link = location.href;
+    card.innerHTML = `<h1>Filament Forge friend link</h1>
+      <p>Someone wants to share filament profiles with you. Open this on the computer where Filament Forge is installed, with the app
+        running, and tap the button. (Or copy this page's address and paste it on the app's <b>Friends</b> page.)</p>
+      <button class="primary" id="fr">Open in Filament Forge on this computer</button>
+      <p class="muted">Don't have it? Get Filament Forge from its GitHub Releases page.</p>`;
+    document.getElementById("fr").onclick = () => { location.href = "http://127.0.0.1:8765/#friend=" + encodeURIComponent(link); };
+    return;
+  }
   const toPc = () => {
     location.href = `http://${pc.host}/phone?t=${encodeURIComponent(pc.token)}#swatch=${encodeURIComponent(location.href)}`;
   };

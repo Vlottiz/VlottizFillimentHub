@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, spools, swatch, troubleshoot, tuning
+from . import cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -66,6 +66,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 ai.start_async()
             if (db.get_setting("phone") or {}).get("enabled"):
                 phone_srv.start()
+            share_worker.start()
         count_pending_usage()
         try:
             yield
@@ -73,6 +74,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if manage_ai:
                 ai.stop()
                 phone_srv.stop()
+                share_stop.set()
 
     app = FastAPI(title="Filament Forge", lifespan=lifespan)
     app.state.db = db
@@ -2190,6 +2192,231 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         alert("phone", f"From your phone: {d['name'].split(' @')[0]} → {where}. Review and confirm.",
               {"link": body.link, "printer_id": pr["id"] if pr else None, "toolhead": body.toolhead})
         return {"ok": True, "message": "Sent. Confirm it on your PC."}
+
+    # ------------------------------------------------------ sharing with friends
+    import threading as _threading
+    share_lock = _threading.Lock()
+    share_stop = _threading.Event()
+    app.state.share_relay = lambda base: share.Relay(base)  # tests swap in a fake relay
+
+    def share_settings() -> dict:
+        s = db.get_setting("share") or {}
+        changed = False
+        if not s.get("my_id"):
+            s["my_id"], changed = secrets.token_hex(8), True
+        s.setdefault("enabled", False)
+        s.setdefault("my_name", "")
+        s.setdefault("relay", share.DEFAULT_RELAY)
+        if changed:
+            db.set_setting("share", s)
+        return s
+
+    def friend_view(f: dict) -> dict:
+        n = db.one("SELECT COUNT(*) AS n FROM shares WHERE friend_id = ? AND direction = 'in' AND status = 'new'", (f["id"],))
+        return {k: f[k] for k in ("id", "name", "status", "relay", "created")} | {
+            "last_seen": f["data"].get("last_seen"), "new": n["n"], "error": f["data"].get("error")}
+
+    def share_view(r: dict) -> dict:
+        f = db.one("SELECT name FROM friends WHERE id = ?", (r["friend_id"],))
+        return {k: r[k] for k in ("id", "friend_id", "direction", "profile_id", "name", "status", "sent_at", "created")} | {
+            "friend": f["name"] if f else "?", "material": (r["data"].get("preset") or {}).get("filament_type", [None])[0]
+            if r["direction"] == "in" else None, "imported_profile": r["data"].get("imported_profile")}
+
+    def publish(f: dict, msg: dict) -> None:
+        share_settings_ = share_settings()
+        app.state.share_relay(f["relay"]).publish(f["topic"], share.seal(f["key"], msg | {"from": share_settings_["my_id"]}))
+
+    def sync_friend(f: dict) -> None:
+        me = share_settings()
+        relay = app.state.share_relay(f["relay"])
+        data = dict(f["data"])
+        now = time.time()
+        # say hello once, so a friend who made the link learns who we are
+        if not data.get("hello_sent") and data.get("joined"):
+            publish(f, share.message("hello", me["my_id"], name=me["my_name"] or "A friend"))
+            data["hello_sent"] = True
+        # send (or re-send) shares not confirmed yet
+        for r in db.all("SELECT * FROM shares WHERE friend_id = ? AND direction = 'out' AND status IN ('queued', 'sent')",
+                        (f["id"],)):
+            if now - r["created"] > share.GIVE_UP_SECONDS:
+                db.update("shares", r["id"], {"status": "failed"})
+            elif r["status"] == "queued" or now - (r["sent_at"] or 0) > share.RESEND_SECONDS:
+                if f["status"] != "linked":
+                    continue  # wait until they've joined, so they get it
+                publish(f, {"type": "profile", "id": r["msg_id"], "at": r["created"], **r["data"]})
+                db.update("shares", r["id"], {"status": "sent", "sent_at": now})
+        # read what's new
+        for m in relay.poll(f["topic"], data.get("since")):
+            data["since"] = m["id"]
+            msg = share.open_sealed(f["key"], m["text"])
+            if not msg or msg.get("from") == me["my_id"]:
+                continue
+            if f.get("their_id") and msg.get("from") != f["their_id"]:
+                continue  # someone else using this friend link: ignore
+            data["last_seen"] = now
+            kind = msg.get("type")
+            if kind == "hello":
+                db.update("friends", f["id"], {"name": (msg.get("name") or f["name"])[:40], "their_id": msg.get("from"),
+                                               "status": "linked"})
+                f = {**f, "status": "linked", "their_id": msg.get("from")}
+                if f["data"].get("invited"):
+                    alert("share", f"{(msg.get('name') or 'Your friend')[:40]} accepted your friend link.", {"friend_id": f["id"]})
+            elif kind == "profile" and isinstance(msg.get("preset"), dict):
+                if not db.one("SELECT id FROM shares WHERE msg_id = ? AND direction = 'in'", (msg["id"],)):
+                    name = str(msg.get("name") or msg["preset"].get("name") or "Filament")[:120]
+                    sid = db.insert("shares", {"friend_id": f["id"], "direction": "in", "msg_id": msg["id"], "name": name,
+                                               "data": {"preset": msg["preset"], "walls": msg.get("walls") or {}},
+                                               "status": "new"})
+                    alert("share", f"{f['name']} shared {name.split(' @')[0]} with you. Review it on the Friends page.",
+                          {"share_id": sid})
+                publish(f, share.message("ack", me["my_id"], ref=msg["id"]))
+            elif kind == "ack":
+                r = db.one("SELECT id FROM shares WHERE msg_id = ? AND direction = 'out' AND friend_id = ?",
+                           (msg.get("ref"), f["id"]))
+                if r:
+                    db.update("shares", r["id"], {"status": "delivered"})
+        data.pop("error", None)
+        db.update("friends", f["id"], {"data": data})
+
+    def sync_all() -> dict:
+        if not share_settings()["enabled"]:
+            return {"ok": False, "message": "Sharing is off"}
+        errors = []
+        with share_lock:
+            for f in db.all("SELECT * FROM friends ORDER BY id"):
+                try:
+                    sync_friend(f)
+                except Exception as e:  # noqa: BLE001 - offline, relay down: try again next round
+                    d = dict(f["data"])
+                    d["error"] = str(e)[:200]
+                    db.update("friends", f["id"], {"data": d})
+                    errors.append(f"{f['name']}: {e}")
+        return {"ok": not errors, "errors": errors}
+
+    def _share_loop():
+        while not share_stop.wait(30):
+            try:
+                sync_all()
+            except Exception:  # noqa: BLE001
+                pass
+
+    share_worker = _threading.Thread(target=_share_loop, name="share-sync", daemon=True)
+
+    class ShareSettingsIn(BaseModel):
+        enabled: bool | None = None
+        my_name: str | None = None
+        relay: str | None = None
+
+    @app.get("/api/share/settings")
+    def get_share_settings():
+        s = share_settings()
+        return {k: s[k] for k in ("enabled", "my_name", "relay")} | {"default_relay": share.DEFAULT_RELAY}
+
+    @app.put("/api/share/settings")
+    def set_share_settings(body: ShareSettingsIn):
+        s = share_settings()
+        if body.enabled is not None:
+            s["enabled"] = body.enabled
+        if body.my_name is not None:
+            s["my_name"] = body.my_name.strip()[:40]
+        if body.relay is not None:
+            r = body.relay.strip().rstrip("/") or share.DEFAULT_RELAY
+            if not r.startswith(("https://", "http://")):
+                raise HTTPException(400, "The relay address must start with https://")
+            s["relay"] = r
+        db.set_setting("share", s)
+        return get_share_settings()
+
+    @app.post("/api/share/invite")
+    def share_invite():
+        """Make a friend link to send to one friend."""
+        s = share_settings()
+        if not s["my_name"]:
+            raise HTTPException(400, "Set your name first, so your friend knows who it's from")
+        fr = share.new_friendship()
+        fid = db.insert("friends", {"name": "Waiting for your friend…", "topic": fr["topic"], "key": fr["key"],
+                                    "relay": s["relay"], "status": "waiting", "data": {"invited": True}})
+        link = share.make_link(qr_settings()["base_url"], s["my_name"], s["my_id"], fr["topic"], fr["key"], s["relay"])
+        return {"friend": friend_view(db.one("SELECT * FROM friends WHERE id = ?", (fid,))), "link": link}
+
+    class LinkIn(BaseModel):
+        link: str
+
+    @app.post("/api/share/join")
+    def share_join(body: LinkIn):
+        """Use a friend link someone sent you."""
+        try:
+            d = share.read_link(body.link)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        s = share_settings()
+        if d["id"] == s["my_id"]:
+            raise HTTPException(400, "That's your own friend link: send it to your friend")
+        old = db.one("SELECT * FROM friends WHERE topic = ?", (d["topic"],))
+        if old:
+            return {"friend": friend_view(old), "already": True}
+        fid = db.insert("friends", {"name": d["name"], "their_id": d["id"], "topic": d["topic"], "key": d["key"],
+                                    "relay": d["relay"], "status": "linked", "data": {"joined": True}})
+        if s["enabled"]:
+            sync_all()
+        return {"friend": friend_view(db.one("SELECT * FROM friends WHERE id = ?", (fid,))), "already": False}
+
+    @app.get("/api/share/friends")
+    def list_friends():
+        return [friend_view(f) for f in db.all("SELECT * FROM friends ORDER BY id")]
+
+    @app.delete("/api/share/friends/{fid}")
+    def remove_friend(fid: int):
+        db.delete("friends", fid)
+        return {"ok": True}
+
+    class ShareSendIn(BaseModel):
+        profile_id: int
+        friend_ids: list[int]
+
+    @app.post("/api/share/send")
+    def share_send(body: ShareSendIn):
+        p = get_profile(body.profile_id)
+        payload = {"name": p["name"], "preset": preset_for(p), "walls": wallmod.normalise(p.get("walls"))}
+        if len(share.seal(share.new_friendship()["key"], payload)) > share.MAX_MESSAGE:
+            raise HTTPException(400, "This profile is too big to send this way")
+        made = []
+        for fid in body.friend_ids:
+            if not db.one("SELECT id FROM friends WHERE id = ?", (fid,)):
+                raise HTTPException(404, "Friend not found")
+            made.append(db.insert("shares", {"friend_id": fid, "direction": "out", "msg_id": secrets.token_hex(8),
+                                             "profile_id": p["id"], "name": p["name"], "data": payload,
+                                             "status": "queued"}))
+        result = sync_all() if share_settings()["enabled"] else {"ok": False, "message": "Sharing is off"}
+        return {"shares": [share_view(db.one("SELECT * FROM shares WHERE id = ?", (i,))) for i in made], "sync": result}
+
+    @app.get("/api/share/items")
+    def share_items():
+        return [share_view(r) for r in db.all("SELECT * FROM shares ORDER BY id DESC LIMIT 100")]
+
+    @app.post("/api/share/items/{sid}/accept")
+    def share_accept(sid: int):
+        r = db.one("SELECT * FROM shares WHERE id = ? AND direction = 'in'", (sid,))
+        if not r:
+            raise HTTPException(404, "Not found")
+        res = _import_preset(r["data"]["preset"], None)
+        walls = r["data"].get("walls") or {}
+        if walls.get("values"):
+            db.update("profiles", res["profile_id"], {"walls": wallmod.normalise(walls)})
+        db.update("shares", sid, {"status": "accepted", "data": {**r["data"], "imported_profile": res["profile_id"]}})
+        return {**profile_detail(res["profile_id"]), "import": res}
+
+    @app.post("/api/share/items/{sid}/decline")
+    def share_decline(sid: int):
+        r = db.one("SELECT * FROM shares WHERE id = ?", (sid,))
+        if not r:
+            raise HTTPException(404, "Not found")
+        db.update("shares", sid, {"status": "declined" if r["direction"] == "in" else "cancelled"})
+        return {"ok": True}
+
+    @app.post("/api/share/sync")
+    def share_sync_now():
+        return sync_all()
 
     @app.exception_handler(HTTPException)
     async def http_err(_, exc: HTTPException):

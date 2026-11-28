@@ -114,6 +114,29 @@ CREATE TABLE IF NOT EXISTS alerts (
     seen INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS friends (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    their_id TEXT,
+    topic TEXT NOT NULL UNIQUE,
+    key TEXT NOT NULL,
+    relay TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    data TEXT NOT NULL DEFAULT '{}',
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shares (
+    id INTEGER PRIMARY KEY,
+    friend_id INTEGER NOT NULL REFERENCES friends(id) ON DELETE CASCADE,
+    direction TEXT NOT NULL,
+    msg_id TEXT NOT NULL,
+    profile_id INTEGER REFERENCES profiles(id) ON DELETE SET NULL,
+    name TEXT,
+    data TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL,
+    sent_at REAL,
+    created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS orca_snapshots (
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL, name TEXT, content TEXT NOT NULL,
