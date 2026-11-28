@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, spools, swatch, troubleshoot, tuning
+from . import cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -64,16 +64,32 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             ai.cleanup_stale()
             if ai.settings["enabled"]:
                 ai.start_async()
+            if (db.get_setting("phone") or {}).get("enabled"):
+                phone_srv.start()
         count_pending_usage()
         try:
             yield
         finally:
             if manage_ai:
                 ai.stop()
+                phone_srv.stop()
 
     app = FastAPI(title="Filament Forge", lifespan=lifespan)
     app.state.db = db
     app.state.ai = ai
+    phone_srv = phone.PhoneServer(app)
+    app.state.phone = phone_srv
+
+    @app.middleware("http")
+    async def phone_gate(request, call_next):
+        """From the network (phone access), only the phone page and its API, and only with the token."""
+        host = request.client.host if request.client else None
+        if not phone.is_local(host):
+            token = (db.get_setting("phone") or {}).get("token")
+            given = request.query_params.get("t") or request.headers.get("x-ff-token")
+            if not phone.allowed(request.url.path, host, given, token):
+                return JSONResponse({"error": "Not allowed from the network"}, status_code=403)
+        return await call_next(request)
 
     if not db.one("SELECT id FROM printers LIMIT 1"):
         db.insert("printers", {"name": SNAPMAKER_U1["name"], "data": SNAPMAKER_U1["data"]})
@@ -2026,6 +2042,95 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             db.update("profiles", pid, {"settings": settings, "sources": sources, "updated": time.time()})
             db.save_profile_version(pid, f"Looked up: {', '.join(changed)}")
         return {**profile_detail(pid), "changed": changed}
+
+    # ------------------------------------------------------------- phone
+    def phone_settings() -> dict:
+        s = db.get_setting("phone") or {}
+        if not s.get("token"):
+            s["token"] = phone.new_token()
+            db.set_setting("phone", s)
+        return s
+
+    @app.get("/api/settings/phone")
+    def get_phone_settings():
+        s = phone_settings()
+        ip = phone.lan_ip()
+        addr = f"{ip}:{phone.PORT}" if ip else None
+        pair = swatch.link(qr_settings()["base_url"], f"pair*{addr}*{s['token']}") if addr else None
+        return {"enabled": bool(s.get("enabled")), "running": phone_srv.running, "error": phone_srv.error,
+                "ip": ip, "port": phone.PORT,
+                "phone_url": f"http://{addr}/phone?t={s['token']}" if addr else None,
+                "pair_link": pair, "pair_svg": swatch.qr_svg(pair) if pair else None}
+
+    class PhoneIn(BaseModel):
+        enabled: bool
+
+    @app.put("/api/settings/phone")
+    def set_phone(body: PhoneIn):
+        s = phone_settings()
+        s["enabled"] = body.enabled
+        db.set_setting("phone", s)
+        if body.enabled:
+            phone_srv.start()
+            for _ in range(30):  # give it a moment to open the port
+                if phone_srv.running or phone_srv.error:
+                    break
+                time.sleep(0.1)
+        else:
+            phone_srv.stop()
+        return get_phone_settings()
+
+    @app.post("/api/settings/phone/new-token")
+    def new_phone_token():
+        """Unpair every phone: the old pairing QR stops working."""
+        s = phone_settings()
+        s["token"] = phone.new_token()
+        db.set_setting("phone", s)
+        return get_phone_settings()
+
+    @app.get("/phone")
+    def phone_page():
+        return FileResponse(ROOT / "static" / "phone.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/phone/ping")
+    def phone_ping():
+        import socket as _socket
+        return {"ok": True, "name": _socket.gethostname()}
+
+    @app.post("/api/phone/check")
+    def phone_check(body: SwatchCheckIn):
+        return swatch_check(body)
+
+    @app.post("/api/phone/scan")
+    def phone_scan(file: UploadFile = File(...)):
+        """The phone took a photo of a swatch: read it here."""
+        data = file.file.read(MAX_UPLOAD + 1)
+        if len(data) > MAX_UPLOAD:
+            raise HTTPException(400, "That photo is over 20 MB")
+        link = swatch.read_qr(data)
+        if not link:
+            raise HTTPException(422, "No Filament Forge QR code found. Hold the phone closer, straight on, in good light.")
+        return {"link": link, **swatch_check(SwatchCheckIn(link=link))}
+
+    class PhoneSendIn(BaseModel):
+        link: str
+        printer_id: int | None = None
+        toolhead: int | None = None
+
+    @app.post("/api/phone/send")
+    def phone_send(body: PhoneSendIn):
+        """The phone picked a toolhead: ask the PC to confirm (shows at the top of the app)."""
+        d = _decode_link(body.link)
+        pr = db.one("SELECT * FROM printers WHERE id = ?", (body.printer_id,)) if body.printer_id else None
+        if body.toolhead is not None:
+            if not pr:
+                raise HTTPException(400, "Pick a printer")
+            if not 1 <= body.toolhead <= int(pr["data"].get("toolheads") or 1):
+                raise HTTPException(400, "That printer doesn't have that toolhead")
+        where = f"{pr['name'].split(' (')[0]} T{body.toolhead}" if pr and body.toolhead else "the app (not loading it)"
+        alert("phone", f"From your phone: {d['name'].split(' @')[0]} → {where}. Review and confirm.",
+              {"link": body.link, "printer_id": pr["id"] if pr else None, "toolhead": body.toolhead})
+        return {"ok": True, "message": "Sent. Confirm it on your PC."}
 
     @app.exception_handler(HTTPException)
     async def http_err(_, exc: HTTPException):

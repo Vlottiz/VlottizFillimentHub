@@ -18,9 +18,9 @@
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 16px 0; }
   dt { color: var(--muted); } dd { margin: 0; font-weight: 600; }
   .cal { color: var(--good); font-size: 12px; font-weight: 600; margin-left: 6px; }
-  button { width: 100%; font: inherit; font-weight: 600; padding: 13px; border-radius: 10px; border: 1px solid var(--line);
+  button, a.button { display: block; box-sizing: border-box; text-align: center; text-decoration: none; width: 100%; font: inherit; font-weight: 600; padding: 13px; border-radius: 10px; border: 1px solid var(--line);
     background: var(--panel); color: var(--text); margin-top: 10px; cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary, a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .how { margin-top: 18px; font-size: 14px; color: var(--muted); }
   .error { color: #e03131; }
 </style>
@@ -39,6 +39,27 @@
 (function () {
   const card = document.getElementById("card");
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // Pairing with a PC: #pair*<address>*<token> (from the app's Phone settings)
+  let pc = null;
+  try { pc = JSON.parse(localStorage.getItem("ff_pc") || "null"); } catch (e) {}
+  const pm = /^#pair\*([^*]+)\*([^*]+)$/.exec(location.hash);
+  if (pm) {
+    pc = { host: decodeURIComponent(pm[1]), token: decodeURIComponent(pm[2]) };
+    try { localStorage.setItem("ff_pc", JSON.stringify(pc)); } catch (e) {}
+    history.replaceState(null, "", location.pathname);
+    card.innerHTML = `<h1>✓ Paired with your PC</h1>
+      <p>From now on, when you scan a swatch with this phone's camera, the page that opens has a <b>Send to my PC</b> button.
+        You pick the toolhead on the phone, and confirm on the PC.</p>
+      <p class="muted">Your phone and PC need to be on the same Wi-Fi, with Filament Forge open and phone access on.</p>
+      <a class="button primary" href="http://${esc(pc.host)}/phone?t=${encodeURIComponent(pc.token)}">Open Filament Forge on my PC</a>`;
+    return;
+  }
+  const toPc = () => {
+    location.href = `http://${pc.host}/phone?t=${encodeURIComponent(pc.token)}#swatch=${encodeURIComponent(location.href)}`;
+  };
+  const pcButton = () => (pc ? `<button class="primary" id="pc">Send to my PC</button>
+    <p class="muted" style="margin:4px 0 10px">Pick which toolhead it's going in, then confirm on your PC.</p>` : "");
+  const wirePc = () => { const b = document.getElementById("pc"); if (b) b.onclick = toPc; };
   let d;
   try {
     if (!location.hash || location.hash.length < 3) throw new Error("Scan a Filament Forge QR swatch to see its filament here.");
@@ -55,11 +76,13 @@
       <div class="muted">${esc(d.settings.filament_type || "")}</div>
       <p>This is a <b>quick-scan</b> swatch: it holds the filament's name, and its settings are in Filament Forge on the computer
         that made it.</p>
-      <button class="primary" id="app">Open in Filament Forge on this computer</button>
+      ${pcButton()}
+      <button class="${pc ? "" : "primary"}" id="app">Open in Filament Forge on this computer</button>
       <p class="muted" style="margin-top:6px">Opens the app if it's running on this computer, and checks the filament is in the app,
         in Orca, and which toolhead it's loaded in. To share the settings with someone else, print a <b>full settings</b> swatch
         or send them the .json.</p>`;
     document.getElementById("app").onclick = toApp;
+    wirePc();
     return;
   }
   const s = d.settings, src = (k) => d.sources[FF.FIELDS.indexOf(k)];
@@ -79,6 +102,7 @@
       ${row("Retraction", "filament_retraction_length", " mm")}
       ${row("Fan", "fan_max_speed", " %")}
     </dl>
+    ${pcButton()}
     <button class="primary" id="share" hidden>Save or send…</button>
     <button id="json">Download .json</button>
     <button id="bundle">Download ${esc((d.group || "").trim() || "Filament Forge")} bundle (.orca_filament)</button>
@@ -97,6 +121,7 @@
   };
   document.getElementById("json").onclick = () => download(jsonFile());
   document.getElementById("app").onclick = toApp;
+  wirePc();
   document.getElementById("bundle").onclick = () => download(bundleFile());
   const share = document.getElementById("share");
   if (navigator.canShare && navigator.canShare({ files: [jsonFile()] })) {

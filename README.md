@@ -241,6 +241,21 @@ block using the same rules shown in the step, fills in its label, and says why a
 isn't a value the test prints, or isn't one the AI could actually read on the photo, is thrown out. Always check it
 yourself before saving. Height tests (retraction, max flow, PA tower) still need calipers.
 
+## Phone
+
+Scan swatches with your phone and send them to the PC:
+
+1. **Printers → 📱 Phone → Let my phone connect.** (Windows may ask about the network the first time: allow it on
+   **private** networks.) A pairing QR code appears.
+2. Scan it once with your phone's camera. The swatch page remembers your PC.
+3. From then on, scanning a swatch with your phone shows **Send to my PC**. Tap it, pick the toolhead
+   (T1–T4) on your phone, and send. You can also take a photo of a swatch on that page.
+4. A banner appears in Filament Forge on the PC: **Review** opens the swatch check (add it, install into Orca)
+   with your phone's toolhead highlighted. Click it to confirm.
+
+Your phone and PC must be on the same Wi-Fi with Filament Forge open. Only the phone page is reachable from the
+network (port 8766), and only with your pairing code; **Unpair all phones** makes a new code.
+
 ## Backups
 
 **Orca & backup** tab:

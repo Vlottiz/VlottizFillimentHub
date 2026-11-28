@@ -298,7 +298,7 @@ async function importPresets(fileList) {
 
 $("#import-json").onclick = () => $("#import-json-file").click();
 /* After scanning a swatch: 1) in the app? 2) in Orca? 3) which toolhead? */
-async function swatchCheck(link) {
+async function swatchCheck(link, fromPhone = null) {
   let c = await api("/api/swatch/check", { json: { link } });
   const st = { app: c.app.status === "same", orca: false, done: false };
   const form = openDialog(`<div id="sc"></div>`, () => {});
@@ -329,10 +329,13 @@ async function swatchCheck(link) {
           `<span class="small muted">Orca's folder wasn't found; use Export on the profile page.</span>`}
           <button type="button" data-sc="skip-orca">Skip</button></div>`;
     const printers = c.printers.map((pr) => `<div class="sc-printer"><div class="small muted">${esc(pr.name)}${pr.matches ? "" : " (not the printer this swatch was made for)"}</div>
-        <div class="toolheads">${Object.entries(pr.loaded).map(([n, v]) => `<button type="button" class="toolhead" data-th="${pr.id}:${n}">
+        <div class="toolheads">${Object.entries(pr.loaded).map(([n, v]) => `<button type="button" class="toolhead ${fromPhone && fromPhone.printer_id === pr.id && String(fromPhone.toolhead) === n ? "phone-pick" : ""}" data-th="${pr.id}:${n}">
           <b>T${n}</b><span class="small">${v ? esc(v.name.split(" @")[0]) : "empty"}</span>
           ${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}</button>`).join("")}</div></div>`).join("");
-    const thBody = st.done ? `<p>${esc(st.done)}</p>` : `<p>Which toolhead is it loaded in?</p>${printers}
+    const phonePr = fromPhone?.toolhead ? c.printers.find((x) => x.id === fromPhone.printer_id) : null;
+    const thBody = st.done ? `<p>${esc(st.done)}</p>` : `${phonePr ? `<p>📱 Your phone chose <b>${esc(phonePr.name.split(" (")[0])} T${fromPhone.toolhead}</b>
+        (highlighted). Click it to confirm, or pick another.</p>` : fromPhone ? `<p>📱 Your phone said you're just adding it.</p>` : ""}
+      <p>Which toolhead is it loaded in?</p>${printers}
         <div class="actions"><button type="button" data-sc="no-load">Just adding it, not loading it</button></div>`;
 
     box.innerHTML = `<h2 style="display:flex;gap:10px;align-items:center"><span class="swatch" style="width:22px;height:22px;background:${esc(sw.colour || "#ccc")}"></span>
@@ -1347,6 +1350,40 @@ $("#printer-list").onclick = guard(async (ev) => {
 });
 
 $("#link-orca-printer").onclick = () => linkOrcaDialog(null);
+$("#phone-btn").onclick = () => phoneDialog();
+
+async function phoneDialog() {
+  const s = await api("/api/settings/phone");
+  const form = openDialog(`<h2>📱 Phone</h2>
+    <p class="muted">Scan swatches with your phone, pick the toolhead on the phone, and confirm here. Your phone and this PC must be on
+      the same Wi-Fi. Only the phone page is reachable from the network, and only with your pairing code.</p>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="on" ${s.enabled ? "checked" : ""}>
+      Let my phone connect</label>
+    ${s.enabled ? (s.running ? `<p class="small" style="color:var(--good)">On, at ${esc(s.ip)}:${s.port}.</p>`
+      : `<p class="small" style="color:var(--bad)">Couldn't open port ${s.port}${s.error ? `: ${esc(s.error)}` : ""}.</p>`) : ""}
+    ${s.enabled && !s.ip ? `<p class="small" style="color:var(--bad)">This PC doesn't seem to be on a network.</p>` : ""}
+    ${s.enabled && s.pair_svg ? `<div class="qr-wrap"><div class="qr-img">${s.pair_svg}</div><div style="flex:1;min-width:220px">
+        <ol class="small">
+          <li>Scan this code with your phone's camera. It opens the swatch page and remembers this PC.</li>
+          <li>From now on, scanning a swatch with your phone shows <b>Send to my PC</b>. Tap it, pick the toolhead, send.</li>
+          <li>A banner appears here: click <b>Review</b> to add it, install it into Orca and load it.</li>
+        </ol>
+        <p class="small muted">The first time, Windows may ask whether to allow Filament Forge on private networks: choose
+          <b>Allow</b> (private networks only).</p>
+        <p class="small muted">Phone page: <a href="${esc(s.phone_url)}" target="_blank" rel="noopener">${esc(s.phone_url)}</a></p>
+      </div></div>
+      <div class="actions"><button type="button" id="ph-new">Unpair all phones (new code)</button></div>` : ""}
+    <div class="actions"><button value="cancel" formnovalidate>Close</button></div>`, () => {});
+  form.elements.on.onchange = guard(async () => {
+    await api("/api/settings/phone", { method: "PUT", json: { enabled: form.elements.on.checked } });
+    phoneDialog();
+  });
+  if ($("#ph-new", form)) $("#ph-new", form).onclick = guard(async () => {
+    if (!confirm("Every paired phone will need to scan the new code. Continue?")) return;
+    await api("/api/settings/phone/new-token", { json: {} });
+    toast("New code made; scan it with your phone"); phoneDialog();
+  });
+}
 
 async function linkOrcaDialog(target) {
   const r = await api("/api/orca/printers");
@@ -1664,8 +1701,16 @@ async function showAlerts() {
   const box = $("#alerts");
   const list = state.alertCount ? await api("/api/alerts") : [];
   box.hidden = !list.length;
-  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>⚠ ${esc(a.message)}</span>
-    <button type="button" class="link" data-alert="${a.id}">dismiss</button></div>`).join("");
+  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${a.kind === "phone" ? "📱" : "⚠"} ${esc(a.message)}</span>
+    <span>${a.kind === "phone" ? `<button type="button" class="primary" data-review="${a.id}">Review</button> ` : ""}
+    <button type="button" class="link" data-alert="${a.id}">dismiss</button></span></div>`).join("");
+  $$("[data-review]", box).forEach((b) => (b.onclick = guard(async () => {
+    const a = list.find((x) => x.id == b.dataset.review);
+    await api(`/api/alerts/${a.id}/seen`, { json: {} });
+    state.alertCount = Math.max(0, (state.alertCount || 1) - 1);
+    showAlerts();
+    await swatchCheck(a.data.link, { printer_id: a.data.printer_id, toolhead: a.data.toolhead });
+  })));
   $$("[data-alert]", box).forEach((b) => (b.onclick = guard(async () => {
     await api(`/api/alerts/${b.dataset.alert}/seen`, { json: {} });
     state.alertCount = Math.max(0, (state.alertCount || 1) - 1);
