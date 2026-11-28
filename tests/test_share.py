@@ -45,7 +45,8 @@ def make_app(tmp_path, name, relay, monkeypatch):
     app = app_mod.create_app(d / "t.db", manage_ai=False)
     app.state.share_relay = relay.client
     c = TestClient(app)
-    c.put("/api/share/settings", json={"enabled": True, "my_name": name})
+    c.put("/api/settings/username", json={"username": name})
+    c.put("/api/share/settings", json={"enabled": True})
     return c
 
 

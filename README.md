@@ -128,9 +128,17 @@ The confidence score reaches 100% when every key setting is either **calibrated*
 
 Which values were calibrated is saved in the preset's **Notes** (visible in Orca's filament settings), so it survives exporting and importing again.
 
-## Your own group in Orca (VlottizFF)
+## Your username = your group in Orca
 
-Exported presets are grouped under **VlottizFF** by default: the preset name starts with it (`VlottizFF Giantarm PLA Silk Silver @Snapmaker U1`), so they sort together in Orca's filament list, and it's used as the vendor, which Orca uses to group presets when you add or manage filaments. The real brand stays in the app and in the name. Change or turn this off under **Orca & backup → Your group in Orca**.
+The first time you open the app it asks for a **username**. That's your group name in Orca: your presets are named
+`<username> Giantarm PLA Silk Silver @Snapmaker U1`, so they sort together in Orca's filament list, and it's used as
+the vendor, which Orca uses to group presets. It's also the name friends see when you share ("Vlottiz's Giantarm PLA
+Silk Silver"). The real brand stays in the app and in the name.
+
+Change it under **Orca & backup → Change username** (or on the Friends page). The app offers to rename the presets
+it already put in Orca, so you don't end up with old and new copies (restart Orca afterwards). A friend's filament
+keeps their name in Orca ("Vlottiz's …"), not yours. If you used the app before usernames, it starts as **VlottizFF**,
+so nothing changes unless you change it.
 
 ## How exported presets work in Orca
 
@@ -269,7 +277,7 @@ works without the plugin: **Printers → Link from Orca**.
 
 **Friends** page:
 
-1. Put in your **Filament Forge username** and turn **File sharing on**.
+1. Turn **File sharing on** (you share as your username, set when you first open the app).
 2. **Make a friend link** and send it to one friend. When they open it (or paste it on their Friends page) with
    Filament Forge running, you're linked for good.
 3. On any profile, **Share with a friend**. It arrives in their **Shared with you** list (and a banner) as

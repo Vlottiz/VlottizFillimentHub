@@ -175,6 +175,8 @@ class DB:
             self.conn.execute("ALTER TABLE profiles ADD COLUMN trial_of INTEGER")
         if "walls" not in cols:
             self.conn.execute("ALTER TABLE profiles ADD COLUMN walls TEXT NOT NULL DEFAULT '{}'")
+        if "shared_from" not in cols:  # a friend's filament: their username
+            self.conn.execute("ALTER TABLE profiles ADD COLUMN shared_from TEXT")
         scols = {r[1] for r in self.conn.execute("PRAGMA table_info(spools)")}
         if "price" not in scols:
             self.conn.execute("ALTER TABLE spools ADD COLUMN price REAL")

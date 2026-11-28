@@ -1808,9 +1808,10 @@ async function renderFriends() {
           <b>File sharing on</b></label>
         <p class="small muted">While on and the app is open, it checks for profiles from friends every 30 seconds and sends yours.
           Off: nothing is sent or received; things you share wait until you turn it back on.</p>
-        <div class="row"><div><label>Your Filament Forge username</label><input id="sh-name" value="${esc(st.my_name)}" maxlength="40" placeholder="e.g. Vlottiz"></div></div>
-        <p class="small muted" style="margin-top:4px">Friends see what you share as <b>${esc(st.my_name || "Username")}'s</b> + the filament, e.g.
-          "${esc(st.my_name || "Vlottiz")}'s Giantarm PLA Silk Silver". It's added as its own profile and never changes theirs.</p>
+        <p style="margin:8px 0 2px">Sharing as <b>${esc(st.my_name || "(no username yet)")}</b>
+          <button type="button" class="link small" id="sh-username">change username</button></p>
+        <p class="small muted" style="margin-top:0">Friends see what you share as "${esc(st.my_name || "Vlottiz")}'s Giantarm PLA Silk Silver".
+          It's added as its own profile and never changes theirs.</p>
         <div class="actions"><button type="button" id="sh-save">Save</button><button type="button" id="sh-sync">Check now</button></div>
         <details><summary class="small">How it works / relay</summary>
           <p class="small muted">Your app and your friend's talk through a relay (${esc(st.default_relay)} by default, free, no account).
@@ -1857,7 +1858,8 @@ async function renderFriends() {
       : `<p class="small muted" style="margin:0">Share a profile from its page: <b>Share with a friend</b>.</p>`}</div>`;
 
   const saveSettings = async (extra = {}) => api("/api/share/settings", { method: "PUT", json: {
-    my_name: $("#sh-name").value, relay: $("#sh-relay").value, ...extra } });
+    relay: $("#sh-relay").value, ...extra } });
+  $("#sh-username").onclick = () => usernameDialog(false, () => renderFriends());
   $("#sh-on").onchange = guard(async () => { await saveSettings({ enabled: $("#sh-on").checked }); toast($("#sh-on").checked ? "Sharing on" : "Sharing off"); renderFriends(); });
   $("#sh-save").onclick = guard(async () => { await saveSettings(); toast("Saved"); });
   $("#sh-sync").onclick = guard(async () => {
@@ -1912,15 +1914,16 @@ async function renderBackup() {
         <p class="small muted">Presets exported from this app are grouped under your own name, so they're easy to find in Orca's filament list.</p>
         <form id="group-form">
           <div class="row">
-            <div><label>Group name</label><input name="name" value="${esc(group.name)}" maxlength="40"></div>
+            <div><label>Your username (your group name in Orca)</label><input name="name" value="${esc(group.name)}" readonly></div>
+            <div style="align-self:end"><button type="button" id="change-username">Change username</button></div>
           </div>
           <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="prefix_names"
             ${group.prefix_names ? "checked" : ""}> Start preset names with it, so they sort together in Orca's filament list</label>
           <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:6px"><input type="checkbox" name="as_vendor"
             ${group.as_vendor ? "checked" : ""}> Use it as the vendor (Orca groups presets by vendor when you add or manage filaments)</label>
           <p class="small" style="margin-top:8px">Example: <b id="group-example"></b></p>
-          <p class="small muted">The real brand stays in this app and in the preset name. Changing this renames presets the next time you
-          export or install them; the old copies stay in Orca until you delete them there.</p>
+          <p class="small muted">The real brand stays in this app and in the preset name. Friends' filaments keep their name
+          ("Vlottiz's …"), not yours.</p>
           <div class="actions"><button type="submit">Save</button>
             <a class="btn primary" href="/api/export-bundle">Download ${esc(group.name || "Filament Forge")} bundle</a></div>
           <p class="small muted" style="margin-top:8px"><b>To add it to Orca:</b> File → Import → Import Configs…, pick the
@@ -1978,6 +1981,7 @@ async function renderBackup() {
       "Giantarm PLA Silk Silver @Snapmaker U1" + (gf.elements.as_vendor.checked && n ? `  (vendor: ${n})` : "  (vendor: Giantarm)");
   };
   gf.oninput = example;
+  $("#change-username").onclick = () => usernameDialog(false, () => renderBackup());
   example();
   gf.onsubmit = guard(async (ev) => {
     ev.preventDefault();
@@ -2123,11 +2127,43 @@ window.addEventListener("hashchange", guard(async () => {
   }
 }));
 
+/* Your Filament Forge username: also your group name in Orca, and what friends see. */
+async function usernameDialog(first, after) {
+  const u = await api("/api/settings/username");
+  const start = u.username || u.suggestion || "";
+  const form = openDialog(`<h2>${first ? "Welcome to Filament Forge" : "Your username"}</h2>
+    <p>${first ? "Pick a username. " : ""}It's the name your filaments get in OrcaSlicer, and the name friends see when you share.</p>
+    <div><label>Username</label><input name="username" value="${esc(start)}" maxlength="40" required placeholder="e.g. Vlottiz" autofocus></div>
+    <p class="small" style="margin-top:8px">In Orca: <b id="un-example"></b><br>Friends see: <b id="un-friend"></b></p>
+    ${u.in_orca ? `<label style="display:flex;gap:8px;align-items:center;color:var(--text)" id="un-move-row" hidden><input type="checkbox" name="move" checked>
+      Rename the ${u.in_orca} preset${u.in_orca === 1 ? "" : "s"} already in Orca to the new name (restart Orca afterwards)</label>` : ""}
+    <p class="small muted">Letters, numbers, spaces and . + & - (up to 40). You can change it later.</p>
+    <div class="actions"><button class="primary" value="save">Save</button>${first ? "" : `<button value="cancel" formnovalidate>Cancel</button>`}</div>`,
+  async (fd) => {
+    const r = await api("/api/settings/username", { method: "PUT",
+      json: { username: fd.get("username"), move_orca: fd.get("move") === "on" } });
+    toast(r.moved?.length ? `Saved. Renamed ${r.moved.length} preset${r.moved.length === 1 ? "" : "s"} in Orca: restart Orca to see them.`
+      : `Saved: you're ${r.username}`);
+    after?.();
+  });
+  const upd = () => {
+    const n = form.elements.username.value.trim() || "Username";
+    $("#un-example", form).textContent = `${n} Giantarm PLA Silk Silver @Snapmaker U1`;
+    $("#un-friend", form).textContent = `${n}'s Giantarm PLA Silk Silver`;
+    const row = $("#un-move-row", form);
+    if (row) row.hidden = form.elements.username.value.trim() === start;
+  };
+  form.oninput = upd;
+  upd();
+  if (first) $("#dlg").addEventListener("cancel", (e) => e.preventDefault(), { once: true });  // Esc can't skip it
+}
+
 /* ---------- boot ---------- */
 (async () => {
   try {
     state.meta = await api("/api/meta");
     await loadPrinters();
+    const me = await api("/api/settings/username").catch(() => ({ confirmed: true }));
     let view = "filaments";
     try { view = localStorage.getItem("ff-view") || view; } catch {}
     const swatchLink = location.hash.startsWith("#swatch=") ? decodeURIComponent(location.hash.slice(8)) : "";
@@ -2144,5 +2180,6 @@ window.addEventListener("hashchange", guard(async () => {
       show(view);
     }
     pollAI();
+    if (!me.confirmed && !$("#dlg").open) usernameDialog(true, () => show(localStorage.getItem("ff-view") || "filaments"));
   } catch (e) { toast("Couldn't reach the app server: " + e.message, true); }
 })();

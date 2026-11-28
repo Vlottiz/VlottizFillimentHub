@@ -136,9 +136,14 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         """
         group = orca_group()
         settings = dict(profile["settings"])
-        if group.get("as_vendor") and group.get("name", "").strip():
-            settings["filament_vendor"] = group["name"].strip()
-        name = profile["name"] if in_bundle else orca.group_name(profile["name"], group)
+        if profile.get("shared_from"):  # a friend's filament: their name, not yours
+            if group.get("as_vendor"):
+                settings["filament_vendor"] = profile["shared_from"]
+            name = profile["name"]
+        else:
+            if group.get("as_vendor") and group.get("name", "").strip():
+                settings["filament_vendor"] = group["name"].strip()
+            name = profile["name"] if in_bundle else orca.group_name(profile["name"], group)
         return orca.to_preset(
             name, settings, material=profile.get("material"),
             inherits=profile.get("inherits"), compatible_printers=compat_for(profile),
@@ -1879,8 +1884,59 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         name = body.name.strip()
         if len(name) > 40 or not re.fullmatch(r"[\w .+&-]*", name):
             raise HTTPException(400, "Use letters, numbers, spaces and . + & - (max 40)")
-        db.set_setting("orca_group", {**body.model_dump(), "name": name})
+        db.set_setting("orca_group", {**(db.get_setting("orca_group") or {}), **body.model_dump(), "name": name})
         return orca_group()
+
+    NAME_RE = re.compile(r"[\w .+&-]{1,40}")
+
+    def username_confirmed() -> bool:
+        return bool((db.get_setting("orca_group") or {}).get("confirmed"))
+
+    def orca_copies_count(group: dict) -> int:
+        n = 0
+        for p in db.all("SELECT name FROM profiles WHERE trial_of IS NULL AND shared_from IS NULL"):
+            if orca.find_copies(orca.name_variants(p["name"], group)):
+                n += 1
+        return n
+
+    @app.get("/api/settings/username")
+    def get_username():
+        """Your Filament Forge username. It's also your group name in Orca ("Vlottiz Giantarm PLA ...")
+        and the name friends see."""
+        g = orca_group()
+        saved = db.get_setting("orca_group") or {}
+        used_before = bool(saved) or bool(db.one("SELECT id FROM profiles LIMIT 1"))
+        return {"username": g["name"] if (saved.get("confirmed") or used_before) else "",
+                "confirmed": bool(saved.get("confirmed")), "suggestion": g["name"] if used_before else "",
+                "in_orca": orca_copies_count(g) if used_before else 0}
+
+    class UsernameIn(BaseModel):
+        username: str
+        move_orca: bool = True
+
+    @app.put("/api/settings/username")
+    def set_username(body: UsernameIn):
+        name = body.username.strip()
+        if not NAME_RE.fullmatch(name):
+            raise HTTPException(400, "Use 1-40 letters, numbers, spaces and . + & -")
+        old = orca_group()
+        new = {**old, "name": name, "confirmed": True}
+        moved = []
+        if body.move_orca and old["name"] != name and orca.active_user_dir():
+            # rename what's already in Orca: remove the old-name copies, install under the new name
+            db.set_setting("orca_group", new)
+            target = orca.active_user_dir()
+            for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL AND shared_from IS NULL"):
+                copies = orca.find_copies(orca.name_variants(p["name"], old))
+                if not copies:
+                    continue
+                for c in copies:
+                    _snapshot_file(c["path"], c["name"])  # a safety copy, as for any removal
+                    orca.remove_copy(Path(c["path"]))
+                orca.install(preset_for(p), target)
+                moved.append(p["name"])
+        db.set_setting("orca_group", new)
+        return {**get_username(), "moved": moved, "group": orca_group()}
 
     @app.get("/api/backup")
     def backup():
@@ -2205,7 +2261,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not s.get("my_id"):
             s["my_id"], changed = secrets.token_hex(8), True
         s.setdefault("enabled", False)
-        s.setdefault("my_name", "")
+        s["my_name"] = orca_group().get("name", "").strip() if username_confirmed() else ""
         s.setdefault("relay", share.DEFAULT_RELAY)
         if changed:
             db.set_setting("share", s)
@@ -2321,13 +2377,12 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         s = share_settings()
         if body.enabled is not None:
             s["enabled"] = body.enabled
-        if body.my_name is not None:
-            s["my_name"] = body.my_name.strip()[:40]
         if body.relay is not None:
             r = body.relay.strip().rstrip("/") or share.DEFAULT_RELAY
             if not r.startswith(("https://", "http://")):
                 raise HTTPException(400, "The relay address must start with https://")
             s["relay"] = r
+        s.pop("my_name", None)  # it's your username (Settings), not stored here
         db.set_setting("share", s)
         return get_share_settings()
 
@@ -2449,6 +2504,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         walls = r["data"].get("walls") or {}
         if walls.get("values") and not (old and wallmod.normalise(old.get("walls"))["values"]):
             db.update("profiles", res["profile_id"], {"walls": wallmod.normalise(walls)})
+        db.update("profiles", res["profile_id"], {"shared_from": who})
         db.update("shares", sid, {"status": "accepted", "data": {**r["data"], "imported_profile": res["profile_id"]}})
         return {**profile_detail(res["profile_id"]), "import": res}
 
