@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import calibration, klipper, lookup, materials, orca, orca_link, paths, spools, swatch, troubleshoot, tuning
+from . import cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -147,6 +147,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             "orca_filament_dirs": [str(d) for d in orca.install_dirs()],
             "orca_active_dir": str(orca.active_user_dir() or ""),
             "source_confidence": tuning.SOURCE_CONFIDENCE,
+            "photo_tests": list(cal_photo.READABLE),
         }
 
     # --------------------------------------------------------------- printers
@@ -822,6 +823,29 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     class CalPreview(BaseModel):
         test: str
         inputs: dict = {}
+
+    @app.post("/api/profiles/{pid}/calibrations/read-photo")
+    def read_cal_photo(pid: int, test: str = Form(...), photos: list[UploadFile] = File(...)):
+        """Have the AI pick the best block/pattern on a photo of the test print (a suggestion to check)."""
+        get_profile(pid)
+        if test not in cal_photo.READABLE:
+            raise HTTPException(400, "This test is measured with calipers; a photo can't give the height")
+        if not ai.ready():
+            raise HTTPException(409, "The AI isn't ready yet. Set it up in the AI tab first.")
+        blobs = []
+        for ph in photos[:3]:
+            if Path(ph.filename or "").suffix.lower() not in PHOTO_EXT:
+                raise HTTPException(400, f"{ph.filename}: only photos can be read")
+            data = ph.file.read(MAX_UPLOAD + 1)
+            if len(data) > MAX_UPLOAD:
+                raise HTTPException(400, f"{ph.filename} is over 20 MB")
+            blobs.append(shrink_image(data))
+        try:
+            return cal_photo.read(ai.chat, test, blobs)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"AI step failed: {e}")
 
     @app.post("/api/profiles/{pid}/calibrations/preview")
     def calibration_preview(pid: int, body: CalPreview):

@@ -1182,9 +1182,14 @@ const renderCalTest = guard(async () => {
       <form id="cal-form" novalidate>
         <div class="row">${t.inputs.map(inputHtml).join("")}</div>
         <div id="cal-result" class="result muted">Enter your reading to see the new value.</div>
-        <label>Photos of the print (optional, for your records)</label>
+        <label>Photos of the print (optional, for your records${state.meta.photo_tests.includes(t.id) ? ", or for the AI to read" : ""})</label>
         <div class="drop"><input type="file" name="photos" accept="image/*" multiple></div>
         <div id="cal-thumbs" class="photos"></div>
+        ${state.meta.photo_tests.includes(t.id) ? `<div class="actions" style="margin-top:6px">
+          <button type="button" id="cal-read">Read my photo with the AI</button>
+          <span class="small muted">Picks the best ${t.id === "temperature" ? "block" : t.id === "pressure_advance" ? "V (Pattern test only)" : "square"}
+            from the photo and fills in its label for you to check. Close-up, straight on, good light.</span></div>
+          <div id="cal-ai" class="small"></div>` : ""}
         <label style="margin-top:10px">Notes</label>
         <textarea name="notes" rows="2" placeholder="What you saw, which toolhead, anything odd…"></textarea>
         <label style="margin-top:10px;display:flex;gap:8px;align-items:center;color:var(--text)">
@@ -1230,6 +1235,28 @@ const renderCalTest = guard(async () => {
   form.oninput = onEdit;
   form.onchange = onEdit;
   syncVisible();
+  if ($("#cal-read", form)) $("#cal-read", form).onclick = guard(async () => {
+    if (!form.elements.photos.files.length) return toast("Add a photo of the print first", true);
+    const btn = $("#cal-read", form), out = $("#cal-ai", form);
+    const fd = new FormData();
+    fd.append("test", t.id);
+    for (const f of form.elements.photos.files) fd.append("photos", f);
+    btn.disabled = true; btn.textContent = "Reading… (up to a minute)";
+    try {
+      const r = await api(`/api/profiles/${p.id}/calibrations/read-photo`, { method: "POST", body: fd });
+      if (r.value == null) {
+        out.innerHTML = `<p style="color:var(--bad)">${esc(r.problem)}</p>${r.reason ? `<p class="muted">${esc(r.reason)}</p>` : ""}`;
+        return;
+      }
+      if (t.id === "pressure_advance" && form.elements.method) form.elements.method.value = "pattern";
+      form.elements[r.input].value = r.value;
+      syncVisible();
+      out.innerHTML = `<p>The AI picked <b>${esc(r.value)}</b> <span class="tag">${esc(r.certainty)} certainty</span>.
+        ${esc(r.reason)}</p><p class="muted">Labels it read: ${esc(r.labels_seen.join(", ") || "none")}. Check the print yourself
+        before saving; if you disagree, change the number.</p>`;
+      preview();
+    } finally { btn.disabled = false; btn.textContent = "Read my photo with the AI"; }
+  });
   form.elements.photos.addEventListener("change", () => {
     $("#cal-thumbs").innerHTML = [...form.elements.photos.files].map((f) =>
       `<img src="${URL.createObjectURL(f)}" alt="">`).join("");

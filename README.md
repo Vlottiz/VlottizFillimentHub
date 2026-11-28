@@ -233,6 +233,14 @@ confidence grows with how much weight agrees (up to 90%: only calibration or a r
 values you want and **Use these**; they're marked **Looked up NN%** and count toward the profile's score. Your
 calibrated or proven values are never changed.
 
+## Reading calibration prints from photos
+
+For tests whose answer is a label printed on the part (**temperature tower, flow pass 1 / pass 2 / YOLO, PA
+pattern**), add a photo in the calibration step and click **Read my photo with the AI**. The AI picks the best
+block using the same rules shown in the step, fills in its label, and says why and how sure it is. A label that
+isn't a value the test prints, or isn't one the AI could actually read on the photo, is thrown out. Always check it
+yourself before saving. Height tests (retraction, max flow, PA tower) still need calipers.
+
 ## Backups
 
 **Orca & backup** tab:
