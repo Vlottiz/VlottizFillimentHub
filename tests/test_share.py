@@ -97,12 +97,16 @@ def test_two_friends_share_a_profile(tmp_path, monkeypatch):
     gf.post("/api/share/sync")
     items = gf.get("/api/share/items").json()
     assert items[0]["direction"] == "in" and items[0]["status"] == "new" and items[0]["friend"] == "Nick"
-    assert any("Nick shared" in a["message"] for a in gf.get("/api/alerts").json())
+    assert items[0]["name"] == "Nick's Giantarm PLA Silk Silver"
+    assert any("Nick shared Nick's Giantarm PLA Silk Silver" in a["message"] for a in gf.get("/api/alerts").json())
     nick.post("/api/share/sync")
     assert nick.get("/api/share/items").json()[0]["status"] == "delivered"
 
     # Sam accepts: it's imported with its sources (manual PA) and walls
     prof = gf.post(f"/api/share/items/{items[0]['id']}/accept").json()
+    assert prof["name"] == "Nick's Giantarm PLA Silk Silver @Snapmaker U1"
+    assert prof["filament"]["brand"] == "Giantarm"  # the real brand, not Nick's Orca group name
+    assert "VlottizFF" not in prof["name"]
     assert prof["settings"]["pressure_advance"] == 0.035 and prof["sources"]["pressure_advance"] == "manual"
     assert prof["walls"]["values"]["outer_wall_speed"] == 90
     assert gf.get("/api/share/items").json()[0]["status"] == "accepted"
@@ -136,9 +140,49 @@ def test_offline_friend_gets_it_later(tmp_path, monkeypatch):
     assert nick.get("/api/share/items").json()[0]["status"] == "sent"
     # Sam's app was closed; it picks it up when it next syncs
     gf.post("/api/share/sync")
-    assert gf.get("/api/share/items").json()[0]["name"].startswith("PETG")
+    assert gf.get("/api/share/items").json()[0]["name"].startswith("Nick's PETG")
     # declining keeps it out of the app
     sid = gf.get("/api/share/items").json()[0]["id"]
     gf.post(f"/api/share/items/{sid}/decline")
     assert gf.get("/api/share/items").json()[0]["status"] == "declined"
     assert gf.get("/api/profiles").json() == []
+
+
+def test_shares_never_touch_your_own_profiles(tmp_path, monkeypatch):
+    relay = FakeRelay()
+    nick = make_app(tmp_path, "Nick", relay, monkeypatch)
+    sam = make_app(tmp_path, "Sam", relay, monkeypatch)
+    sam.post("/api/share/join", json={"link": nick.post("/api/share/invite").json()["link"]})
+    nick.post("/api/share/sync")
+    fid = nick.get("/api/share/friends").json()[0]["id"]
+
+    def profile(c, pa):
+        f = c.post("/api/filaments", json={"brand": "Giantarm", "name": "PLA Silk Silver", "material": "PLA", "spec": {}}).json()
+        p = c.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+        c.put(f"/api/profiles/{p['id']}", json={"settings": {"pressure_advance": pa}})
+        return p
+    sams_own = profile(sam, 0.05)        # Sam already has her own profile for the same filament
+    nicks = profile(nick, 0.035)
+
+    def share_and_accept():
+        nick.post("/api/share/send", json={"profile_id": nicks["id"], "friend_ids": [fid]})
+        sam.post("/api/share/sync")
+        new = next(i for i in sam.get("/api/share/items").json() if i["status"] == "new")
+        return sam.post(f"/api/share/items/{new['id']}/accept", json={}).json()
+
+    copy = share_and_accept()
+    assert copy["id"] != sams_own["id"] and copy["name"].startswith("Nick's ")
+    assert sam.get(f"/api/profiles/{sams_own['id']}").json()["settings"]["pressure_advance"] == 0.05  # untouched
+
+    # Sam calibrates Nick's copy on her printer; Nick changes his and shares again
+    sam.post(f"/api/profiles/{copy['id']}/calibrations",
+             data={"test": "pressure_advance", "inputs": '{"method": "pattern", "pa": "0.042"}', "apply": "true"})
+    assert sam.get(f"/api/profiles/{copy['id']}").json()["settings"]["pressure_advance"] == 0.042
+    nick.put(f"/api/profiles/{nicks['id']}", json={"settings": {"pressure_advance": 0.03, "nozzle_temperature": 205}})
+    again = share_and_accept()
+    assert again["id"] == copy["id"]                              # the same "Nick's ..." copy, updated
+    assert again["settings"]["nozzle_temperature"] == 205        # Nick's change came through
+    assert again["settings"]["pressure_advance"] == 0.042        # Sam's own calibration kept
+    assert again["sources"]["pressure_advance"] == "calibrated"
+    assert sam.get(f"/api/profiles/{sams_own['id']}").json()["settings"]["pressure_advance"] == 0.05
+    assert len(sam.get("/api/profiles").json()) == 2

@@ -1781,7 +1781,8 @@ async function shareDialog(p) {
       <div class="actions"><button type="button" class="primary" onclick="document.getElementById('dlg').close(); show('friends')">Go to Friends</button>
       <button value="cancel" formnovalidate>Close</button></div>` : `
     <p class="muted">Sends this profile with its settings, where each value came from (calibrated, proven…) and its walls.
-      They choose whether to add it. Encrypted end to end.</p>
+      It arrives as <b>${esc(st.my_name || "your username")}'s ${esc(p.name.split(" @")[0])}</b>; they choose whether to add it.
+      Encrypted end to end.</p>
     ${!st.enabled ? `<p class="small" style="color:var(--bad)">Sharing is turned off: it'll wait and send when you turn it on (Friends page).</p>` : ""}
     <div class="picks">${linked.map((f) => `<label class="pick"><input type="checkbox" name="f" value="${f.id}"><span><b>${esc(f.name)}</b></span></label>`).join("")}</div>
     <div class="actions"><button class="primary" value="send">Send</button><button value="cancel" formnovalidate>Cancel</button></div>`}`,
@@ -1795,6 +1796,9 @@ async function shareDialog(p) {
 
 async function renderFriends() {
   const [st, friends, items] = await Promise.all([api("/api/share/settings"), api("/api/share/friends"), api("/api/share/items")]);
+  await loadPrinters();
+  const printerPick = (id) => state.printers.length > 1 ? `<select data-accept-printer="${id}" title="Which of your printers it's for">${state.printers.map((pr) =>
+    `<option value="${pr.id}" ${pr.data.orca_link ? "selected" : ""}>${esc(pr.name.split(" (")[0])}</option>`).join("")}</select>` : "";
   const inbox = items.filter((i) => i.direction === "in"), sent = items.filter((i) => i.direction === "out");
   $("#friends-body").innerHTML = `
     <div class="cards wide">
@@ -1804,7 +1808,9 @@ async function renderFriends() {
           <b>File sharing on</b></label>
         <p class="small muted">While on and the app is open, it checks for profiles from friends every 30 seconds and sends yours.
           Off: nothing is sent or received; things you share wait until you turn it back on.</p>
-        <div class="row"><div><label>Your name (what friends see)</label><input id="sh-name" value="${esc(st.my_name)}" maxlength="40" placeholder="e.g. Nick"></div></div>
+        <div class="row"><div><label>Your Filament Forge username</label><input id="sh-name" value="${esc(st.my_name)}" maxlength="40" placeholder="e.g. Vlottiz"></div></div>
+        <p class="small muted" style="margin-top:4px">Friends see what you share as <b>${esc(st.my_name || "Username")}'s</b> + the filament, e.g.
+          "${esc(st.my_name || "Vlottiz")}'s Giantarm PLA Silk Silver". It's added as its own profile and never changes theirs.</p>
         <div class="actions"><button type="button" id="sh-save">Save</button><button type="button" id="sh-sync">Check now</button></div>
         <details><summary class="small">How it works / relay</summary>
           <p class="small muted">Your app and your friend's talk through a relay (${esc(st.default_relay)} by default, free, no account).
@@ -1839,7 +1845,7 @@ async function renderFriends() {
     <div class="card">${inbox.length ? `<table class="settings">${inbox.map((i) => `<tr>
         <td><b>${esc((i.name || "").split(" @")[0])}</b><div class="small muted">from ${esc(i.friend)} · ${fmtDate(i.created)}${i.material ? ` · ${esc(i.material)}` : ""}</div></td>
         <td class="small">${esc(SHARE_STATUS[i.status] || i.status)}</td>
-        <td class="nowrap">${i.status === "new" ? `<button type="button" class="primary" data-accept="${i.id}">Add to my app</button>
+        <td class="nowrap">${i.status === "new" ? `${printerPick(i.id)} <button type="button" class="primary" data-accept="${i.id}">Add to my app</button>
           <button type="button" data-decline="${i.id}">Decline</button>` : i.imported_profile ? `<button type="button" class="link" data-open-prof="${i.imported_profile}">open</button>` : ""}</td></tr>`).join("")}</table>`
       : `<p class="small muted" style="margin:0">Nothing yet.</p>`}</div>
 
@@ -1882,7 +1888,8 @@ async function renderFriends() {
     await api(`/api/share/friends/${b.dataset.unfriend}`, { method: "DELETE" }); renderFriends();
   })));
   $$("[data-accept]").forEach((b) => (b.onclick = guard(async () => {
-    const r = await api(`/api/share/items/${b.dataset.accept}/accept`, { json: {} });
+    const sel = $(`[data-accept-printer="${b.dataset.accept}"]`);
+    const r = await api(`/api/share/items/${b.dataset.accept}/accept`, { json: { printer_id: sel ? Number(sel.value) : null } });
     toast(`Added ${r.name.split(" @")[0]}`); renderFriends();
   })));
   $$("[data-decline]").forEach((b) => (b.onclick = guard(async () => {

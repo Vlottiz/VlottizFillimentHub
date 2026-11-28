@@ -1021,7 +1021,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return Response(s["content"], media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
-    def _import_preset(data: dict, printer_id: int | None) -> dict:
+    def _import_preset(data: dict, printer_id: int | None, name_override: str | None = None) -> dict:
         """Import an Orca filament preset as a filament (log entry) + profile.
 
         Re-importing a preset whose profile already exists updates that profile
@@ -1034,7 +1034,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not parsed["settings"]:
             raise HTTPException(400, "That preset has no settings in it")
         info = orca.filament_from_preset(parsed["name"], parsed["settings"], group)
-        profile_name = orca.strip_group(parsed["name"], group)
+        profile_name = name_override or orca.strip_group(parsed["name"], group)
 
         # material: the name is often more specific than filament_type ("PLA Silk")
         ftype = parsed["material"]
@@ -2264,10 +2264,14 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             elif kind == "profile" and isinstance(msg.get("preset"), dict):
                 if not db.one("SELECT id FROM shares WHERE msg_id = ? AND direction = 'in'", (msg["id"],)):
                     name = str(msg.get("name") or msg["preset"].get("name") or "Filament")[:120]
-                    sid = db.insert("shares", {"friend_id": f["id"], "direction": "in", "msg_id": msg["id"], "name": name,
-                                               "data": {"preset": msg["preset"], "walls": msg.get("walls") or {}},
+                    who = str(msg.get("from_name") or f["name"])[:40]
+                    base = str(msg.get("base") or name.split(" @")[0])[:120]
+                    sid = db.insert("shares", {"friend_id": f["id"], "direction": "in", "msg_id": msg["id"],
+                                               "name": f"{who}'s {base}",
+                                               "data": {"preset": msg["preset"], "walls": msg.get("walls") or {},
+                                                        "from_name": who, "base": base},
                                                "status": "new"})
-                    alert("share", f"{f['name']} shared {name.split(' @')[0]} with you. Review it on the Friends page.",
+                    alert("share", f"{who} shared {who}'s {base} with you. Review it on the Friends page.",
                           {"share_id": sid})
                 publish(f, share.message("ack", me["my_id"], ref=msg["id"]))
             elif kind == "ack":
@@ -2332,7 +2336,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         """Make a friend link to send to one friend."""
         s = share_settings()
         if not s["my_name"]:
-            raise HTTPException(400, "Set your name first, so your friend knows who it's from")
+            raise HTTPException(400, "Set your Filament Forge username first, so your friend knows who it's from")
         fr = share.new_friendship()
         fid = db.insert("friends", {"name": "Waiting for your friend…", "topic": fr["topic"], "key": fr["key"],
                                     "relay": s["relay"], "status": "waiting", "data": {"invited": True}})
@@ -2377,7 +2381,18 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     @app.post("/api/share/send")
     def share_send(body: ShareSendIn):
         p = get_profile(body.profile_id)
-        payload = {"name": p["name"], "preset": preset_for(p), "walls": wallmod.normalise(p.get("walls"))}
+        fil = db.one("SELECT brand FROM filaments WHERE id = ?", (p["filament_id"],)) if p.get("filament_id") else None
+        me = share_settings()
+        if not me["my_name"]:
+            raise HTTPException(400, "Set your Filament Forge username first (Friends page)")
+        preset = preset_for(p, in_bundle=True)  # no group prefix: that's yours, not theirs
+        brand = (fil or {}).get("brand") or p["settings"].get("filament_vendor")
+        if brand and brand.lower() != orca_group().get("name", "").strip().lower():
+            preset["filament_vendor"] = [brand]
+        else:
+            preset.pop("filament_vendor", None)
+        payload = {"name": p["name"], "base": p["name"].split(" @")[0], "from_name": me["my_name"],
+                   "preset": preset, "walls": wallmod.normalise(p.get("walls"))}
         if len(share.seal(share.new_friendship()["key"], payload)) > share.MAX_MESSAGE:
             raise HTTPException(400, "This profile is too big to send this way")
         made = []
@@ -2394,14 +2409,45 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def share_items():
         return [share_view(r) for r in db.all("SELECT * FROM shares ORDER BY id DESC LIMIT 100")]
 
+    class AcceptIn(BaseModel):
+        printer_id: int | None = None
+
     @app.post("/api/share/items/{sid}/accept")
-    def share_accept(sid: int):
+    def share_accept(sid: int, body: AcceptIn | None = None):
+        """Add a friend's filament as its own profile, "<friend>'s <filament> @<your printer>".
+
+        It never merges into one of your profiles. If that friend shares it again, their copy is
+        updated, but values you calibrated or proved on it yourself are kept."""
         r = db.one("SELECT * FROM shares WHERE id = ? AND direction = 'in'", (sid,))
         if not r:
             raise HTTPException(404, "Not found")
-        res = _import_preset(r["data"]["preset"], None)
+        f = db.one("SELECT name FROM friends WHERE id = ?", (r["friend_id"],))
+        who = r["data"].get("from_name") or (f or {}).get("name") or "A friend"
+        base = r["data"].get("base") or (r["name"] or "Filament").split(" @")[0]
+        if base.lower().startswith(f"{who.lower()}'s "):
+            base = base[len(who) + 3:]
+        printers_ = db.all("SELECT * FROM printers ORDER BY id")
+        pr = next((x for x in printers_ if body and x["id"] == body.printer_id), None) \
+            or next((x for x in printers_ if x["data"].get("orca_link")), None) or (printers_[0] if printers_ else None)
+        new_name = f"{who}'s {base}" + (f" @{pr['name'].split('(')[0].strip()}" if pr else "")
+        preset = dict(r["data"]["preset"])
+        preset["name"] = base  # brand and filament come from the plain name and filament_vendor
+        old = db.one("SELECT * FROM profiles WHERE lower(name) = ?", (new_name.lower(),))
+        keep = {}
+        if old:
+            mine = {c["setting"] for c in db.all(
+                "SELECT setting FROM calibrations WHERE profile_id = ? AND applied = 1 AND setting IS NOT NULL", (old["id"],))}
+            mine |= {k for k, v in (old["sources"] or {}).items() if v == "tested"}
+            keep = {k: (old["settings"][k], old["sources"].get(k)) for k in mine if k in old["settings"]}
+        res = _import_preset(preset, pr["id"] if pr else None, name_override=new_name)
+        if keep:
+            prof = get_profile(res["profile_id"])
+            settings, sources = dict(prof["settings"]), dict(prof["sources"])
+            for k, (v, src) in keep.items():
+                settings[k], sources[k] = v, src
+            db.set_profile_settings(res["profile_id"], settings, sources, "Kept your own calibrations")
         walls = r["data"].get("walls") or {}
-        if walls.get("values"):
+        if walls.get("values") and not (old and wallmod.normalise(old.get("walls"))["values"]):
             db.update("profiles", res["profile_id"], {"walls": wallmod.normalise(walls)})
         db.update("shares", sid, {"status": "accepted", "data": {**r["data"], "imported_profile": res["profile_id"]}})
         return {**profile_detail(res["profile_id"]), "import": res}

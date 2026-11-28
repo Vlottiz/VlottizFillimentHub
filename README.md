@@ -269,12 +269,18 @@ works without the plugin: **Printers → Link from Orca**.
 
 **Friends** page:
 
-1. Put in your name and turn **File sharing on**.
+1. Put in your **Filament Forge username** and turn **File sharing on**.
 2. **Make a friend link** and send it to one friend. When they open it (or paste it on their Friends page) with
    Filament Forge running, you're linked for good.
-3. On any profile, **Share with a friend**. It arrives in their **Shared with you** list (and a banner); they choose
-   **Add to my app** or **Decline**. Settings, where each value came from (calibrated, proven, looked up…) and walls
-   all come across. You see **delivered ✓** once their app has it.
+3. On any profile, **Share with a friend**. It arrives in their **Shared with you** list (and a banner) as
+   **"<your username>'s <filament>"**, e.g. "Vlottiz's Giantarm PLA Silk Silver"; they choose **Add to my app** (and
+   which of their printers it's for) or **Decline**. Settings, where each value came from (calibrated, proven, looked
+   up…) and walls all come across, with the filament's real brand (your Orca group name isn't sent). You see
+   **delivered ✓** once their app has it.
+
+A shared filament is always its own profile, so it never changes one of theirs, even for the same filament. If you
+share it again later, their "Vlottiz's …" copy is updated, but anything they calibrated or proved on it themselves
+is kept.
 
 How: the two apps talk through a relay ([ntfy.sh](https://ntfy.sh) by default: free, no account), with everything
 encrypted (AES-GCM) using a key that only the two of you have, from the friend link. The relay only sees scrambled
