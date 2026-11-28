@@ -215,6 +215,24 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
 - **Running low:** the Spools page lists filaments with under 150 g (or 20% of a spool) left and no full spool
   waiting, with a **Buy more** link from the filament's store page.
 
+## Look up settings
+
+On a profile, **Look up settings** shows what others use for that filament, each value with its sources and a
+confidence score:
+
+- **OrcaSlicer's own filament profiles** (offline): Orca ships profiles for hundreds of brands. The app matches yours
+  by brand, product name and material (silk only matches silk), prefers ones made for your printer, and counts a
+  profile Orca keeps in several copies once. Only values the brand set itself count; Orca's generic defaults don't.
+- **The web** (optional, needs the AI): searches "<brand> <filament> <printer> orca slicer settings", the AI reads
+  the top pages, and any value not actually written on the page is dropped. Uses DuckDuckGo, or Brave Search if you
+  add a free API key in the dialog (more reliable).
+
+Each source has a weight: maker's site 1.0, Orca's profile 0.8, Printables/MakerWorld 0.6, forums 0.5, other sites
+0.4; ×1.25 if it's for your printer, ×0.85 for another printer. The suggestion is the weighted middle value; the
+confidence grows with how much weight agrees (up to 90%: only calibration or a real print reaches 100%). Tick the
+values you want and **Use these**; they're marked **Looked up NN%** and count toward the profile's score. Your
+calibrated or proven values are never changed.
+
 ## Backups
 
 **Orca & backup** tab:

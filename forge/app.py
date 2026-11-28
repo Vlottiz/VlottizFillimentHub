@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import calibration, klipper, materials, orca, orca_link, paths, spools, swatch, troubleshoot, tuning
+from . import calibration, klipper, lookup, materials, orca, orca_link, paths, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -573,7 +573,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     @app.post("/api/profiles/{pid}/rebuild")
     def rebuild_profile(pid: int):
-        """Recompute from material/spec/printer, keeping manual + calibrated values."""
+        """Recompute from material/spec/printer, keeping manual, calibrated and looked-up values."""
         p = get_profile(pid)
         f = db.one("SELECT * FROM filaments WHERE id = ?", (p["filament_id"],)) if p.get("filament_id") else None
         material = (f or {}).get("material") or p.get("material")
@@ -586,7 +586,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         )
         settings, sources = built["settings"], built["sources"]
         for k, src in p["sources"].items():
-            if src in ("manual", "calibrated", "tested", "imported") and k in p["settings"]:
+            if (src in ("manual", "calibrated", "tested", "imported") or str(src).startswith("community")) and k in p["settings"]:
                 settings[k] = p["settings"][k]
                 sources[k] = src
         db.update("profiles", pid, {"notes": built["notes"]})
@@ -1908,6 +1908,100 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             raise HTTPException(400, str(e))
         except Exception as e:
             raise HTTPException(502, f"AI step failed: {e}")
+
+    # ------------------------------------------------------ settings lookup
+    class LookupSettingsIn(BaseModel):
+        brave_key: str | None = None
+
+    @app.get("/api/settings/lookup")
+    def get_lookup_settings():
+        s = db.get_setting("lookup") or {}
+        return {"brave_key_set": bool(s.get("brave_key")), "engine": "Brave" if s.get("brave_key") else "DuckDuckGo"}
+
+    @app.put("/api/settings/lookup")
+    def set_lookup_settings(body: LookupSettingsIn):
+        s = db.get_setting("lookup") or {}
+        s["brave_key"] = (body.brave_key or "").strip() or None
+        db.set_setting("lookup", s)
+        return get_lookup_settings()
+
+    class LookupIn(BaseModel):
+        web: bool = True
+        max_pages: int = 5
+
+    @app.post("/api/profiles/{pid}/lookup")
+    def profile_lookup(pid: int, body: LookupIn):
+        """What others use for this filament: Orca's own profiles, and (optionally) the web."""
+        p = get_profile(pid)
+        fil = db.one("SELECT * FROM filaments WHERE id = ?", (p["filament_id"],)) if p.get("filament_id") else None
+        brand = ((fil or {}).get("brand") or p["settings"].get("filament_vendor") or "").strip()
+        if brand.lower() == orca_group().get("name", "").strip().lower():
+            brand = ""
+        name = ((fil or {}).get("name") or orca.strip_group(p["name"], orca_group()).split(" @")[0]).strip()
+        if brand and name.lower().startswith(brand.lower()):
+            name = name[len(brand):].strip()
+        material = p.get("material") or p["settings"].get("filament_type") or ""
+        printer = (printer_dict(p.get("printer_id")) or {}).get("orca_printer")
+        notes, sources = [], []
+        try:
+            sources += lookup.match_profiles(brand, name, material, printer)
+        except OSError as e:
+            notes.append(f"Couldn't read Orca's profiles: {e}")
+        if not lookup.resource_dirs():
+            notes.append("Orca's profile folder wasn't found, so only the web was searched.")
+        query = lookup.search_query(brand, name, material, printer)
+        if body.web:
+            if not ai.ready():
+                notes.append("The web search needs the AI (AI tab) to read the pages; only Orca's profiles were used.")
+            else:
+                try:
+                    results = lookup.search(query, (db.get_setting("lookup") or {}).get("brave_key"),
+                                            limit=max(1, min(body.max_pages, 8)))
+                except Exception as e:  # noqa: BLE001
+                    results = []
+                    notes.append(f"The web search didn't work ({e}). Only Orca's profiles were used.")
+                if not results:
+                    notes.append("The web search came back empty (search engines sometimes block apps). "
+                                 "A free Brave Search key in the lookup settings makes it reliable.")
+                for r in results:
+                    page = lookup.read_page(ai.chat, r["url"], r["title"], brand, printer, ai_extract.fetch_url)
+                    if page:
+                        sources.append(page)
+                if results and not any(s["kind"] != "orca" for s in sources):
+                    notes.append("The pages found didn't list settings the AI could check against the page text.")
+        combined = lookup.combine(sources)
+        for key, c in combined.items():
+            c["current"] = p["settings"].get(key)
+            c["current_source"] = (p.get("sources") or {}).get(key)
+        return {"filament": {"brand": brand, "name": name, "material": material, "printer": printer},
+                "query": query, "sources": sources, "settings": combined, "notes": notes}
+
+    class LookupApplyIn(BaseModel):
+        values: dict[str, float]
+        confidence: dict[str, int] = {}
+
+    @app.post("/api/profiles/{pid}/lookup/apply")
+    def apply_lookup(pid: int, body: LookupApplyIn):
+        """Use looked-up values. They're marked 'Looked up' with their confidence."""
+        p = get_profile(pid)
+        settings, sources = dict(p["settings"]), dict(p.get("sources") or {})
+        changed = []
+        for key, val in body.values.items():
+            if key not in lookup.SETTINGS:
+                raise HTTPException(400, f"{key} can't be set from a lookup")
+            _, lo, hi, *_r = lookup.SETTINGS[key]
+            if not lo <= val <= hi:
+                raise HTTPException(400, f"{key} = {val} is out of range")
+            if sources.get(key) in ("calibrated", "tested"):
+                continue  # never overwrite your own results
+            settings[key] = int(val) if float(val).is_integer() and key != "filament_flow_ratio" else val
+            conf = max(10, min(lookup.MAX_CONFIDENCE, int(body.confidence.get(key, 60))))
+            sources[key] = f"community:{conf}"
+            changed.append(key)
+        if changed:
+            db.update("profiles", pid, {"settings": settings, "sources": sources, "updated": time.time()})
+            db.save_profile_version(pid, f"Looked up: {', '.join(changed)}")
+        return {**profile_detail(pid), "changed": changed}
 
     @app.exception_handler(HTTPException)
     async def http_err(_, exc: HTTPException):

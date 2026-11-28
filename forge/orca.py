@@ -370,13 +370,14 @@ QR_FIELDS_V1 = [
     "close_fan_the_first_x_layers", "fan_cooling_layer_time", "slow_down_layer_time",
 ]
 SOURCE_CODES = {"calibrated": "c", "tested": "t", "manual": "m", "imported": "i",
-                "printer": "p", "manufacturer": "f", "baseline": "b"}
+                "printer": "p", "manufacturer": "f", "baseline": "b", "community": "o"}
 _CODE_SOURCES = {v: k for k, v in SOURCE_CODES.items()}
 _TAG = re.compile(r"\[ff1:([a-z-]+)\]")
 
 
 def sources_code(settings: dict, sources: dict) -> str:
-    return "".join(SOURCE_CODES.get(sources.get(k, ""), "-") if k in settings else "-" for k in QR_FIELDS_V1)
+    return "".join(SOURCE_CODES.get(sources.get(k, "").split(":")[0], "-") if k in settings else "-"
+                   for k in QR_FIELDS_V1)
 
 
 def read_sources_tag(notes: str, settings: dict) -> dict:

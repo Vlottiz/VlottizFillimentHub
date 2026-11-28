@@ -221,3 +221,7 @@ table.usage select { max-width: 200px; margin-top: 2px; }
 .alert { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 14px;
   border-radius: 10px; background: color-mix(in srgb, var(--bad) 12%, var(--panel)); border: 1px solid var(--bad); }
 .dry-due { color: var(--bad); font-weight: 600; }
+
+.src.community { background: var(--src-manufacturer); opacity: .85; }
+table.lookup td { vertical-align: middle; }
+.lk-sources li { margin: 3px 0; }

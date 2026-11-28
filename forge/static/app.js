@@ -6,7 +6,12 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtDate = (t) => t ? new Date(t * 1000).toLocaleString() : "";
-const SRC_LABEL = { calibrated: "Calibrated", tested: "Proven in a print", manual: "You set", imported: "Imported", printer: "Printer limit",
+const srcTag = (src) => {
+  const [kind, conf] = String(src || "").split(":");
+  const label = kind === "community" ? `Looked up${conf ? ` ${conf}%` : ""}` : (SRC_LABEL[kind] || kind);
+  return `<span class="src ${esc(kind)}">${esc(label)}</span>`;
+};
+const SRC_LABEL = { community: "Looked up", calibrated: "Calibrated", tested: "Proven in a print", manual: "You set", imported: "Imported", printer: "Printer limit",
   manufacturer: "Manufacturer", baseline: "Material default" };
 
 const state = { meta: null, printers: [], filaments: [], profiles: [], current: null,
@@ -675,6 +680,82 @@ function wireWalls(p, el) {
   });
 }
 
+/* Look up what others use: Orca's own profiles, and the web read by the AI. */
+async function lookupDialog(p) {
+  const [ls, st] = await Promise.all([api("/api/settings/lookup"), api("/api/ai/status").catch(() => null)]);
+  state.aiReady = st?.state === "ready";
+  const form = openDialog(`<h2>Look up settings for ${esc(p.name.split(" @")[0])}</h2>
+    <p class="muted">Checks OrcaSlicer's own filament profiles (offline) and, if you like, searches the web, where the AI reads each page.
+      Every suggestion shows where it came from and how sure it is. Nothing changes until you pick values and click <b>Use these</b>.</p>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="web" ${state.aiReady ? "checked" : ""}>
+      Also search the web (${esc(ls.engine)}${state.aiReady ? "" : "; needs the AI, set it up in the AI tab"})</label>
+    <div class="actions"><button type="button" class="primary" id="lk-go">Look up</button><button value="cancel" formnovalidate>Close</button></div>
+    <div id="lk-out"></div>
+    <details style="margin-top:12px"><summary class="small">Search engine</summary>
+      <p class="small muted">Without a key the app uses DuckDuckGo, which sometimes blocks apps. A free Brave Search API key
+        (search “Brave Search API”, the free plan is 2,000 searches a month) is more reliable. It's stored only on this computer.</p>
+      <div class="row"><div><label>Brave Search API key</label><input id="lk-key" type="password" placeholder="${ls.brave_key_set ? "saved (leave blank to keep)" : "optional"}"></div></div>
+      <div class="actions"><button type="button" id="lk-key-save">Save key</button>${ls.brave_key_set ? `<button type="button" id="lk-key-clear">Remove key</button>` : ""}</div>
+    </details>`, () => {});
+  $("#lk-key-save", form).onclick = guard(async () => {
+    const v = $("#lk-key", form).value.trim();
+    if (!v) return toast("Paste a key first", true);
+    await api("/api/settings/lookup", { method: "PUT", json: { brave_key: v } });
+    toast("Saved"); lookupDialog(p);
+  });
+  if ($("#lk-key-clear", form)) $("#lk-key-clear", form).onclick = guard(async () => {
+    await api("/api/settings/lookup", { method: "PUT", json: { brave_key: null } }); toast("Removed"); lookupDialog(p);
+  });
+  $("#lk-go", form).onclick = guard(async () => {
+    const btn = $("#lk-go", form);
+    btn.disabled = true; btn.textContent = form.elements.web.checked ? "Searching… (the AI reads each page, ~1 min)" : "Looking…";
+    let r;
+    try { r = await api(`/api/profiles/${p.id}/lookup`, { json: { web: form.elements.web.checked } }); }
+    finally { btn.disabled = false; btn.textContent = "Look up again"; }
+    const keys = Object.keys(r.settings);
+    const confOf = (src) => { const [k, c] = String(src || "baseline").split(":");
+      return c ? Number(c) : (state.meta.source_confidence[k] ?? 40); };
+    const fmt = (v) => (v == null ? "—" : Number(v) === Math.round(v) ? String(Math.round(v)) : String(+Number(v).toFixed(3)));
+    $("#lk-out", form).innerHTML = `
+      ${r.notes.map((n) => `<p class="small" style="color:var(--warn, var(--bad))">${esc(n)}</p>`).join("")}
+      ${!keys.length ? `<p>Nothing found for <b>${esc([r.filament.brand, r.filament.name].join(" "))}</b>.
+          ${r.filament.brand ? "" : "Add the brand on the filament (Filaments page) so Orca's brand profiles can be matched."}</p>` : `
+      <table class="settings lookup">
+        <tr class="small muted"><td></td><td>Setting</td><td>Yours now</td><td>Suggested</td><td>Confidence</td></tr>
+        ${keys.map((k) => { const c = r.settings[k], locked = ["calibrated", "tested"].includes(c.current_source);
+          const better = !locked && c.confidence > confOf(c.current_source) && fmt(c.value) !== fmt(c.current);
+          return `<tr>
+          <td><input type="checkbox" data-lk="${esc(k)}" ${better ? "checked" : ""} ${locked ? "disabled title='Your own calibration is kept'" : ""}></td>
+          <td>${esc(c.label)}</td>
+          <td class="nowrap">${esc(fmt(c.current))} ${c.current_source ? srcTag(c.current_source) : ""}</td>
+          <td class="nowrap"><b>${esc(fmt(c.value))}</b></td>
+          <td><div class="bar-meter ${c.confidence < 50 ? "low" : ""}" style="width:90px;display:inline-block;vertical-align:middle"><span style="width:${c.confidence}%"></span></div>
+            <b>${c.confidence}%</b> <span class="small muted">${c.agree} of ${c.of} source${c.of > 1 ? "s" : ""} agree:
+            ${c.from.map((f) => `${esc(fmt(f.value))} <sup>${f.source + 1}</sup>`).join(", ")}</span></td></tr>`; }).join("")}
+      </table>
+      <div class="actions"><button type="button" class="primary" id="lk-apply">Use these</button></div>`}
+      ${r.sources.length ? `<h3 style="margin-top:14px">Sources</h3><ol class="small lk-sources">${r.sources.map((s) => `<li>
+          ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>` : esc(s.title)}
+          <span class="muted">· ${esc({ orca: "OrcaSlicer's own profile", maker: "the maker's site", community: "Printables/MakerWorld",
+            forum: "forum / Reddit", web: "website" }[s.kind] || s.kind)} · for ${esc(s.fits)} · weight ${s.weight}</span></li>`).join("")}</ol>
+        <p class="small muted">Weight: the maker's site 1.0, Orca's profile 0.8, Printables/MakerWorld 0.6, forums 0.5, other sites 0.4;
+          ×1.25 when it's for your printer, ×0.85 for a different printer. Confidence grows with how much weight agrees, up to 90%:
+          only your own calibration or a print reaches 100%.</p>` : ""}
+      <p class="small muted">Searched for: ${esc(r.query)}</p>`;
+    const apply = $("#lk-apply", form);
+    if (apply) apply.onclick = guard(async () => {
+      const values = {}, confidence = {};
+      $$("[data-lk]:checked", form).forEach((b) => { values[b.dataset.lk] = r.settings[b.dataset.lk].value;
+        confidence[b.dataset.lk] = r.settings[b.dataset.lk].confidence; });
+      if (!Object.keys(values).length) return toast("Tick the values you want", true);
+      const res = await api(`/api/profiles/${p.id}/lookup/apply`, { json: { values, confidence } });
+      toast(`Updated ${res.changed.length} setting${res.changed.length === 1 ? "" : "s"}. Install into Orca again to use them.`);
+      $("#dlg").close();
+      renderProfile(p.id);
+    });
+  });
+}
+
 function todoPanel(p) {
   const todo = p.confidence.todo || [];
   if (!todo.length) {
@@ -687,7 +768,7 @@ function todoPanel(p) {
     <b>To reach 100%</b> <span class="muted small">(biggest gains first)</span>
     <ul>${todo.map((t) => `<li>
       <span class="gain">+${t.gain}%</span> <b>${esc(label(t.key))}</b>
-      <span class="src ${esc(t.source)}">${esc(SRC_LABEL[t.source] || t.source)}</span>
+      ${srcTag(t.source)}
       ${t.test
         ? `<button class="link" data-run-test="${esc(t.test)}">Run ${esc(testTitle(t.test))}</button>
            <span class="muted small">or</span> <button class="link" data-confirm="${esc(t.key)}">it's proven in a print</button>`
@@ -779,7 +860,7 @@ const renderProfile = guard(async (id) => {
     return `<tr><td>${esc(label)} ${unit ? `<span class="muted small">(${esc(unit)})</span>` : ""}</td>
       <td><input data-key="${esc(key)}" ${isText ? "" : `type="text" inputmode="decimal"`} value="${esc(val ?? "")}"
          data-orig="${esc(val ?? "")}" ${step ? `data-step="${step}"` : ""}></td>
-      <td>${src ? `<span class="src ${esc(src)}">${esc(SRC_LABEL[src] || src)}</span>` : ""}</td>
+      <td>${src ? srcTag(src) : ""}</td>
       <td>${range}</td></tr>`;
   };
 
@@ -809,6 +890,7 @@ const renderProfile = guard(async (id) => {
       <button id="pf-uninstall" hidden>Remove from Orca</button>
       <button id="pf-cal">Calibrate</button>
       <button id="pf-rebuild" title="Recalculate from material, specs and printer. Your edits and calibrations are kept.">Rebuild</button>
+      <button id="pf-lookup" title="See what Orca's own profiles and people online use for this filament">Look up settings</button>
       <button id="pf-fix">Fix a print problem</button>
       <button id="pf-qr">Print QR swatch</button>
       <button id="pf-preview">Show JSON</button>
@@ -890,6 +972,7 @@ const renderProfile = guard(async (id) => {
   $("#pf-add-spool") && ($("#pf-add-spool").onclick = () => spoolForm({ profile_id: p.id }, () => renderProfile(p.id)));
   wireWalls(p, el);
   $("#pf-fix").onclick = () => fixDialog(p);
+  $("#pf-lookup").onclick = () => lookupDialog(p);
   $$("[data-trial]", el).forEach((b) => (b.onclick = guard(async () => {
     const result = b.dataset.trial;
     if (result === "not_better" && !confirm("Delete this trial profile? The original stays as it was.")) return;
@@ -1080,7 +1163,7 @@ const renderCalTest = guard(async () => {
     <div class="detail">
       <h2 style="margin-top:0">${esc(t.title)}</h2>
       ${t.setting ? `<p class="small muted">Current ${esc(label)}: <b>${esc(cur ?? "not set")}</b>
-        ${p.sources[t.setting] ? `<span class="src ${esc(p.sources[t.setting])}">${esc(SRC_LABEL[p.sources[t.setting]])}</span>` : ""}</p>` : ""}
+        ${p.sources[t.setting] ? srcTag(p.sources[t.setting]) : ""}</p>` : ""}
 
       <div class="guide">
         <div class="gstep"><span class="num">1</span><div><b>Print it</b>
