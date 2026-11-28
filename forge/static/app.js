@@ -60,7 +60,7 @@ function show(view) {
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
   ({ filaments: renderFilaments, profiles: loadProfiles, calibrate: renderCalibrate,
-    printers: renderPrinters, backup: renderBackup, ai: renderAI })[view]?.();
+    printers: renderPrinters, backup: renderBackup, ai: renderAI, spools: renderSpools })[view]?.();
   try { localStorage.setItem("ff-view", view); } catch {}
 }
 $$("#tabs button").forEach((b) => (b.onclick = () => show(b.dataset.view)));
@@ -292,6 +292,108 @@ async function importPresets(fileList) {
 }
 
 $("#import-json").onclick = () => $("#import-json-file").click();
+/* After scanning a swatch: 1) in the app? 2) in Orca? 3) which toolhead? */
+async function swatchCheck(link) {
+  let c = await api("/api/swatch/check", { json: { link } });
+  const st = { app: c.app.status === "same", orca: false, done: false };
+  const form = openDialog(`<div id="sc"></div>`, () => {});
+  const box = $("#sc", form);
+  const label = (k) => state.meta.fields.find((f) => f.key === k)?.label || k;
+  const refresh = async () => { c = await api("/api/swatch/check", { json: { link } }); st.orca = st.orca || (c.orca.installed && c.orca.up_to_date); draw(); };
+  st.orca = c.orca.installed && c.orca.up_to_date;
+
+  const step = (n, title, done, active, body) => `<div class="sc-step ${done ? "done" : ""} ${active ? "active" : ""}">
+    <div class="sc-head"><span class="num">${done ? "✓" : n}</span><b>${title}</b></div>${active || done ? `<div class="sc-body">${body}</div>` : ""}</div>`;
+
+  const draw = () => {
+    const sw = c.swatch, a = c.app, o = c.orca;
+    const appBody = a.status === "missing" ? (a.can_add === false
+        ? `<p>This is a quick-scan swatch, which only holds the name, and <b>${esc(sw.name.split(" @")[0])}</b> isn't in this app.
+            It was made on another computer: ask for a full-settings swatch or the profile's .json.</p>`
+        : `<p>Not in Filament Forge yet.</p>
+        <div class="actions"><button type="button" class="primary" data-sc="add">Add it to the app</button></div>`)
+      : a.status === "same" || st.app ? `<p>In the app${a.status === "same" && !sw.short ? ", with the same values as the swatch" : ""}.</p>`
+      : `<p>In the app, but these values are different from the swatch:</p>
+        <table class="settings changes">${a.diffs.map((d) => `<tr><td>${esc(d.label)}</td>
+          <td class="nowrap">app <b>${esc(d.app ?? "—")}</b> · swatch <b>${esc(d.swatch ?? "—")}</b></td></tr>`).join("")}</table>
+        <div class="actions"><button type="button" class="primary" data-sc="update">Use the swatch's values</button>
+          <button type="button" data-sc="keep">Keep the app's</button></div>`;
+    const orcaBody = st.orca ? `<p>In Orca${o.installed && o.up_to_date ? " and up to date" : ""}.${o.orca_running ? " Restart Orca if it was just installed." : ""}</p>`
+      : `<p>${o.installed ? (o.copies > 1 ? `In Orca ${o.copies} times; installing tidies it up.` : "In Orca, but older than the app's version.") : "Not in Orca yet."}</p>
+        <div class="actions">${state.meta.orca_active_dir ? `<button type="button" class="primary" data-sc="install">${o.installed ? "Update in Orca" : "Install into Orca"}</button>` :
+          `<span class="small muted">Orca's folder wasn't found; use Export on the profile page.</span>`}
+          <button type="button" data-sc="skip-orca">Skip</button></div>`;
+    const printers = c.printers.map((pr) => `<div class="sc-printer"><div class="small muted">${esc(pr.name)}${pr.matches ? "" : " (not the printer this swatch was made for)"}</div>
+        <div class="toolheads">${Object.entries(pr.loaded).map(([n, v]) => `<button type="button" class="toolhead" data-th="${pr.id}:${n}">
+          <b>T${n}</b><span class="small">${v ? esc(v.name.split(" @")[0]) : "empty"}</span>
+          ${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}</button>`).join("")}</div></div>`).join("");
+    const thBody = st.done ? `<p>${esc(st.done)}</p>` : `<p>Which toolhead is it loaded in?</p>${printers}
+        <div class="actions"><button type="button" data-sc="no-load">Just adding it, not loading it</button></div>`;
+
+    box.innerHTML = `<h2 style="display:flex;gap:10px;align-items:center"><span class="swatch" style="width:22px;height:22px;background:${esc(sw.colour || "#ccc")}"></span>
+        ${esc(sw.name.split(" @")[0])}</h2>
+      <p class="small muted" style="margin-top:-6px">${esc(sw.material || "")}${sw.nozzle ? ` · ${esc(sw.nozzle)} °C` : ""}${sw.printer ? ` · for ${esc(sw.printer)}` : ""}
+        ${sw.calibrated.length ? ` · ${sw.calibrated.length} settings calibrated` : ""}</p>
+      ${step(1, "In Filament Forge", st.app, !st.app, appBody)}
+      ${step(2, "In OrcaSlicer", st.orca, st.app && !st.orca, orcaBody)}
+      ${step(3, "Loaded in a toolhead", !!st.done, st.app && st.orca, thBody)}
+      <div class="actions">${st.done && c.app.profile_id ? `<button type="button" class="primary" data-sc="open">Open the profile</button>` : ""}
+        <button value="cancel" formnovalidate>Close</button></div>`;
+
+    box.querySelectorAll("[data-sc]").forEach((b) => (b.onclick = guard(async () => {
+      const act = b.dataset.sc;
+      if (act === "add" || act === "update") {
+        await api("/api/swatch/apply", { json: { link, action: act } });
+        toast(act === "add" ? "Added to the app" : "Updated from the swatch");
+        st.app = true; await refresh(); loadProfiles(); renderFilaments();
+      } else if (act === "keep") { st.app = true; draw(); }
+      else if (act === "install") {
+        const r = await api(`/api/profiles/${c.app.profile_id}/install`, { json: { target_dir: state.meta.orca_active_dir } });
+        toast(r.message); st.orca = true; await refresh();
+      } else if (act === "skip-orca") { st.orca = true; draw(); }
+      else if (act === "no-load") { st.done = "Added; not loaded in a toolhead."; draw(); }
+      else if (act === "open") { $("#dlg").close(); state.current = c.app.profile_id; show("profiles"); }
+    })));
+    box.querySelectorAll("[data-th]").forEach((b) => (b.onclick = guard(async () => {
+      const [prid, n] = b.dataset.th.split(":");
+      await api(`/api/printers/${prid}/toolheads/${n}`, { method: "PUT", json: { profile_id: c.app.profile_id } });
+      st.done = `Loaded in toolhead ${n}. In Orca, choose it for filament ${n} on the Prepare tab` +
+        (c.orca.orca_running ? " (restart Orca first if it was just installed)." : ".");
+      await refresh();
+      await spoolPick(box, c.app.profile_id, prid, n);
+    })));
+  };
+  draw();
+}
+
+/* Which spool is it? Shown after loading a filament in a toolhead. */
+async function spoolPick(box, profileId, prid, n) {
+  const list = await api(`/api/spools?profile_id=${profileId}`);
+  const el = document.createElement("div");
+  el.className = "sc-step active";
+  const draw = (msg) => {
+    el.innerHTML = `<div class="sc-head"><span class="num">#</span><b>Which spool?</b></div><div class="sc-body">${msg || (list.length
+      ? `<p>Pick the spool you loaded, so prints come off the right one.</p><div class="toolheads">${list.map((sp) =>
+          `<button type="button" class="toolhead" data-sp="${sp.id}"><b>#${sp.number}</b><span class="small">${spoolLeft(sp)}</span></button>`).join("")}
+          <button type="button" class="toolhead" data-sp="new"><b>+ New</b><span class="small">a new spool</span></button></div>`
+      : `<p>No spools of this yet. Is it a new spool?</p><div class="actions"><button type="button" class="primary" data-sp="new">Add spool #1 (1 kg)</button></div>`)}</div>`;
+    el.querySelectorAll("[data-sp]").forEach((b) => (b.onclick = guard(async () => {
+      let id = b.dataset.sp;
+      if (id === "new") id = (await api("/api/spools", { json: { profile_id: profileId } }))[0].id;
+      await api(`/api/printers/${prid}/toolheads/${n}`, { method: "PUT", json: { profile_id: profileId, spool_id: Number(id) } });
+      const sp = (await api(`/api/spools?profile_id=${profileId}`)).find((x) => x.id == id);
+      draw(`<p>Spool <b>${esc(sp.label)}</b> is in T${n}. Orca prints will be taken off it.</p>`);
+    })));
+  };
+  if (list.length === 1) {
+    draw(`<p>Spool <b>${esc(list[0].label)}</b> (${spoolLeft(list[0])}) is in T${n}.</p>`);
+  } else draw();
+  const actions = box.querySelector(":scope > .actions");
+  box.insertBefore(el, actions);
+}
+
+const spoolLeft = (sp) => sp.remaining_g == null ? "? g" : `${Math.round(sp.remaining_g)} g left`;
+
 async function importSwatchLink(link) {
   const p = await api("/api/import-swatch-link", { json: { link } });
   toast(`Imported ${p.name}: ${p.import.new_profile ? (p.import.new_filament ? "new filament + profile" : "new profile") : "updated"}`);
@@ -313,7 +415,7 @@ $("#import-link").onclick = () => {
       <div class="actions"><button type="button" id="scan-link-go">Import link</button></div></details>
     <div class="actions"><button value="cancel" formnovalidate>Close</button></div>`, () => {});
   const msg = (t, bad) => { const m = $("#scan-msg", form); m.textContent = t; m.style.color = bad ? "var(--bad)" : ""; };
-  const done = async (link) => { stop(); $("#dlg").close(); await importSwatchLink(link); };
+  const done = async (link) => { stop(); $("#dlg").close(); await swatchCheck(link); };
   $("#dlg").addEventListener("close", stop, { once: true });
 
   const send = async (blob, importNow) => {
@@ -598,17 +700,20 @@ function todoPanel(p) {
 
 async function qrDialog(p) {
   const qs = await api("/api/settings/qr");
-  let size = 60, style = "two_colour", thickness = 5;
+  let size = 0, style = "two_colour", thickness = 5, code = "full";
   const form = openDialog(`<h2>Print a QR swatch</h2>
-    <p class="small muted">A plate with a QR code on top. Scanning it with a phone opens this profile and lets you save the
-      <b>.json</b> or <b>VlottizFF bundle</b>, or send it to someone. The profile is stored in the code itself, so it works anywhere.</p>
+    <p class="small muted">A plate with a QR code on top. Scan it with your phone or the app's <b>Scan swatch</b> to bring this
+      filament up: is it in the app, is it in Orca, and which toolhead is it in.</p>
     <div class="qr-wrap"><div id="qr-img" class="qr-img"></div>
       <div style="flex:1;min-width:220px">
+        <div><label>What the code holds</label><select name="code">
+          <option value="full">Full settings: works on anyone's phone or app</option>
+          <option value="short">Quick scan: just the name (smaller plate, only for this app)</option></select></div>
         <div class="row two">
           <div><label>Style</label><select name="style">
             <option value="two_colour">Two-colour (best scanning)</option>
             <option value="hollow">Hollowed out (one colour)</option></select></div>
-          <div><label>Size (mm)</label><input name="size" type="number" min="40" max="120" step="5" value="60"></div>
+          <div><label>Size (mm)</label><input name="size" type="number" min="30" max="250" step="1" value=""></div>
           <div><label>Thickness (mm)</label><input name="thickness" type="number" min="2" max="10" step="0.5" value="5"></div>
         </div>
         <div><label>Text printed under the code (blank for none)</label><input name="label" maxlength="80"></div>
@@ -626,20 +731,23 @@ async function qrDialog(p) {
       <div class="actions"><button type="button" id="qr-base-save">Save address</button></div>
     </details>`, () => {});
   const tips = {
-    two_colour: "Important: in Orca, give the “QR code and name (second colour)” part a dark filament in another toolhead (it's the top 0.6 mm). If both parts use the same filament, the code is invisible.",
+    two_colour: "In Orca, give the “QR code and name (second colour)” part a dark matte filament in another toolhead. Phones read best with a matte, light base: silk and other shiny filaments reflect light and make the code hard to read, so if this filament is silk, try a white or grey matte plate with a small strip of the silk on the side. Turn ironing off for the top.",
     hollow: "One colour: the dark squares are cut almost all the way through, so their shadows make the code. Scan in even light; a lighter filament works best.",
   };
   const refresh = guard(async () => {
-    size = Number(form.elements.size.value) || 60;
+    if (form.elements.code.value !== code) { code = form.elements.code.value; form.elements.size.value = ""; }
+    size = Number(form.elements.size.value) || 0;  // 0 = the smallest plate with 1.5 mm squares
     style = form.elements.style.value;
     thickness = Number(form.elements.thickness.value) || 5;
-    const q = await api(`/api/profiles/${p.id}/qr?size=${size}`);
+    const q = await api(`/api/profiles/${p.id}/qr?size=${size || 30}&code=${code}`);
+    if (!form.elements.size.value) form.elements.size.placeholder = `${q.min_size_mm} (smallest)`;
     if (form.elements.label.dataset.init !== "1") { form.elements.label.value = q.label; form.elements.label.dataset.init = "1"; }
     $("#qr-img", form).innerHTML = q.svg;
-    $("#qr-info", form).innerHTML = `${q.modules}×${q.modules} QR, <b>${q.module_mm} mm</b> per square
-      ${q.module_mm < 0.8 ? `<span style="color:var(--warn)">: small for a 0.4 nozzle; try ${Math.ceil(0.85 * (q.modules + 4) / 5) * 5} mm</span>` : ""}`;
+    $("#qr-info", form).innerHTML = `${q.modules}×${q.modules} QR on a <b>${q.size_mm} mm</b> plate, <b>${q.module_mm} mm</b> per square.
+      ${size && size < q.min_size_mm ? `<span style="color:var(--warn)">Made bigger than ${size} mm so no square is under ${q.min_module_mm} mm.</span>`
+        : `<span class="muted">Squares are never under ${q.min_module_mm} mm, so phones can read them off a print.</span>`}`;
     $("#qr-style-tip", form).textContent = tips[style];
-    $("#qr-dl", form).href = `/api/profiles/${p.id}/swatch.3mf?style=${style}&size=${size}&thickness=${thickness}` +
+    $("#qr-dl", form).href = `/api/profiles/${p.id}/swatch.3mf?style=${style}&size=${q.size_mm}&thickness=${thickness}&code=${code}` +
       `&label=${encodeURIComponent(form.elements.label.value)}`;
     $("#qr-open", form).href = q.url;
   });
@@ -682,7 +790,8 @@ const renderProfile = guard(async (id) => {
       <div style="flex:1;min-width:240px">
         <input id="pf-name" value="${esc(p.name)}" style="font-size:18px;font-weight:600">
         <div class="small muted" style="margin-top:4px">In Orca: <b>${esc(p.orca_name)}</b>
-          <span id="pf-orca-status" class="orca-status"></span></div>
+          <span id="pf-orca-status" class="orca-status"></span>
+          ${p.loaded_in?.length ? `<span class="tag loaded">Loaded in ${p.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}</span>` : ""}</div>
         <div class="row two" style="margin-top:8px">
           <div><label>Printer</label><select id="pf-printer">${printerOptions(p.printer_id)}</select></div>
           <div><label>Orca parent preset</label><input id="pf-inherits" value="${esc(p.inherits || "")}"
@@ -718,6 +827,7 @@ const renderProfile = guard(async (id) => {
       <div><span class="muted small">Limited by</span><b>${esc(sp.limited_by || "?")}</b></div>
     </div>
 
+    ${spoolsCard(p)}
     ${wallsCard(p)}
 
     ${p.notes?.length ? `<div class="notes"><ul style="margin:0;padding-left:18px">${p.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
@@ -777,6 +887,7 @@ const renderProfile = guard(async (id) => {
     loadProfiles();
   });
   $("#pf-qr").onclick = () => qrDialog(p);
+  $("#pf-add-spool") && ($("#pf-add-spool").onclick = () => spoolForm({ profile_id: p.id }, () => renderProfile(p.id)));
   wireWalls(p, el);
   $("#pf-fix").onclick = () => fixDialog(p);
   $$("[data-trial]", el).forEach((b) => (b.onclick = guard(async () => {
@@ -1080,31 +1191,75 @@ async function loadPrinters() { state.printers = await api("/api/printers"); }
 
 async function renderPrinters() {
   await loadPrinters();
+  try { state.spoolNames = Object.fromEntries((await api("/api/spools?include_done=true")).map((s) => [s.id, s.label])); } catch {}
   $("#printer-list").innerHTML = state.printers.map((p) => `
     <div class="card">
-      <div class="title">${esc(p.name)}</div>
+      <div class="title">${esc(p.name)} ${p.data.orca_link ? `<span class="tag live" title="Settings and loaded filaments follow Orca">Linked to Orca · live</span>` : ""}</div>
       <dl class="kv" style="margin-top:8px">${PRINTER_FIELDS.map(([k, l]) =>
         `<dt>${esc(l)}</dt><dd>${p.data[k] != null && p.data[k] !== "" ? esc(p.data[k]) : `<span class="muted">not set</span>`}</dd>`).join("")}
         </dl>
       ${p.data.notes ? `<p class="small muted">${esc(p.data.notes)}</p>` : ""}
+      ${(p.data.toolheads || 0) > 0 ? `<div class="small muted" style="margin-top:8px">Loaded now:</div><div class="toolheads">${
+        [...Array(Number(p.data.toolheads)).keys()].map((i) => { const v = (p.data.loaded || {})[String(i + 1)];
+          return `<div class="toolhead static"><b>T${i + 1}</b><span class="small">${v ? esc(v.name.split(" @")[0]) : "empty"}</span>
+            ${v?.spool_id ? `<span class="small muted">${esc(state.spoolNames?.[v.spool_id] || "")}</span>` : ""}
+            ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in the app"}</span>` : ""}
+            ${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}
+            ${v ? `<button type="button" class="link small" data-unload="${p.id}:${i + 1}">unload</button>` : ""}</div>`; }).join("")}</div>` : ""}
       <div class="actions">
-        <button class="primary" data-act="cfg" data-id="${p.id}">Import printer.cfg</button>
+        ${p.data.orca_link ? `<button data-act="unlink" data-id="${p.id}">Unlink from Orca</button>`
+          : `<button data-act="link" data-id="${p.id}">Link to Orca</button>`}
+        <button data-act="cfg" data-id="${p.id}">Import printer.cfg</button>
         <button data-act="edit" data-id="${p.id}">Edit</button>
         <button class="danger" data-act="del" data-id="${p.id}">Delete</button>
       </div></div>`).join("") || `<div class="empty">No printers.</div>`;
 }
 $("#add-printer").onclick = () => printerForm({ name: "", data: {} });
+$("#printer-list").addEventListener("click", guard(async (ev) => {
+  const u = ev.target.closest("[data-unload]");
+  if (!u) return;
+  const [prid, n] = u.dataset.unload.split(":");
+  await api(`/api/printers/${prid}/toolheads/${n}`, { method: "PUT", json: { profile_id: null } });
+  renderPrinters();
+}));
 $("#printer-list").onclick = guard(async (ev) => {
   const b = ev.target.closest("button[data-act]");
   if (!b) return;
   const p = state.printers.find((x) => x.id == b.dataset.id);
   if (b.dataset.act === "edit") printerForm(p);
   if (b.dataset.act === "cfg") klipperDialog(p);
+  if (b.dataset.act === "link") linkOrcaDialog(p);
+  if (b.dataset.act === "unlink") { await api(`/api/printers/${p.id}/unlink-orca`, { json: {} }); toast("Unlinked"); renderPrinters(); }
   if (b.dataset.act === "del" && confirm(`Delete ${p.name}?`)) {
     await api(`/api/printers/${p.id}`, { method: "DELETE" });
     renderPrinters();
   }
 });
+
+$("#link-orca-printer").onclick = () => linkOrcaDialog(null);
+
+async function linkOrcaDialog(target) {
+  const r = await api("/api/orca/printers");
+  const rows = r.printers.map((x) => `<label class="pick"><input type="radio" name="op" value="${esc(x.name)}" ${x.current ? "checked" : ""}>
+      <span><b>${esc(x.name)}</b>${x.current ? ` <span class="tag">selected in Orca now</span>` : ""}${x.linked_to ? ` <span class="tag live">linked</span>` : ""}
+      <span class="small muted" style="display:block">${[x.fields.toolheads && `${x.fields.toolheads} toolhead${x.fields.toolheads > 1 ? "s" : ""}`,
+        x.fields.nozzle_diameter && `${x.fields.nozzle_diameter} mm nozzle`, x.fields.bed_x && `${x.fields.bed_x}×${x.fields.bed_y} bed`,
+        x.fields.max_velocity && `${x.fields.max_velocity} mm/s`].filter(Boolean).join(" · ")}</span></span></label>`).join("");
+  openDialog(`<h2>${target ? `Link ${esc(target.name)} to Orca` : "Link a printer from Orca"}</h2>
+    ${!r.found ? `<p>Orca's settings folder wasn't found on this computer. Open Orca once, then try again.</p>`
+      : !r.printers.length ? `<p>No printers found in Orca. Add your printer in Orca first.</p>` : `
+    <p class="muted">Pick the printer as it's set up in Orca. Its settings come across, and the app then follows Orca:
+      when you change a filament slot or the printer's settings in Orca, it updates here within a few seconds.</p>
+    <div class="picks">${rows}</div>`}
+    <div class="actions">${r.printers.length ? `<button class="primary" value="link">Link</button>` : ""}<button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const name = fd.get("op");
+    if (!name) { toast("Pick a printer", true); return false; }
+    const pr = await api("/api/printers/link-orca", { json: { orca_printer: name, printer_id: target?.id ?? null } });
+    toast(`${pr.name} linked to Orca`);
+    renderPrinters();
+  });
+}
 
 function printerForm(p) {
   openDialog(`<h2>${p.id ? "Edit printer" : "Add printer"}</h2>
@@ -1157,6 +1312,197 @@ function klipperDialog(p) {
     $("#cfg-apply").disabled = !Object.keys(parsed.fields).length;
   });
 }
+
+/* ======================= SPOOLS ======================= */
+function spoolBar(sp) {
+  const pct = sp.percent ?? 0;
+  return `<div class="bar-meter ${sp.low ? "low" : ""}"><span style="width:${pct}%"></span></div>
+    <div class="small"><b>${spoolLeft(sp)}</b>${sp.net_g ? ` of ${Math.round(sp.net_g)} g` : ""}${sp.percent != null ? ` · ${sp.percent}%` : ""}</div>`;
+}
+
+function spoolsCard(p) {
+  const list = (p.spools || []).filter((s) => s.status === "active");
+  return `<h2>Spools</h2><div class="card">
+    ${list.length ? `<div class="spool-row">${list.map((sp) => `<div class="spool-mini"><b>#${sp.number}</b> ${spoolBar(sp)}
+      ${sp.loaded_in.length ? `<div class="small muted">in ${sp.loaded_in.map((l) => `T${l.toolhead}`).join(", ")}</div>` : ""}</div>`).join("")}</div>`
+      : `<p class="small muted" style="margin-top:0">No spools of this filament yet.</p>`}
+    <div class="actions"><button type="button" id="pf-add-spool">+ Add spool</button>
+      <button type="button" onclick="show('spools')">All spools</button></div></div>`;
+}
+
+async function spoolForm(sp, after) {
+  if (!state.profiles.length) state.profiles = await api("/api/profiles");
+  const profs = state.profiles.filter((p) => !p.trial_of);
+  const edit = !!sp.id;
+  openDialog(`<h2>${edit ? `Edit ${esc(sp.label)}` : "Add spools"}</h2>
+    ${edit ? "" : `<div><label>Filament (profile)</label><select name="profile_id" required>${profs.map((p) =>
+      `<option value="${p.id}" ${p.id == sp.profile_id ? "selected" : ""}>${esc(p.name.split(" @")[0])}</option>`).join("")}</select></div>`}
+    <div class="row" style="margin-top:10px">
+      ${edit ? `<div><label>Number</label><input name="number" type="number" min="1" value="${esc(sp.number)}"></div>`
+        : `<div><label>How many spools</label><input name="count" type="number" min="1" max="50" value="1"></div>`}
+      <div><label>Filament on a full spool (g)</label><input name="net_g" type="text" inputmode="decimal" value="${esc(sp.net_g ?? 1000)}"></div>
+      <div><label>Empty spool weight (g)</label><input name="tare_g" type="text" inputmode="decimal" value="${esc(sp.tare_g ?? "")}" placeholder="e.g. 180"></div>
+      <div><label>Left now (g)</label><input name="remaining_g" type="text" inputmode="decimal" value="${esc(sp.remaining_g ?? "")}" placeholder="full"></div>
+    </div>
+    <p class="small muted">The empty spool weight lets you weigh the spool on a kitchen scale to see what's really left.
+      Weigh an empty spool of the same brand, or check the maker's site (cardboard spools are often 120–180 g, plastic 180–250 g).</p>
+    <div><label>Notes</label><input name="notes" value="${esc(sp.notes ?? "")}" placeholder="e.g. opened March, dried 6 h"></div>
+    <div class="actions"><button class="primary" value="save">${edit ? "Save" : "Add"}</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const num = (k) => { const v = String(fd.get(k) ?? "").trim().replace(",", "."); return v === "" ? null : Number(v); };
+    const body = { net_g: num("net_g"), tare_g: num("tare_g"), remaining_g: num("remaining_g"), notes: fd.get("notes") };
+    if (edit) {
+      body.number = num("number");
+      await api(`/api/spools/${sp.id}`, { method: "PUT", json: body });
+      toast("Saved");
+    } else {
+      const made = await api("/api/spools", { json: { ...body, profile_id: Number(fd.get("profile_id")), count: num("count") || 1 } });
+      toast(`Added ${made.map((m) => "#" + m.number).join(", ")}`);
+    }
+    (after || renderSpools)();
+  });
+}
+
+function weighDialog(sp) {
+  openDialog(`<h2>Weigh ${esc(sp.label)}</h2>
+    <p class="muted">Put the spool on the scale, filament and all. Enter what it reads.</p>
+    <div class="row"><div><label>Scale reading (g)</label><input name="gross" type="text" inputmode="decimal" required autofocus></div>
+      <div><label>Empty spool weight (g)</label><input name="tare" type="text" inputmode="decimal" value="${esc(sp.tare_g ?? "")}" placeholder="if you know it"></div></div>
+    <p class="small muted">The app thinks ${spoolLeft(sp)}. No empty spool to weigh? Leave that box blank:
+      weigh a <b>new</b> spool before using it and the app works out the empty weight, or weigh before and after printing and
+      the app checks the scale against what Orca counted.</p>
+    <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const n = (v) => (String(v ?? "").trim() === "" ? null : Number(String(v).replace(",", ".")));
+    const r = await api(`/api/spools/${sp.id}/weigh`, { json: { gross_g: n(fd.get("gross")), tare_g: n(fd.get("tare")) } });
+    renderSpools();
+    if (r.mode === "compare") {
+      const off = r.off_g, pct = r.counted_g ? Math.round((100 * off) / r.counted_g) : null;
+      openDialog(`<h2>${esc(sp.label)}: scale vs Orca</h2>
+        <dl class="kv"><dt>Scale says you used</dt><dd><b>${r.scale_used_g} g</b></dd>
+          <dt>Orca counted</dt><dd><b>${r.counted_g} g</b></dd>
+          <dt>Difference</dt><dd>${off > 0 ? "+" : ""}${off} g${pct != null ? ` (${pct > 0 ? "+" : ""}${pct}%)` : ""}</dd>
+          <dt>Left now</dt><dd><b>${spoolLeft(r)}</b></dd></dl>
+        <p class="small muted">${!r.counted_g ? "Orca counted nothing in between: check the post-processing hook is set in the process you print with."
+          : Math.abs(pct) <= 5 ? "Orca's count is close. Nothing to fix."
+          : off > 0 ? "You used more than Orca counted: failed prints, purges or tests you didn't export. Mark failed prints on the Spools page, and check the filament's density in Orca."
+          : "You used less than Orca counted: prints you exported but didn't print. Mark them as didn't print on the Spools page."}</p>
+        <div class="actions"><button value="cancel" formnovalidate>OK</button></div>`, () => {});
+      return false;  // keep the dialog open: it now shows the comparison
+    }
+    toast(r.message || `${Math.round(r.remaining_g)} g left`);
+  });
+}
+
+const USE_STATUS = { counted: "Counted", not_printed: "Didn't print", failed: "Failed" };
+
+async function renderSpools() {
+  const all = $("#spool-all").checked;
+  const [list, use, hook] = await Promise.all([api(`/api/spools?include_done=${all}`), api("/api/usage?limit=30"), api("/api/usage/hook")]);
+  state.spools = list;
+  const groups = {};
+  list.forEach((sp) => (groups[sp.name] ||= []).push(sp));
+  $("#spools-body").innerHTML = `
+    <div class="cards">${Object.entries(groups).map(([name, sps]) => sps.map((sp) => `
+      <div class="card spool ${sp.status !== "active" ? "done" : ""}">
+        <div class="title"><span class="swatch" style="background:${esc(sp.colour || "#ccc")}"></span> ${esc(name)} <span class="muted">#${sp.number}</span>
+          ${sp.status !== "active" ? `<span class="tag">${esc(sp.status)}</span>` : ""}</div>
+        <div class="small muted">${esc(sp.material || "")}${sp.loaded_in.length ? ` · in ${sp.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}` : ""}</div>
+        <div style="margin:8px 0">${spoolBar(sp)}</div>
+        <div class="small muted">${sp.prints ? `${sp.prints} print${sp.prints > 1 ? "s" : ""}, ${sp.printed_g} g` : "No prints counted yet"}${sp.notes ? ` · ${esc(sp.notes)}` : ""}</div>
+        <div class="actions">
+          <button type="button" data-spool="weigh" data-id="${sp.id}">Weigh</button>
+          <button type="button" data-spool="edit" data-id="${sp.id}">Edit</button>
+          ${sp.status === "active" ? `<button type="button" data-spool="empty" data-id="${sp.id}">Used up</button>`
+            : `<button type="button" data-spool="active" data-id="${sp.id}">Back in use</button>`}
+          <button type="button" class="danger" data-spool="del" data-id="${sp.id}">Delete</button>
+        </div></div>`).join("")).join("") || `<div class="empty">No spools yet. Add one with <b>+ Add spool</b>, or pick a spool when you scan a swatch.</div>`}</div>
+
+    <h2>Recent prints</h2>
+    <div class="card">
+    ${use.length ? `<table class="settings usage">${use.map((u) => `<tr class="${u.status !== "counted" ? "muted" : ""}">
+        <td>${esc(u.job || "Print")}<div class="small muted">${fmtDate(u.created)} · T${u.slot}</div></td>
+        <td>${esc(u.filament || "?")}<div class="small">
+          <select data-use-spool="${u.id}"><option value="">no spool</option>${list.filter((sp) => !u.profile_id || sp.profile_id === u.profile_id || sp.id === u.spool_id).map((sp) =>
+            `<option value="${sp.id}" ${sp.id === u.spool_id ? "selected" : ""}>${esc(sp.label)}</option>`).join("")}</select></div></td>
+        <td class="nowrap"><b>${u.counted_g.toFixed(1)} g</b>${u.counted_g !== u.grams ? `<div class="small muted">of ${u.grams.toFixed(1)} g</div>` : ""}</td>
+        <td class="nowrap small">${esc(USE_STATUS[u.status])}${u.status === "failed" ? ` at ${esc(u.data.percent)}%` : ""}<div>
+          ${u.status !== "not_printed" ? `<button type="button" class="link small" data-use="not_printed" data-id="${u.id}">didn't print</button>` : ""}
+          ${u.status !== "failed" ? `<button type="button" class="link small" data-use="failed" data-id="${u.id}">failed part way</button>` : ""}
+          ${u.status !== "counted" ? `<button type="button" class="link small" data-use="counted" data-id="${u.id}">printed fully</button>` : ""}</div></td>
+      </tr>`).join("")}</table>` : `<p class="small muted" style="margin:0">No prints counted yet. Set up the Orca hook below, then slice and export or send a print.</p>`}
+    </div>
+
+    <h2>Count prints from Orca automatically</h2>
+    <div class="card">
+      <p class="small" style="margin-top:0">Orca can run Filament Forge after every slice you <b>export or send to the printer</b>. It reads how many grams
+        each filament slot uses and takes them off the spool loaded in that toolhead. It only reads the G-code, never changes it.</p>
+      <ol class="small">
+        <li>In Orca, open the <b>process</b> (print settings) and turn on <b>Advanced</b> view.</li>
+        <li>Go to <b>Others → Post-processing Scripts</b> and paste this line:</li>
+      </ol>
+      <div class="copyline"><code id="hook-cmd">${esc(hook.command)}</code><button type="button" id="hook-copy">Copy</button></div>
+      <ol class="small" start="3">
+        <li>Save the process preset. Do it for each process preset you print with (or save it into your favourites).</li>
+      </ol>
+      <p class="small muted">If Filament Forge isn't open when you export, the print is counted the next time it starts.
+        Slicing alone counts nothing; only export or send does. If a print fails, mark it above so the spool gets the rest back.</p>
+    </div>`;
+
+  $$("[data-spool]").forEach((b) => (b.onclick = guard(async () => {
+    const sp = list.find((x) => x.id == b.dataset.id), act = b.dataset.spool;
+    if (act === "weigh") return weighDialog(sp);
+    if (act === "edit") return spoolForm(sp);
+    if (act === "del") { if (!confirm(`Delete ${sp.label}? Its print history stays.`)) return; await api(`/api/spools/${sp.id}`, { method: "DELETE" }); }
+    if (act === "empty" || act === "active") await api(`/api/spools/${sp.id}`, { method: "PUT", json: { status: act } });
+    renderSpools();
+  })));
+  $$("[data-use]").forEach((b) => (b.onclick = guard(async () => {
+    const body = { status: b.dataset.use };
+    if (body.status === "failed") {
+      const pct = prompt("How far did it get? (percent, e.g. 40)", "50");
+      if (pct === null) return;
+      body.percent = Number(String(pct).replace("%", "").replace(",", "."));
+    }
+    await api(`/api/usage/${b.dataset.id}`, { method: "PUT", json: body });
+    renderSpools();
+  })));
+  $$("[data-use-spool]").forEach((sel) => (sel.onchange = guard(async () => {
+    await api(`/api/usage/${sel.dataset.useSpool}`, { method: "PUT", json: { spool_id: sel.value ? Number(sel.value) : null } });
+    renderSpools();
+  })));
+  $("#hook-copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(hook.command); toast("Copied"); }
+    catch { getSelection().selectAllChildren($("#hook-cmd")); toast("Press Ctrl+C to copy"); }
+  };
+}
+$("#add-spool").onclick = () => spoolForm({});
+$("#spool-all").onchange = () => renderSpools();
+$("#count-gcode").onclick = () => $("#count-gcode-file").click();
+$("#count-gcode-file").onchange = guard(async (ev) => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  ev.target.value = "";
+  const r = await api("/api/usage/gcode", { method: "POST", body: fd });
+  toast(r.message);
+  renderSpools();
+});
+
+/* Follow Orca: when a filament slot or a linked printer changes in Orca, update what's on screen. */
+async function followOrca() {
+  if (document.visibilityState !== "visible") return;
+  try {
+    const r = await api("/api/orca/live");
+    if (!r.changed?.length) return;
+    const view = localStorage.getItem("ff-view");
+    if ($("#dlg").open) return;
+    if (view === "printers") renderPrinters();
+    else if (view === "spools") renderSpools();
+    else if (view === "profiles" && state.current) renderProfile(state.current);
+  } catch {}
+}
+setInterval(followOrca, 3000);
 
 /* ======================= ORCA & BACKUP ======================= */
 async function renderBackup() {
@@ -1378,7 +1724,8 @@ async function renderAI() {
     const swatchLink = location.hash.startsWith("#swatch=") ? decodeURIComponent(location.hash.slice(8)) : "";
     if (swatchLink) {
       history.replaceState(null, "", location.pathname);  // don't import twice on reload
-      try { await importSwatchLink(swatchLink); } catch (e) { toast("Couldn't import the swatch: " + e.message, true); show(view); }
+      show(view);
+      try { await swatchCheck(swatchLink); } catch (e) { toast("Couldn't read the swatch: " + e.message, true); }
     } else {
       show(view);
     }
