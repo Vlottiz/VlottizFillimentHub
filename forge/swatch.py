@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 import zipfile
 from urllib.parse import quote, unquote_plus
 
@@ -57,9 +58,24 @@ def encode_short(name: str, material: str | None, colour: str | None) -> str:
     return "*".join(_enc(p) for p in parts)
 
 
+def encode_tag(uid: str, number: int) -> str:
+    """Spool tag: the spool's permanent id (and its number, so a phone can show it offline)."""
+    return f"t*{uid}*{int(number)}"
+
+
+TAG_RE = re.compile(r"^t\*([2-9A-HJ-NP-Z]{8})\*(\d{1,4})$")
+
+
+def decode_tag(fragment: str) -> dict | None:
+    m = TAG_RE.match(unquote_plus(fragment.lstrip("#").split("#")[-1]))
+    return {"uid": m.group(1), "number": int(m.group(2))} if m else None
+
+
 def decode(fragment: str) -> dict:
     """Python twin of docs/ff.js decode(); used by the importer and tests."""
     parts = [unquote_plus(p) for p in fragment.lstrip("#").split("*")]
+    if parts and parts[0] == "t":
+        raise ValueError("That's a spool tag, not a filament swatch: it opens the spool in Orbit")
     if parts and parts[0] == "s":
         if len(parts) < 2 or not parts[1].strip():
             raise ValueError("QR link is incomplete")

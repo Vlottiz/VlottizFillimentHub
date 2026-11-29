@@ -265,6 +265,20 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
 
+### Spool tags
+
+Each spool has a permanent **tag ID** (8 letters and numbers, e.g. `GGB64MSR`). On **Spools**, click **Tag** on a spool:
+
+- **3D-print it (.3mf):** a small plate, about 6 cm wide, with the QR code and the spool's number and filament
+  underneath. Print it in two colours (pick a filament per part in Orca), or one colour with hollow squares.
+- **Paper label:** 62 × 29 mm, a common label-printer size, with the QR code, a big **#number** and the filament.
+
+Scan a tag with your phone's camera (once your phone is paired) to open that exact spool: what's left, **weigh it**
+(type the scale reading), or **load it into a toolhead**. That also puts its filament in Orca's slot. Scanning it on
+the PC (**Scan swatch**) jumps to the spool on the Spools page.
+
+The tag ID never changes, even if you renumber the spool, so the same ID can go on an RFID/NFC sticker later.
+
 ## Running low, costs and drying
 
 - **Low filament warning:** when Orca reports a print that needs more than the loaded spool has left, a warning

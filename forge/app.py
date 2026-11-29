@@ -23,7 +23,7 @@ from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
 from .ai.runtime import CONTEXT_CHOICES, OllamaManager
-from .db import DB, SCHEMA as SCHEMA_SQL
+from .db import DB, SCHEMA as SCHEMA_SQL, new_spool_uid
 from .fields import FIELDS
 
 ROOT = Path(__file__).resolve().parent
@@ -1759,13 +1759,107 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         made = []
         for i in range(max(1, min(body.count, 50))):
             made.append(db.insert("spools", {
-                "profile_id": body.profile_id, "filament_id": fid, "number": top + i + 1,
+                "profile_id": body.profile_id, "filament_id": fid, "number": top + i + 1, "uid": new_spool_uid(),
                 "net_g": body.net_g, "tare_g": body.tare_g,
                 "remaining_g": body.remaining_g if body.remaining_g is not None else body.net_g,
                 "price": body.price, "notes": body.notes,
                 # a spool that's already partly used has been opened
                 "opened": time.time() if body.remaining_g is not None and body.net_g and body.remaining_g < body.net_g else None}))
         return [spool_view(get_spool(i)) for i in made]
+
+    # ------------------------------------------------------------ spool tags
+    def spool_by_uid(uid: str) -> dict:
+        sp = db.one("SELECT * FROM spools WHERE uid = ?", (str(uid).upper(),))
+        if not sp:
+            raise HTTPException(404, "No spool with that tag in this Orbit")
+        return sp
+
+    def tag_link(sp: dict) -> str:
+        return swatch.link(qr_settings()["base_url"], swatch.encode_tag(sp["uid"], sp["number"]))
+
+    @app.get("/api/spools/by-tag/{uid}")
+    def spool_from_tag(uid: str):
+        return spool_view(spool_by_uid(uid))
+
+    @app.get("/api/spools/{sid}/tag")
+    def spool_tag(sid: int):
+        """What's on the spool's tag: its link (QR now; the same text can go on an RFID/NFC tag later)."""
+        sp = spool_view(get_spool(sid))
+        url = tag_link(sp)
+        n = len(swatch.qr_matrix(url))
+        return {"uid": sp["uid"], "number": sp["number"], "label": sp["label"], "url": url, "svg": swatch.qr_svg(url),
+                "size_mm": swatch.plate_size(n, 0)}
+
+    @app.get("/api/spools/{sid}/tag.3mf")
+    def spool_tag_3mf(sid: int, thickness: float = 3, style: str = "two_colour"):
+        """A small printable tag: the QR code, with the spool's number and filament under it."""
+        if style not in ("two_colour", "hollow") or not 2 <= thickness <= 10:
+            raise HTTPException(400, "style is two_colour or hollow, thickness 2-10 mm")
+        sp = spool_view(get_spool(sid))
+        name = sp["name"] if len(sp["name"]) <= 26 else sp["name"][:25].rstrip() + "…"
+        parts, _ = swatch.build_parts(swatch.qr_matrix(tag_link(sp)), 0, thickness, style, f"#{sp['number']}  {name}")
+        fname = orca.safe_filename(f"{sp['label']} tag") + ".3mf"
+        return Response(swatch.to_3mf(parts, f"{sp['label']} spool tag"), media_type="model/3mf",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @app.get("/api/spools/{sid}/tag.svg")
+    def spool_tag_svg(sid: int):
+        """A paper label (about 62 x 29 mm, a common label-printer size): QR code, big number, filament."""
+        sp = spool_view(get_spool(sid))
+        qr = swatch.qr_matrix(tag_link(sp))
+        n = len(qr) + 2 * swatch.QUIET
+        cell = 25.0 / n
+        squares = "".join(f'<rect x="{2 + (c + swatch.QUIET) * cell:.3f}" y="{2 + (r + swatch.QUIET) * cell:.3f}" '
+                          f'width="{cell + .01:.3f}" height="{cell + .01:.3f}"/>'
+                          for r, row in enumerate(qr) for c, v in enumerate(row) if v)
+        esc = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
+        name = sp["name"] if len(sp["name"]) <= 30 else sp["name"][:29] + "…"
+        colour = sp.get("colour") or "#cccccc"
+        svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="62mm" height="29mm" viewBox="0 0 62 29">
+<rect width="62" height="29" rx="2" fill="#fff"/><g fill="#000">{squares}</g>
+<text x="30" y="13" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="700">#{sp['number']}</text>
+<circle cx="57" cy="9.5" r="2.6" fill="{esc(colour)}" stroke="#999" stroke-width=".25"/>
+<text x="30" y="19.5" font-family="Helvetica, Arial, sans-serif" font-size="3.1">{esc(name)}</text>
+<text x="30" y="24.5" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#666">{esc(sp.get('material') or '')} · Orbit · {esc(sp['uid'])}</text>
+</svg>"""
+        return Response(svg, media_type="image/svg+xml",
+                        headers={"Content-Disposition": f'inline; filename="{orca.safe_filename(sp["label"])} label.svg"'})
+
+    class PhoneWeighIn(BaseModel):
+        gross_g: float
+
+    @app.get("/api/phone/spool/{uid}")
+    def phone_spool(uid: str):
+        """Scanned a spool tag: the spool, and the printers it could go in."""
+        sp = spool_view(spool_by_uid(uid))
+        printers_ = []
+        for pr in db.all("SELECT * FROM printers ORDER BY id"):
+            n = int(pr["data"].get("toolheads") or 1)
+            loaded = pr["data"].get("loaded") or {}
+            printers_.append({"id": pr["id"], "name": pr["name"], "loaded": {str(i): loaded.get(str(i)) for i in range(1, n + 1)}})
+        return {"spool": sp, "printers": printers_, "plugin": plugin_connected()}
+
+    @app.post("/api/phone/spool/{uid}/weigh")
+    def phone_weigh(uid: str, body: PhoneWeighIn):
+        return weigh_spool(spool_by_uid(uid)["id"], WeighIn(gross_g=body.gross_g))
+
+    class PhoneSpoolLoadIn(BaseModel):
+        printer_id: int
+        toolhead: int
+
+    @app.post("/api/phone/spool/{uid}/load")
+    def phone_spool_load(uid: str, body: PhoneSpoolLoadIn):
+        """Put this exact spool in a toolhead (and its filament in Orca's slot)."""
+        sp = spool_by_uid(uid)
+        pid = sp.get("profile_id")
+        if not pid:
+            raise HTTPException(409, "This spool's filament has no profile yet, so it can't be loaded in a toolhead. "
+                                     "Make a profile for it in Orbit first.")
+        pr = set_toolhead(body.printer_id, body.toolhead, ToolheadIn(profile_id=pid, spool_id=sp["id"], push_to_orca=True))
+        v = spool_view(get_spool(sp["id"]))
+        where = f"{pr['name'].split(' (')[0]} T{body.toolhead}"
+        alert("phone_loaded", f"From your phone: {v['label']} is now in {where}.", {"printer_id": pr["id"], "toolhead": body.toolhead})
+        return {"ok": True, "where": where, "spool": v, "orca_message": (pr.get("orca") or {}).get("message")}
 
     class SpoolEdit(BaseModel):
         number: int | None = None

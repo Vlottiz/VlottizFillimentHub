@@ -372,6 +372,15 @@ table.usage select { max-width: 210px; margin-top: 3px; padding: 6px 10px; }
 
 .copyline button, .copyline .btn { white-space: nowrap; flex: none; }
 
+/* spool tags */
+.tag-preview { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin: 6px 0 4px; }
+.tag-preview .qr-img { width: 150px; }
+.tag-preview > div:last-child { flex: 1; min-width: 220px; }
+.tag-number { font: 700 44px/1 var(--font-display); letter-spacing: -.03em; background: var(--grad); -webkit-background-clip: text;
+  background-clip: text; color: transparent; }
+.card.flash { animation: flash 2.4s ease; }
+@keyframes flash { 0%, 60% { box-shadow: 0 0 0 2px var(--accent), 0 0 40px -6px var(--glow); } 100% { box-shadow: var(--shadow); } }
+
 /* ---------- NASA background photo ---------- */
 .sky-photo { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transform: scale(1.04);
   transition: opacity 1.6s ease, transform 12s ease-out; }

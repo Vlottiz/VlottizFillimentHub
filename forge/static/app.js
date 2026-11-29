@@ -541,7 +541,12 @@ $("#import-link").onclick = () => {
       <div class="actions"><button type="button" id="scan-link-go">Import link</button></div></details>
     <div class="actions"><button value="cancel" formnovalidate>Close</button></div>`, () => {});
   const msg = (t, bad) => { const m = $("#scan-msg", form); m.textContent = t; m.style.color = bad ? "var(--bad)" : ""; };
-  const done = async (link) => { stop(); $("#dlg").close(); await swatchCheck(link); };
+  const done = async (link) => {
+    stop(); $("#dlg").close();
+    const tag = /#t\*([2-9A-HJ-NP-Z]{8})\*\d+$/i.exec(link);
+    if (tag) return openSpoolByTag(tag[1]);
+    await swatchCheck(link);
+  };
   $("#dlg").addEventListener("close", stop, { once: true });
 
   const send = async (blob, importNow) => {
@@ -1874,6 +1879,38 @@ function dryDialog(sp) {
 
 const USE_STATUS = { counted: "Counted", not_printed: "Didn't print", failed: "Failed" };
 
+/* A spool's tag: its number and a QR code (a permanent id that an RFID/NFC tag can carry later). */
+async function tagDialog(sp) {
+  const t = await api(`/api/spools/${sp.id}/tag`);
+  openDialog(`<h2>Tag for ${esc(sp.label)}</h2>
+    <div class="tag-preview">
+      <div class="qr-img">${t.svg}</div>
+      <div><div class="tag-number">#${t.number}</div><div class="title">${esc(sp.name)}</div>
+        <p class="small muted">Scan it with your phone to open this exact spool: see what's left, weigh it, or load it into a
+          toolhead.</p>
+        <p class="small muted">Tag ID <code>${esc(t.uid)}</code>: it stays with this spool for good. Later the same ID can go on an
+          RFID/NFC sticker.</p></div>
+    </div>
+    <div class="actions">
+      <a class="btn primary" href="/api/spools/${sp.id}/tag.3mf" download>3D-print it (.3mf)</a>
+      <a class="btn" href="/api/spools/${sp.id}/tag.svg" target="_blank" rel="noopener">Paper label (62 × 29 mm)</a>
+      <button value="cancel" formnovalidate>Close</button>
+    </div>
+    <p class="small muted">The 3D tag is about ${Math.ceil(t.size_mm)} mm wide, with the number and filament under the QR code.
+      Print it in two colours (Orca lets you pick a filament per part), or one colour with "hollow" squares.</p>`, () => {});
+}
+
+/* Scanned a spool tag on this computer: show that spool. */
+async function openSpoolByTag(uid) {
+  const sp = await api(`/api/spools/by-tag/${encodeURIComponent(uid)}`);
+  if (sp.status !== "active") $("#spool-all").checked = true;
+  show("spools");
+  await renderSpools();
+  const card = $(`[data-spool-card="${sp.id}"]`);
+  if (card) { card.scrollIntoView({ behavior: "smooth", block: "center" }); card.classList.add("flash"); setTimeout(() => card.classList.remove("flash"), 2400); }
+  toast(`${sp.label}: ${spoolLeft(sp)}`);
+}
+
 async function renderSpools() {
   const all = $("#spool-all").checked;
   const [list, use, hook, restock] = await Promise.all([api(`/api/spools?include_done=${all}`), api("/api/usage?limit=30"),
@@ -1883,7 +1920,7 @@ async function renderSpools() {
   list.forEach((sp) => (groups[sp.name] ||= []).push(sp));
   $("#spools-body").innerHTML = `
     <div class="cards">${Object.entries(groups).map(([name, sps]) => sps.map((sp) => `
-      <div class="card spool ${sp.status !== "active" ? "done" : ""}">
+      <div class="card spool ${sp.status !== "active" ? "done" : ""}" data-spool-card="${sp.id}">
         <div class="title"><span class="swatch" style="background:${esc(sp.colour || "#ccc")}"></span> ${esc(name)} <span class="muted">#${sp.number}</span>
           ${sp.status !== "active" ? `<span class="tag">${esc(sp.status)}</span>` : ""}</div>
         <div class="small muted">${esc(sp.material || "")}${sp.loaded_in.length ? ` · in ${sp.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}` : ""}</div>
@@ -1892,6 +1929,7 @@ async function renderSpools() {
         <div class="small ${sp.dry.due ? "dry-due" : "muted"}">${dryLine(sp)}</div>
         <div class="actions">
           <button type="button" data-spool="weigh" data-id="${sp.id}">Weigh</button>
+          <button type="button" data-spool="tag" data-id="${sp.id}" title="Print a tag with this spool's number and QR code">Tag</button>
           <button type="button" data-spool="dry" data-id="${sp.id}">Dried</button>
           <button type="button" data-spool="edit" data-id="${sp.id}">Edit</button>
           ${sp.status === "active" ? `<button type="button" data-spool="empty" data-id="${sp.id}">Used up</button>`
@@ -1959,6 +1997,7 @@ async function renderSpools() {
   $$("[data-spool]").forEach((b) => (b.onclick = guard(async () => {
     const sp = list.find((x) => x.id == b.dataset.id), act = b.dataset.spool;
     if (act === "weigh") return weighDialog(sp);
+    if (act === "tag") return tagDialog(sp);
     if (act === "edit") return spoolForm(sp);
     if (act === "dry") return dryDialog(sp);
     if (act === "del") { if (!confirm(`Delete ${sp.label}? Its print history stays.`)) return; await api(`/api/spools/${sp.id}`, { method: "DELETE" }); }
@@ -2524,6 +2563,9 @@ window.addEventListener("hashchange", guard(async () => {
     const link = decodeURIComponent(h.slice(8));
     history.replaceState(null, "", location.pathname);
     await swatchCheck(link);
+  } else if (/^#spool=[2-9A-HJ-NP-Z]{8}$/i.test(h)) {
+    history.replaceState(null, "", location.pathname);
+    await openSpoolByTag(h.slice(7).toUpperCase());
   }
 }));
 
@@ -2568,7 +2610,11 @@ async function usernameDialog(first, after) {
     try { view = localStorage.getItem("ff-view") || view; } catch {}
     const swatchLink = location.hash.startsWith("#swatch=") ? decodeURIComponent(location.hash.slice(8)) : "";
     const friendLink = location.hash.startsWith("#friend=") ? decodeURIComponent(location.hash.slice(8)) : "";
-    if (friendLink) {
+    const spoolTag = /^#spool=([2-9A-HJ-NP-Z]{8})$/i.exec(location.hash)?.[1];
+    if (spoolTag) {
+      history.replaceState(null, "", location.pathname);
+      try { await openSpoolByTag(spoolTag); } catch (e) { toast(e.message, true); show(view); }
+    } else if (friendLink) {
       history.replaceState(null, "", location.pathname);
       state.pendingFriendLink = friendLink;
       show("friends");

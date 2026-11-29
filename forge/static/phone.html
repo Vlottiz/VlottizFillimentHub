@@ -51,6 +51,13 @@
   .sp { width: auto; margin: 0; padding: 10px 16px; font-weight: 500; }
   .sp.sel, .th.sel { border-color: var(--accent); background: rgba(255,163,122,.12); box-shadow: 0 0 0 1px var(--accent) inset; }
   .status div { margin: 3px 0; }
+  .big { font: 700 34px -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif; letter-spacing: -.02em; margin-top: 10px; }
+  .meter { height: 8px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; margin-top: 8px; }
+  .meter span { display: block; height: 100%; background: linear-gradient(90deg, #6ee7b7, #7fd6ff); }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row input { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line-2);
+    background: rgba(0,0,0,.25); color: var(--text); }
+  .row button { width: auto; margin: 0; padding: 12px 18px; }
 </style>
 </head>
 <body>
@@ -169,6 +176,49 @@
     catch (e) { view.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
   }
 
+  /* A spool tag: this exact spool. Weigh it, or load it into a toolhead. */
+  async function showSpool(uid) {
+    view.innerHTML = `<div class="card muted">Finding the spool…</div>`;
+    let d;
+    try { d = await api(`/api/phone/spool/${encodeURIComponent(uid)}`); }
+    catch (e) { view.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+    const sp = d.spool, pct = sp.net_g ? Math.max(0, Math.min(100, Math.round(100 * (sp.remaining_g || 0) / sp.net_g))) : null;
+    let pick = null;
+    view.innerHTML = `<div class="card">
+        <h1><span class="sw" style="background:${esc(sp.colour || "#ccc")}"></span>${esc(sp.label)}</h1>
+        <div class="small muted">${esc(sp.material || "")}${sp.loaded_in.length ? ` · in ${sp.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}` : ""}</div>
+        <div class="big">${sp.remaining_g == null ? "?" : Math.round(sp.remaining_g)} g <span class="small muted">left${pct != null ? ` · ${pct}%` : ""}</span></div>
+        ${pct != null ? `<div class="meter"><span style="width:${pct}%"></span></div>` : ""}
+      </div>
+      <div class="card"><b>Weigh it</b><div class="small muted">Put the whole spool on a scale and type the reading.</div>
+        <div class="row"><input id="w-g" type="text" inputmode="decimal" placeholder="e.g. 845"><button id="w-go">Save</button></div>
+        <div id="w-msg" class="small"></div></div>
+      ${d.printers.map((pr) => `<div class="card"><b>${esc(pr.name)}</b><div class="small muted">Load it into a toolhead</div>
+        <div class="ths">${Object.entries(pr.loaded).map(([n, v]) => `<button class="th" data-p="${pr.id}" data-n="${n}">
+          <b>T${n}</b><span class="small muted">${v ? esc(v.name.split(" @")[0]) : "empty"}</span></button>`).join("")}</div></div>`).join("")}
+      <button class="primary" id="go" disabled>Pick a toolhead</button>
+      <div id="msg" class="small" style="margin-top:10px"></div>`;
+    $("#w-go").onclick = async () => {
+      const g = Number(String($("#w-g").value).replace(",", "."));
+      if (!g) { $("#w-msg").innerHTML = `<span class="err">Type what the scale reads, in grams.</span>`; return; }
+      try { const r = await api(`/api/phone/spool/${uid}/weigh`, { json: { gross_g: g } }); $("#w-msg").innerHTML = `<span class="ok">${esc(r.message)}</span>`; }
+      catch (e) { $("#w-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    };
+    view.querySelectorAll(".th").forEach((b) => (b.onclick = () => {
+      view.querySelectorAll(".th").forEach((x) => x.classList.toggle("sel", x === b));
+      pick = { printer_id: Number(b.dataset.p), toolhead: Number(b.dataset.n) };
+      $("#go").disabled = false; $("#go").textContent = `Load ${sp.label.split(" ").pop()} in T${b.dataset.n}`;
+    }));
+    $("#go").onclick = async () => {
+      $("#go").disabled = true;
+      try {
+        const r = await api(`/api/phone/spool/${uid}/load`, { json: pick });
+        view.innerHTML = `<div class="card"><h1>✓ Loaded</h1><p><b>${esc(r.spool.label)}</b> is in <b>${esc(r.where)}</b>.</p>
+          <p class="small muted">${esc(r.orca_message || "")} Prints from Orca are taken off this spool.</p></div>`;
+      } catch (e) { $("#msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; $("#go").disabled = false; }
+    };
+  }
+
   $("#cam").onchange = async (ev) => {
     const f = ev.target.files[0];
     if (!f) return;
@@ -183,7 +233,9 @@
     .catch((e) => { $("#conn").innerHTML = `<span class="err">Can't reach your PC: ${esc(e.message)}. Is Orbit open,
       with phone access on, and is your phone on the same Wi-Fi?</span>`; });
   const m = /swatch=([^&]+)/.exec(location.hash);
-  if (m) load(decodeURIComponent(m[1]));
+  const sm = /spool=([2-9A-HJ-NP-Z]{8})/i.exec(location.hash);
+  if (sm) showSpool(sm[1].toUpperCase());
+  else if (m) load(decodeURIComponent(m[1]));
   else view.innerHTML = `<div class="card"><p>Scan a swatch with your phone's camera and tap <b>Send to my PC</b> on the page
     that opens, or take a photo of one here.</p></div>`;
 })();

@@ -74,6 +74,22 @@
       <a class="button primary" href="http://${esc(pc.host)}/phone?t=${encodeURIComponent(pc.token)}">Open Orbit on my PC</a>`;
     return;
   }
+  const tag = /^#t\*([2-9A-HJ-NP-Z]{8})\*(\d{1,4})$/i.exec(location.hash);
+  if (tag) {
+    document.title = `Spool #${tag[2]}`;
+    card.innerHTML = `<h1>Spool #${esc(tag[2])}</h1>
+      <p class="muted">An Orbit spool tag. Open it to see what's left, weigh the spool, or load it into a toolhead.</p>
+      ${pc ? `<button class="primary" id="tag-pc">Open this spool on my PC</button>`
+        : `<p class="muted"><b>Pair this phone first</b> to open it from here: in Orbit on your PC, go to <b>Settings → Phone &amp;
+           plugin → Phone</b>, turn phone access on and scan the pairing code.</p>`}
+      <button id="tag-here">Open in Orbit on this computer</button>
+      <p class="muted" style="font-size:13px">Tag ID ${esc(tag[1].toUpperCase())}</p>`;
+    if (pc) document.getElementById("tag-pc").onclick = () => {
+      location.href = `http://${pc.host}/phone?t=${encodeURIComponent(pc.token)}#spool=${tag[1].toUpperCase()}`;
+    };
+    document.getElementById("tag-here").onclick = () => { location.href = "http://127.0.0.1:8765/#spool=" + tag[1].toUpperCase(); };
+    return;
+  }
   if (/^#friend\*/.test(location.hash)) {
     const link = location.href;
     card.innerHTML = `<h1>Orbit friend link</h1>
