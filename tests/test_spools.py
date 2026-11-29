@@ -226,3 +226,49 @@ def test_weigh_without_empty_spool_weight(client):
     # with the empty weight known it's a plain subtraction again
     r = client.post(f"/api/spools/{used['id']}/weigh", json={"gross_g": 836.5, "tare_g": 200}).json()
     assert r["mode"] == "tare" and r["remaining_g"] == 636.5
+
+
+def test_low_filament_cost_drying_and_restock(client):
+    prof = _profile(client)
+    f = client.get(f"/api/profiles/{prof['id']}").json()["filament"]
+    client.put(f"/api/filaments/{f['id']}", json={**{k: f[k] for k in ("name", "material")}, "price": 20,
+                                                   "currency": "USD", "weight_g": 1000, "url": "https://shop.example/pla"})
+    sp = client.post("/api/spools", json={"profile_id": prof["id"], "remaining_g": 10}).json()[0]
+    assert sp["opened"] and sp["price_per_g"] == 0.02 and sp["currency"] == "USD"
+
+    # low filament: the print needs 12.34 g on T1 but the spool has 10 g
+    client.put("/api/printers/1/toolheads/1", json={"profile_id": prof["id"], "spool_id": sp["id"]})
+    client.post("/api/usage/report", json={"job": "bracket", "usage": spools.parse_usage(GCODE)})
+    alerts = client.get("/api/alerts").json()
+    assert len(alerts) == 1 and alerts[0]["kind"] == "low" and "needs 12 g" in alerts[0]["message"]
+    assert client.get("/api/orca/live").json()["alerts"] == 1
+    client.post(f"/api/alerts/{alerts[0]['id']}/seen")
+    assert client.get("/api/alerts").json() == []
+
+    # cost per print, from the filament log's price
+    use = next(u for u in client.get("/api/usage").json() if u["slot"] == 1)
+    assert use["cost"] == pytest.approx(0.25) and use["currency"] == "USD"
+    # a spool's own price wins
+    client.put(f"/api/spools/{sp['id']}", json={"price": 30})
+    assert client.get("/api/spools").json()[0]["price_per_g"] == 0.03
+
+    # restock: under 150 g, no full spool waiting
+    r = client.get("/api/restock").json()
+    assert r[0]["name"] == "Giantarm PLA" and r[0]["left_g"] == 0 and r[0]["store_url"] == "https://shop.example/pla"
+    client.post("/api/spools", json={"profile_id": prof["id"]})  # a new 1 kg spool on the shelf
+    assert client.get("/api/restock").json() == []
+
+    # drying: PLA is due 30 days after opening; drying resets it
+    v = client.get("/api/spools").json()[0]
+    assert v["dry"]["every_days"] == 30 and v["dry"]["due"] is False and "45-55" in v["dry"]["how"]
+    client.put(f"/api/spools/{sp['id']}", json={"opened": time.time() - 40 * 86400})
+    assert client.get("/api/spools").json()[0]["dry"]["due"] is True
+    v = client.post(f"/api/spools/{sp['id']}/dry", json={"temp_c": 50, "hours": 6}).json()
+    assert v["dry"]["due"] is False and v["dry"]["from"] == "dried" and v["last_dried"]["hours"] == 6
+    assert len(client.get(f"/api/spools/{sp['id']}/dry").json()) == 1
+
+
+def test_redry_days_by_material():
+    assert spools.redry_days("PLA") == 30 and spools.redry_days("PLA Silk") == 30
+    assert spools.redry_days("PETG") == 14 and spools.redry_days("PA-CF") == 3
+    assert spools.redry_days("TPU 95A") == 7 and spools.redry_days("something") == spools.DEFAULT_REDRY

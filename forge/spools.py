@@ -90,6 +90,45 @@ def spool_status(spool: dict) -> dict:
             "low": left is not None and left < 100}
 
 
+# How long an opened spool keeps printing well before it's worth drying again (days).
+# Rough, conservative numbers for a normal room; a dry box roughly doubles them.
+REDRY_DAYS = [("PVA", 2), ("BVOH", 2), ("PA", 3), ("NYLON", 3), ("PC", 5), ("TPU", 7), ("TPE", 7),
+              ("PETG", 14), ("PET", 14), ("HIPS", 14), ("PP", 14), ("ABS", 21), ("ASA", 21), ("PLA", 30)]
+DEFAULT_REDRY = 21
+DAY = 86400.0
+
+
+def redry_days(material: str | None) -> int:
+    m = (material or "").upper().replace("-", "").replace(" ", "")
+    for key, days in REDRY_DAYS:
+        if m.startswith(key) or key in m.split("+")[0]:
+            return days
+    return DEFAULT_REDRY
+
+
+def dry_status(material: str | None, opened: float | None, last_dried: float | None, now: float) -> dict:
+    """Is this spool due a dry? Counts from the last drying, or from when it was opened."""
+    every = redry_days(material)
+    since = last_dried or opened
+    if not since:
+        return {"every_days": every, "days": None, "due": False}
+    days = (now - since) / DAY
+    return {"every_days": every, "days": round(days, 1), "due": days >= every,
+            "from": "dried" if last_dried else "opened"}
+
+
+def price_per_g(spool: dict, filament: dict | None) -> float | None:
+    """What a gram of this spool cost: its own price, or the filament log's price per spool."""
+    price = spool.get("price")
+    grams = spool.get("net_g")
+    if price is None and filament and filament.get("price"):
+        price = filament["price"]
+        grams = filament.get("weight_g") or grams
+    if price is None or not grams:
+        return None
+    return price / grams
+
+
 def from_weighing(gross_g: float, tare_g: float | None) -> float:
     """Filament left from a scale reading of the spool (spool + filament)."""
     return round(max(0.0, gross_g - (tare_g or 0)), 1)

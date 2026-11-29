@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filament Forge</title>
+<style>
+  :root { --bg: #f6f6f4; --panel: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc; --accent: #e8590c; --good: #2b8a3e; --bad: #c92a2a; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161615; --panel: #222220; --text: #eeeeea; --muted: #a3a39c; --line: #353532; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 520px; margin: 0 auto; padding: 16px; }
+  .brand { font-weight: 700; color: var(--accent); margin-bottom: 4px; }
+  .muted { color: var(--muted); } .small { font-size: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
+  h1 { font-size: 21px; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; }
+  .sw { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); flex: none; }
+  button, .btn { display: block; width: 100%; padding: 14px; font: inherit; font-weight: 600; border-radius: 12px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text); margin-top: 10px; text-align: center; }
+  button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .ths { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 8px; }
+  .th { margin: 0; text-align: left; font-weight: 400; }
+  .th b { display: block; font-size: 18px; }
+  .th.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+  .ok { color: var(--good); } .err { color: var(--bad); }
+  .status div { margin: 3px 0; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">Filament Forge</div>
+  <div id="conn" class="small muted">Connecting to your PC…</div>
+  <div id="view"></div>
+  <label class="btn" for="cam">📷 Take a photo of a swatch</label>
+  <input id="cam" type="file" accept="image/*" capture="environment">
+</main>
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const token = new URLSearchParams(location.search).get("t") || "";
+  const api = async (path, opts = {}) => {
+    const o = { ...opts, headers: { "X-FF-Token": token, ...(opts.headers || {}) } };
+    if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers["Content-Type"] = "application/json"; o.method = "POST"; delete o.json; }
+    const r = await fetch(path, o);
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || r.statusText);
+    return body;
+  };
+  const view = $("#view");
+  let link = null, check = null, pick = null;
+
+  function show(c) {
+    check = c;
+    const sw = c.swatch, app = c.app, orca = c.orca;
+    const state = app.status === "missing" ? (app.can_add === false ? "<span class='err'>Not in the app on your PC</span>" : "Not in the app yet (your PC can add it)")
+      : app.status === "different" ? "In the app, some values differ from the swatch" : "<span class='ok'>In the app ✓</span>";
+    view.innerHTML = `<div class="card">
+        <h1><span class="sw" style="background:${esc(sw.colour || "#ccc")}"></span>${esc(sw.name.split(" @")[0])}</h1>
+        <div class="small muted">${esc(sw.material || "")}${sw.nozzle ? ` · ${esc(sw.nozzle)} °C` : ""}${sw.printer ? ` · for ${esc(sw.printer)}` : ""}</div>
+        <div class="status small" style="margin-top:8px"><div>${state}</div>
+          <div>${orca.installed ? (orca.up_to_date ? "<span class='ok'>In Orca ✓</span>" : "In Orca (older version)") : "Not in Orca yet"}</div></div>
+      </div>
+      ${c.printers.map((pr) => `<div class="card"><b>${esc(pr.name)}</b>${pr.matches ? "" : " <span class='small muted'>(swatch made for another printer)</span>"}
+        <div class="small muted">Which toolhead are you loading it into?</div>
+        <div class="ths">${Object.entries(pr.loaded).map(([n, v]) => `<button class="th" data-p="${pr.id}" data-n="${n}">
+          <b>T${n}</b><span class="small muted">${v ? esc(v.name.split(" @")[0]) : "empty"}</span></button>`).join("")}</div></div>`).join("")}
+      <button class="primary" id="send" disabled>Pick a toolhead</button>
+      <button id="add">Just adding it, not loading it</button>
+      <div id="msg" class="small" style="margin-top:10px"></div>`;
+    view.querySelectorAll(".th").forEach((b) => (b.onclick = () => {
+      view.querySelectorAll(".th").forEach((x) => x.classList.toggle("sel", x === b));
+      pick = { printer_id: Number(b.dataset.p), toolhead: Number(b.dataset.n) };
+      $("#send").disabled = false;
+      $("#send").textContent = `Send to my PC: load in T${b.dataset.n}`;
+    }));
+    $("#send").onclick = () => send(pick);
+    $("#add").onclick = () => send({ printer_id: null, toolhead: null });
+  }
+
+  async function send(where) {
+    const msg = $("#msg");
+    try {
+      const r = await api("/api/phone/send", { json: { link, ...where } });
+      view.innerHTML = `<div class="card"><h1>✓ Sent</h1><p>${esc(r.message)} A banner shows at the top of Filament Forge;
+        click <b>Review</b> there to finish (add it, install into Orca, load it).</p></div>`;
+    } catch (e) { msg.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  }
+
+  async function load(l) {
+    link = l;
+    view.innerHTML = `<div class="card muted">Checking…</div>`;
+    try { show(await api("/api/phone/check", { json: { link } })); }
+    catch (e) { view.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+  }
+
+  $("#cam").onchange = async (ev) => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    ev.target.value = "";
+    view.innerHTML = `<div class="card muted">Reading the swatch…</div>`;
+    const fd = new FormData(); fd.append("file", f);
+    try { const r = await api("/api/phone/scan", { method: "POST", body: fd }); link = r.link; show(r); }
+    catch (e) { view.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+  };
+
+  api("/api/phone/ping").then((r) => { $("#conn").textContent = `Connected to ${r.name}`; })
+    .catch((e) => { $("#conn").innerHTML = `<span class="err">Can't reach your PC: ${esc(e.message)}. Is Filament Forge open,
+      with phone access on, and is your phone on the same Wi-Fi?</span>`; });
+  const m = /swatch=([^&]+)/.exec(location.hash);
+  if (m) load(decodeURIComponent(m[1]));
+  else view.innerHTML = `<div class="card"><p>Scan a swatch with your phone's camera and tap <b>Send to my PC</b> on the page
+    that opens, or take a photo of one here.</p></div>`;
+})();
+</script>
+</body>
+</html>

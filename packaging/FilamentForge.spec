@@ -11,13 +11,15 @@ ROOT = Path(SPECPATH).parent  # noqa: F821 (SPECPATH is set by PyInstaller)
 hidden = (
     collect_submodules("uvicorn")
     + collect_submodules("forge")
-    + ["python_multipart", "multipart", "segno", "pypdf", "PIL.ImageFont", "zxingcpp"]
+    + ["python_multipart", "multipart", "segno", "pypdf", "PIL.ImageFont", "zxingcpp",
+       "cryptography.hazmat.primitives.ciphers.aead"]
 )
 
 a = Analysis(  # noqa: F821
     [str(ROOT / "run.py")],
     pathex=[str(ROOT)],
-    datas=[(str(ROOT / "forge" / "static"), "forge/static")],
+    datas=[(str(ROOT / "forge" / "static"), "forge/static"),
+           (str(ROOT / "forge" / "orca_plugin"), "forge/orca_plugin")],
     hiddenimports=hidden,
     excludes=["tkinter", "pytest", "cv2", "numpy"],
 )

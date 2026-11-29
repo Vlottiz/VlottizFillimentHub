@@ -22,8 +22,21 @@ SOURCE_CONFIDENCE = {
     "imported": 75,
     "printer": 75,
     "manufacturer": 70,
+    "community": 60,   # looked up (Orca's profiles / the web); usually stored with its own score
     "baseline": 40,
 }
+
+
+
+def source_confidence(src: str) -> int:
+    """Confidence for a source. Looked-up values carry their own: 'community:78'."""
+    if src.startswith("community:"):
+        try:
+            return max(0, min(90, int(src.split(":", 1)[1])))
+        except ValueError:
+            return SOURCE_CONFIDENCE["community"]
+    return SOURCE_CONFIDENCE.get(src, 40)
+
 
 # How far off a value from each source could reasonably be (fraction).
 SOURCE_TOLERANCE = {
@@ -33,6 +46,7 @@ SOURCE_TOLERANCE = {
     "imported": 0.06,
     "printer": 0.08,
     "manufacturer": 0.08,
+    "community": 0.08,
     "baseline": 0.15,
 }
 
@@ -218,11 +232,11 @@ def confidence(settings: dict, sources: dict) -> dict:
         if key == "pressure_advance" and src == "baseline":
             src_conf = 20
         else:
-            src_conf = SOURCE_CONFIDENCE.get(src, 40)
+            src_conf = source_confidence(src)
         total += src_conf * w
         weight_sum += w
         val = settings[key]
-        tol = SOURCE_TOLERANCE.get(src, 0.15)
+        tol = SOURCE_TOLERANCE.get(src.split(":")[0], 0.15)
         try:
             v = float(val)
             per_key[key] = {

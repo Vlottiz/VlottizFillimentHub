@@ -16,11 +16,13 @@
     <button data-view="spools">Spools</button>
     <button data-view="printers">Printers</button>
     <button data-view="backup">Orca &amp; backup</button>
+    <button data-view="friends">Friends</button>
     <button data-view="ai">AI <span id="ai-dot" class="dot"></span></button>
   </nav>
 </header>
 
 <main>
+  <div id="alerts" hidden></div>
   <section id="view-filaments" class="view active">
     <div class="bar">
       <h1>Filament log</h1>
@@ -64,9 +66,16 @@
     <div id="spools-body"></div>
   </section>
 
+  <section id="view-friends" class="view">
+    <div class="bar"><h1>Friends</h1></div>
+    <div id="friends-body"></div>
+  </section>
+
   <section id="view-printers" class="view">
     <div class="bar">
       <h1>Printers</h1>
+      <button id="phone-btn" title="Scan swatches with your phone and send them here">📱 Phone</button>
+      <button id="plugin-btn" title="Load filaments into Orca's slots from here, without restarting Orca">Orca plugin</button>
       <button id="link-orca-printer" class="primary">Link from Orca</button>
       <button id="add-printer">+ Add printer</button>
     </div>

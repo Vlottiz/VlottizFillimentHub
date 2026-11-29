@@ -128,9 +128,17 @@ The confidence score reaches 100% when every key setting is either **calibrated*
 
 Which values were calibrated is saved in the preset's **Notes** (visible in Orca's filament settings), so it survives exporting and importing again.
 
-## Your own group in Orca (VlottizFF)
+## Your username = your group in Orca
 
-Exported presets are grouped under **VlottizFF** by default: the preset name starts with it (`VlottizFF Giantarm PLA Silk Silver @Snapmaker U1`), so they sort together in Orca's filament list, and it's used as the vendor, which Orca uses to group presets when you add or manage filaments. The real brand stays in the app and in the name. Change or turn this off under **Orca & backup → Your group in Orca**.
+The first time you open the app it asks for a **username**. That's your group name in Orca: your presets are named
+`<username> Giantarm PLA Silk Silver @Snapmaker U1`, so they sort together in Orca's filament list, and it's used as
+the vendor, which Orca uses to group presets. It's also the name friends see when you share ("Vlottiz's Giantarm PLA
+Silk Silver"). The real brand stays in the app and in the name.
+
+Change it under **Orca & backup → Change username** (or on the Friends page). The app offers to rename the presets
+it already put in Orca, so you don't end up with old and new copies (restart Orca afterwards). A friend's filament
+keeps their name in Orca ("Vlottiz's …"), not yours. If you used the app before usernames, it starts as **VlottizFF**,
+so nothing changes unless you change it.
 
 ## How exported presets work in Orca
 
@@ -202,6 +210,91 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
   G-code. If the app is closed, the print is counted when it next starts.
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
+
+## Running low, costs and drying
+
+- **Low filament warning:** when Orca reports a print that needs more than the loaded spool has left, a warning
+  appears at the top of the app (e.g. "T2 has 40 g left, but Vase needs 65 g").
+- **Cost per print:** add a price on the filament (Filaments page) or on a spool, and every print shows what its
+  filament cost; spools show the total so far.
+- **Drying:** each spool shows how long since it was opened or last dried, and when it's due again (PLA 30 days,
+  PETG 14, TPU 7, nylon 3…), with the drying temperature and time for its material. Click **Dried** to log a dry and
+  restart the countdown.
+- **Running low:** the Spools page lists filaments with under 150 g (or 20% of a spool) left and no full spool
+  waiting, with a **Buy more** link from the filament's store page.
+
+## Look up settings
+
+On a profile, **Look up settings** shows what others use for that filament, each value with its sources and a
+confidence score:
+
+- **OrcaSlicer's own filament profiles** (offline): Orca ships profiles for hundreds of brands. The app matches yours
+  by brand, product name and material (silk only matches silk), prefers ones made for your printer, and counts a
+  profile Orca keeps in several copies once. Only values the brand set itself count; Orca's generic defaults don't.
+- **The web** (optional, needs the AI): searches "<brand> <filament> <printer> orca slicer settings", the AI reads
+  the top pages, and any value not actually written on the page is dropped. Uses DuckDuckGo, or Brave Search if you
+  add a free API key in the dialog (more reliable).
+
+Each source has a weight: maker's site 1.0, Orca's profile 0.8, Printables/MakerWorld 0.6, forums 0.5, other sites
+0.4; ×1.25 if it's for your printer, ×0.85 for another printer. The suggestion is the weighted middle value; the
+confidence grows with how much weight agrees (up to 90%: only calibration or a real print reaches 100%). Tick the
+values you want and **Use these**; they're marked **Looked up NN%** and count toward the profile's score. Your
+calibrated or proven values are never changed.
+
+## Reading calibration prints from photos
+
+For tests whose answer is a label printed on the part (**temperature tower, flow pass 1 / pass 2 / YOLO, PA
+pattern**), add a photo in the calibration step and click **Read my photo with the AI**. The AI picks the best
+block using the same rules shown in the step, fills in its label, and says why and how sure it is. A label that
+isn't a value the test prints, or isn't one the AI could actually read on the photo, is thrown out. Always check it
+yourself before saving. Height tests (retraction, max flow, PA tower) still need calipers.
+
+## Phone
+
+Scan swatches with your phone and send them to the PC:
+
+1. **Printers → 📱 Phone → Let my phone connect.** (Windows may ask about the network the first time: allow it on
+   **private** networks.) A pairing QR code appears.
+2. Scan it once with your phone's camera. The swatch page remembers your PC.
+3. From then on, scanning a swatch with your phone shows **Send to my PC**. Tap it, pick the toolhead
+   (T1–T4) on your phone, and send. You can also take a photo of a swatch on that page.
+4. A banner appears in Filament Forge on the PC: **Review** opens the swatch check (add it, install into Orca)
+   with your phone's toolhead highlighted. Click it to confirm.
+
+Your phone and PC must be on the same Wi-Fi with Filament Forge open. Only the phone page is reachable from the
+network (port 8766), and only with your pairing code; **Unpair all phones** makes a new code.
+
+## Orca plugin: load filaments into Orca's slots, no restart
+
+Needs **OrcaSlicer 2.5.2 or newer**. **Printers → Orca plugin → Download the plugin**, install it from Orca's
+**Plugins** dialog, and run **Filament Forge Link** there each time you open Orca (allow it to connect to
+`http://127.0.0.1` the first time). While it runs, choosing a toolhead in Filament Forge (after scanning a swatch,
+or from your phone) also selects that filament in the same Orca filament slot. A filament Orca doesn't have yet is
+written into your VlottizFF bundle and reloaded live. The other direction (slot changes in Orca showing here)
+works without the plugin: **Printers → Link from Orca**.
+
+## Sharing with friends
+
+**Friends** page:
+
+1. Turn **File sharing on** (you share as your username, set when you first open the app).
+2. **Make a friend link** and send it to one friend. When they open it (or paste it on their Friends page) with
+   Filament Forge running, you're linked for good.
+3. On any profile, **Share with a friend**. It arrives in their **Shared with you** list (and a banner) as
+   **"<your username>'s <filament>"**, e.g. "Vlottiz's Giantarm PLA Silk Silver"; they choose **Add to my app** (and
+   which of their printers it's for) or **Decline**. Settings, where each value came from (calibrated, proven, looked
+   up…) and walls all come across, with the filament's real brand (your Orca group name isn't sent). You see
+   **delivered ✓** once their app has it.
+
+A shared filament is always its own profile, so it never changes one of theirs, even for the same filament. If you
+share it again later, their "Vlottiz's …" copy is updated, but anything they calibrated or proved on it themselves
+is kept.
+
+How: the two apps talk through a relay ([ntfy.sh](https://ntfy.sh) by default: free, no account), with everything
+encrypted (AES-GCM) using a key that only the two of you have, from the friend link. The relay only sees scrambled
+data and a random mailbox name. If your friend's app is closed, the relay holds it for a while (12 hours on ntfy.sh)
+and your app re-sends every 4 hours until their app confirms it, for up to a week. You can point both apps at your
+own ntfy relay under **How it works / relay**. With sharing off, nothing is sent or fetched.
 
 ## Backups
 
