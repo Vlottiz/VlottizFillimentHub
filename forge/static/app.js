@@ -61,7 +61,8 @@ function openDialog(html, onSubmit) {
 }
 
 /* ---------- navigation ---------- */
-const SETTINGS_TABS = { backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI() };
+const SETTINGS_TABS = { backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI(),
+  look: () => renderLook() };
 
 function show(view) {
   if (SETTINGS_TABS[view]) { state.settingsTab = view; view = "settings"; }  // old names: "backup", "ai"
@@ -83,6 +84,75 @@ function renderSettings() {
   SETTINGS_TABS[tab]();
 }
 $$("[data-stab]").forEach((b) => (b.onclick = () => { state.settingsTab = b.dataset.stab; renderSettings(); }));
+
+/* ---------- NASA backgrounds: Hubble galaxy pictures behind everything ---------- */
+function applyBackground(bg) {
+  const photo = $("#sky-photo"), tag = $("#nasa-tag"), cur = bg?.current;
+  if (!cur) { photo.classList.remove("on"); tag.hidden = true; document.body.classList.remove("has-photo"); return; }
+  const url = `/api/backgrounds/image/${encodeURIComponent(cur.id)}`;
+  if (photo.dataset.id === cur.id) return;
+  const img = new Image();
+  img.onload = () => {
+    photo.style.backgroundImage = `url("${url}")`;
+    photo.dataset.id = cur.id;
+    photo.classList.add("on");
+    document.body.classList.add("has-photo");
+    tag.href = cur.page;
+    tag.title = `${cur.title}\nCredit: ${cur.credit}\n${cur.date ? `Published ${cur.date} · ` : ""}Open on images.nasa.gov`;
+    tag.textContent = `Image: NASA · ${cur.title}`;
+    tag.hidden = false;
+  };
+  img.onerror = () => { photo.classList.remove("on"); tag.hidden = true; };  // offline and not saved yet: stars
+  img.src = url;
+}
+
+async function loadBackground() {
+  let bg = await api("/api/backgrounds").catch(() => null);
+  if (!bg) return;
+  if (bg.mode !== "stars" && !bg.items.length) bg = await api("/api/backgrounds/refresh", { json: {} }).catch(() => bg);
+  applyBackground(bg);
+  return bg;
+}
+
+/* Settings → Background: newest Hubble pictures, one of your choice, or plain stars. */
+async function renderLook() {
+  const bg = await api("/api/backgrounds");
+  const box = $("#look-body");
+  const mode = bg.mode;
+  box.innerHTML = `<div class="card">
+      <div class="title">Background</div>
+      <p class="muted">Hubble Space Telescope pictures of galaxies and nebulae, from NASA's public image library.
+        Orbit checks for new ones once a day, and keeps the ones it has shown so they work offline.</p>
+      <div class="choice-row">
+        ${[["daily", "New picture every day", "From NASA's newest Hubble images"],
+           ["pick", "My favourite", "Pick one below and keep it"],
+           ["stars", "Plain stars", "No photo, just the starfield"]].map(([k, t, d]) => `
+          <label class="choice"><input type="radio" name="bg-mode" value="${k}" ${mode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
+      </div>
+      <p class="small muted">${bg.items.length ? `${bg.items.length} pictures from NASA` : "No pictures yet"}${bg.fetched_at ? `, checked ${fmtDate(bg.fetched_at)}` : ""}.
+        ${bg.error ? `<span class="warn-text" style="display:inline">${esc(bg.error)}.</span>` : ""}
+        <button type="button" class="link" id="bg-refresh">Check NASA now</button></p>
+    </div>
+    ${bg.items.length ? `<div class="gallery">${bg.items.map((x) => `
+      <button type="button" class="shot ${bg.current?.id === x.id ? "on" : ""}" data-bg="${esc(x.id)}" title="${esc(x.title)} · ${esc(x.credit)}">
+        <img loading="lazy" alt="" src="${esc(x.saved ? `/api/backgrounds/image/${encodeURIComponent(x.id)}` : x.thumb || "")}">
+        <span>${esc(x.title)}<small>${esc(x.date)}</small></span>
+      </button>`).join("")}</div>` : `<div class="empty-state"><b>No NASA pictures yet</b>Orbit needs the internet once to fetch them. Click <i>Check NASA now</i>.</div>`}`;
+  $$("[name=bg-mode]", box).forEach((r) => (r.onchange = guard(async () => {
+    if (r.value === "pick" && !bg.current) return toast("Click a picture below to choose it", true);
+    const res = await api("/api/settings/background", { method: "PUT", json: { mode: r.value, id: r.value === "pick" ? bg.current?.id : null } });
+    applyBackground(res); renderLook();
+  })));
+  $$("[data-bg]", box).forEach((b) => (b.onclick = guard(async () => {
+    const res = await api("/api/settings/background", { method: "PUT", json: { mode: "pick", id: b.dataset.bg } });
+    $("#sky-photo").dataset.id = ""; applyBackground(res); renderLook();
+  })));
+  $("#bg-refresh").onclick = guard(async () => {
+    const res = await api("/api/backgrounds/refresh", { json: {} });
+    toast(res.error ? res.error : `${res.items.length} pictures from NASA`, !!res.error);
+    applyBackground(res); renderLook();
+  });
+}
 
 /* Settings → Phone & plugin: the two ways to reach Orbit from outside this window. */
 async function renderConnect() {
@@ -2477,6 +2547,8 @@ async function usernameDialog(first, after) {
       show(view);
     }
     pollAI();
+    loadBackground();
+    setInterval(loadBackground, 30 * 60 * 1000);  // a new day's picture without reloading
     if (!me.confirmed && !$("#dlg").open) usernameDialog(true, () => show(localStorage.getItem("ff-view") || "filaments"));
   } catch (e) { toast("Couldn't reach the app server: " + e.message, true); }
 })();

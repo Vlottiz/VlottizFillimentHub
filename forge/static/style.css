@@ -371,3 +371,32 @@ table.usage select { max-width: 210px; margin-top: 3px; padding: 6px 10px; }
 }
 
 .copyline button, .copyline .btn { white-space: nowrap; flex: none; }
+
+/* ---------- NASA background photo ---------- */
+.sky-photo { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transform: scale(1.04);
+  transition: opacity 1.6s ease, transform 12s ease-out; }
+.sky-photo.on { opacity: 1; transform: scale(1); }
+/* a dark veil over the photo so text stays easy to read; lighter at the top where there's less on screen */
+.sky-photo::after { content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(5, 6, 15, .38) 0%, rgba(5, 6, 15, .66) 45%, rgba(5, 6, 15, .82) 100%),
+    radial-gradient(120% 80% at 50% 30%, transparent 40%, rgba(5, 6, 15, .5) 100%); }
+body.has-photo .sky::before, body.has-photo .sky::after { opacity: .18; }
+body.has-photo .card, body.has-photo .detail { background: rgba(16, 17, 40, .55); }
+
+/* the credit: thin, grey, bottom left */
+.nasa-tag { position: fixed; left: 14px; bottom: 12px; z-index: 5; max-width: min(46vw, 420px); padding: 3px 10px;
+  border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: rgba(5, 6, 15, .45); backdrop-filter: blur(8px);
+  color: #9b98b4; font: 400 11px/1.6 var(--font); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-decoration: none; transition: color .2s, border-color .2s; }
+.nasa-tag:hover { color: #d6d3ea; border-color: rgba(255, 255, 255, .25); text-decoration: none; }
+
+/* background gallery */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-top: 16px; }
+.shot { position: relative; display: block; padding: 0; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 18px; border: 1px solid var(--line);
+  background: #000; text-align: left; }
+.shot img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .4s ease; }
+.shot:hover img { transform: scale(1.05); }
+.shot span { position: absolute; inset: auto 0 0 0; padding: 22px 12px 10px; font-size: 12.5px; line-height: 1.3; color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, .78)); }
+.shot small { display: block; color: rgba(255, 255, 255, .6); font-size: 11px; margin-top: 2px; }
+.shot.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(255, 163, 122, .6), 0 10px 30px -10px var(--glow); }

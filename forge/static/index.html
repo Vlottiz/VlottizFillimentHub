@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="sky" aria-hidden="true"></div>
+<div class="sky" aria-hidden="true"><div class="sky-photo" id="sky-photo"></div></div>
+<a id="nasa-tag" class="nasa-tag" target="_blank" rel="noopener noreferrer" hidden></a>
 <header class="top">
   <a class="brand" href="#" id="brand" aria-label="Orbit home">
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><defs>
@@ -98,10 +99,12 @@
       <button type="button" data-stab="backup" class="active">Orca &amp; backup</button>
       <button type="button" data-stab="connect">Phone &amp; plugin</button>
       <button type="button" data-stab="ai">AI helper</button>
+      <button type="button" data-stab="look">Background</button>
     </div>
     <div class="stab" data-stab-pane="backup" id="backup-body"></div>
     <div class="stab" data-stab-pane="connect" id="connect-body" hidden></div>
     <div class="stab" data-stab-pane="ai" id="ai-body" hidden></div>
+    <div class="stab" data-stab-pane="look" id="look-body" hidden></div>
   </section>
 </main>
 

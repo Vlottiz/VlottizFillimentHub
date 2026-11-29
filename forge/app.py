@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
+from . import backgrounds, cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -2071,6 +2071,59 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 return str(e["process"])
         return (conf.get("presets") or {}).get("process")
 
+    # ------------------------------------------------ NASA backgrounds
+    app.state.backgrounds = backgrounds.Library(DATA_DIR / "backgrounds")  # tests swap in a fake NASA
+
+    def background_choice() -> dict:
+        return {"mode": "daily", "id": None, **(db.get_setting("background") or {})}
+
+    @app.get("/api/backgrounds")
+    def get_backgrounds():
+        """Hubble galaxy pictures from NASA, and which one is the background now."""
+        lib, choice = app.state.backgrounds, background_choice()
+        idx = lib.index()
+        items = idx.get("items") or []
+        current = None
+        if choice["mode"] == "pick":
+            current = next((x for x in items if x["id"] == choice["id"]), None)
+        if choice["mode"] == "daily" or (choice["mode"] == "pick" and not current):
+            current = lib.pick_for_today(items)
+        if choice["mode"] == "stars":
+            current = None
+        saved = {x["id"] for x in items if lib.saved(x["id"]).is_file()}
+        return {**choice, "current": current, "fetched_at": idx.get("fetched_at"), "error": idx.get("error"),
+                "items": [{**x, "saved": x["id"] in saved} for x in items]}
+
+    class BackgroundIn(BaseModel):
+        mode: str  # daily | pick | stars
+        id: str | None = None
+
+    @app.put("/api/settings/background")
+    def set_background(body: BackgroundIn):
+        if body.mode not in ("daily", "pick", "stars"):
+            raise HTTPException(400, "mode must be daily, pick or stars")
+        if body.mode == "pick" and not body.id:
+            raise HTTPException(400, "Pick an image")
+        db.set_setting("background", {"mode": body.mode, "id": body.id if body.mode == "pick" else None})
+        return get_backgrounds()
+
+    @app.post("/api/backgrounds/refresh")
+    def refresh_backgrounds():
+        app.state.backgrounds.refresh(force=True)
+        return get_backgrounds()
+
+    @app.get("/api/backgrounds/image/{nid}")
+    def background_image(nid: str):
+        path = app.state.backgrounds.image(nid)
+        if not path:
+            raise HTTPException(404, "That image isn't available (offline, or no longer on NASA's list)")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=604800"})
+
+    def keep_backgrounds():
+        """Ask NASA for new pictures about once a day (only if a NASA background is in use)."""
+        if background_choice()["mode"] != "stars":
+            app.state.backgrounds.refresh()
+
     @app.get("/api/usage/hook")
     def usage_hook():
         """The post-processing line, and which of your Orca process presets have it."""
@@ -2646,7 +2699,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     def _share_loop():
         while not share_stop.wait(30):
-            for job in (sync_all, keep_hook):  # also with no browser tab open
+            for job in (sync_all, keep_hook, keep_backgrounds):  # also with no browser tab open
                 try:
                     job()
                 except Exception:  # noqa: BLE001

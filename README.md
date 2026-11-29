@@ -361,6 +361,20 @@ own ntfy relay under **How it works / relay**. With sharing off, nothing is sent
 - **Crash details** go to `crash.log` in your data folder (`%LOCALAPPDATA%\Orbit` on Windows). That includes
   crashes that close the window. Send that file in with a bug report.
 
+## Background: Hubble pictures from NASA
+
+Orbit's background is a Hubble Space Telescope picture of a galaxy or nebula, from NASA's public image library
+(images.nasa.gov, no account needed). A thin grey tag in the bottom-left corner says which picture it is; click it to
+open it on NASA's site.
+
+- **Settings → Background → New picture every day** (the default): Orbit asks NASA for its newest Hubble galaxy
+  pictures once a day, and shows a different one each day.
+- **My favourite:** pick one from the gallery and keep it.
+- **Plain stars:** no photo.
+
+Each picture is saved in your data folder the first time it's shown, so it still works offline. With no internet and
+nothing saved yet, you get the starfield.
+
 ## Backups
 
 **Orca & backup** tab:
