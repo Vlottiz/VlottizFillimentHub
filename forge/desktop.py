@@ -136,7 +136,7 @@ def icon_image(size: int = 64):
     return img.resize((size, size), Image.LANCZOS)
 
 
-def run_tray(url: str, data_dir: Path, on_quit) -> bool:
+def run_tray(url: str, data_dir: Path, on_quit, on_ready=None) -> bool:
     """Show the tray icon and block until Quit. Returns False if there's no tray here (then the caller
     just keeps the server running in the foreground)."""
     try:
@@ -168,7 +168,13 @@ def run_tray(url: str, data_dir: Path, on_quit) -> bool:
               pystray.MenuItem("Quit Orbit", quit_all)]
     try:
         icon = pystray.Icon("Orbit", icon_image(), "Orbit", pystray.Menu(*items))
-        icon.run()
+
+        def setup(ic):
+            ic.visible = True
+            if on_ready:
+                on_ready(ic)
+
+        icon.run(setup=setup)
         return True
     except Exception:  # noqa: BLE001 - no tray available
         return False

@@ -84,11 +84,29 @@ def _port_in_use(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def ask_print_anyway(job: str, short: list[dict]) -> bool:
+    """Yes/No box over Orca (Windows). Anywhere else, or if it can't be shown: carry on."""
+    lines = "\n".join(f"  T{s['slot']}: {s['spool']} has about {s['left_g']} g left; this print needs {s['needs_g']} g."
+                      for s in short)
+    text = (f"Not enough filament for {job}:\n\n{lines}\n\nPrint anyway?\n\n"
+            "Yes: export/send it as normal.\nNo: stop, so you can swap in a fuller spool first.")
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        # MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND; IDYES = 6
+        return ctypes.windll.user32.MessageBoxW(None, text, "Orbit", 0x04 | 0x30 | 0x40000 | 0x10000) == 6
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def report(gcode: str, port: int) -> int:
     """Orca's post-processing hook: tell the running app what this print uses.
 
-    Orca runs this after every slice you export or send, with the G-code file's path.
-    It only reads the file, never changes it, and never stops Orca from exporting.
+    Orca runs this after every slice you export or send, with the G-code file's path, and waits
+    for it. It only reads the file, never changes it. If a spool won't last the print, it asks
+    "Print anyway?": No returns an error, which stops Orca exporting or sending it, and gives the
+    grams back to the spool.
     """
     import json
     import os
@@ -110,7 +128,19 @@ def report(gcode: str, port: int) -> int:
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
-            print("Orbit:", json.loads(r.read()).get("message"))
+            res = json.loads(r.read())
+        print("Orbit:", res.get("message"))
+        if res.get("short") and res.get("ask", True) and not ask_print_anyway(job, res["short"]):
+            for uid in res.get("recorded") or []:  # it's not printing: nothing used
+                put = urllib.request.Request(f"http://127.0.0.1:{port}/api/usage/{uid}", method="PUT",
+                                             data=json.dumps({"status": "not_printed"}).encode(),
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    urllib.request.urlopen(put, timeout=5).close()
+                except OSError:
+                    pass
+            print("Orbit: stopped, not enough filament. Swap the spool and export again.")
+            return 1  # Orca stops exporting/sending when a post-processing script fails
     except OSError:
         # The app isn't open: keep the numbers so they're counted next time it starts.
         from forge.app import DATA_DIR
@@ -156,7 +186,8 @@ def main() -> None:
     _crash_log()
 
     # Bound to 127.0.0.1 so only this computer can reach it (the phone has its own, separate listener).
-    server = uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=args.port, log_level="warning"))
+    app = create_app()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port, log_level="warning"))
     if args.no_tray:
         if not args.no_window and not args.background:
             threading.Timer(1.0, lambda: desktop.open_window(url, DATA_DIR)).start()
@@ -179,7 +210,10 @@ def main() -> None:
     def stop():
         server.should_exit = True  # shuts down cleanly: the AI stops, data is saved
 
-    if not desktop.run_tray(url, DATA_DIR, stop):
+    def tray_ready(icon):  # Windows notifications from the tray: e.g. "not enough filament"
+        app.state.notify = lambda title, text: icon.notify(text[:250], title)
+
+    if not desktop.run_tray(url, DATA_DIR, stop, on_ready=tray_ready):
         print("No tray available: Orbit keeps running here. Press Ctrl+C to quit.")
         try:
             while worker.is_alive():

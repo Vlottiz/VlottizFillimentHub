@@ -1941,6 +1941,8 @@ async function renderSpools() {
         process presets, which can't be changed. In Orca, save it as your own (the save icon next to the process), and it gets the line.</p>` : ""}
       <p class="small muted">Orca reads presets when it starts: if you just made a new process preset, restart Orca once for it to
         pick up the line.</p>` : ""}
+      <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:10px"><input type="checkbox" id="hook-ask" ${hook.ask_when_short ? "checked" : ""}>
+        <b>Ask "Print anyway?" when a spool won't last the print</b> <span class="small muted">(answering No stops Orca sending it)</span></label>
       <details class="small"><summary>Or add it by hand</summary>
       <ol class="small">
         <li>In Orca, open the <b>process</b> (print settings) and turn on <b>Advanced</b> view.</li>
@@ -1977,6 +1979,10 @@ async function renderSpools() {
     await api(`/api/usage/${sel.dataset.useSpool}`, { method: "PUT", json: { spool_id: sel.value ? Number(sel.value) : null } });
     renderSpools();
   })));
+  $("#hook-ask").onchange = guard(async (ev) => {
+    await api("/api/settings/hook", { method: "PUT", json: { ask_when_short: ev.target.checked } });
+    toast(ev.target.checked ? "Orca will ask before printing with too little filament" : "Off: you'll just get a warning");
+  });
   $("#hook-auto").onchange = guard(async (ev) => {
     const r = await api("/api/settings/hook", { method: "PUT", json: { auto: ev.target.checked } });
     toast(r.auto ? `On: ${r.presets.filter((x) => x.has_hook).length} of ${r.presets.length} process presets have it` : "Off");

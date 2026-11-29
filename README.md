@@ -258,6 +258,10 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
   - Orca's own process presets (e.g. *0.20mm Standard @Snapmaker U1*) can't be changed. Save the one you use as
     your own preset in Orca once, and it gets the line.
   - Orca reads presets when it starts, so after making a new process preset, restart Orca once.
+- **Not enough filament:** when you export or send a print and a loaded spool doesn't have enough left, Orca shows
+  **"Print anyway?"** before it sends it. **No** stops Orca sending it (and nothing is taken off the spool), so you
+  can swap in a fuller spool first. You also get a Windows notification and a banner in Orbit. Turn the question off
+  on the Spools page if you only want the warning.
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
 

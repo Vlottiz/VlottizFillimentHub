@@ -1906,8 +1906,16 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return out
 
     # ---------------------------------------------------------------- alerts
+    app.state.notify = None  # set by the desktop app: shows a Windows notification from the tray icon
+    NOTIFY_KINDS = {"low": "Not enough filament", "new_filament": "New filament in Orca", "share": "From a friend"}
+
     def alert(kind: str, message: str, data: dict | None = None) -> None:
         db.insert("alerts", {"kind": kind, "message": message, "data": data or {}})
+        if app.state.notify and kind in NOTIFY_KINDS:
+            try:
+                app.state.notify(NOTIFY_KINDS[kind], message)
+            except Exception:  # noqa: BLE001 - a notification never breaks anything
+                pass
 
     @app.get("/api/alerts")
     def list_alerts(include_seen: bool = False):
@@ -1920,15 +1928,19 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return {"ok": True}
 
     # ------------------------------------------------------- usage from Orca
-    def take(spool_id: int | None, grams: float) -> None:
+    def take(spool_id: int | None, grams: float) -> float:
+        """Take grams off a spool (negative: give back). A spool never goes below 0 g, so this
+        returns what was really taken, which is what an undo gives back."""
         if spool_id and grams:
             sp = db.one("SELECT * FROM spools WHERE id = ?", (spool_id,))
             if sp and sp["remaining_g"] is not None:
-                left = round(sp["remaining_g"] - grams, 2)
-                vals = {"remaining_g": max(0.0, left)}
+                left = max(0.0, round(sp["remaining_g"] - grams, 2))
+                vals = {"remaining_g": left}
                 if grams > 0 and not sp.get("opened"):
                     vals["opened"] = time.time()
                 db.update("spools", spool_id, vals)
+                return round(sp["remaining_g"] - left, 2)
+        return 0.0
 
     def pick_spool(profile_id: int | None, loaded: dict | None) -> int | None:
         if loaded and loaded.get("spool_id") and db.one("SELECT id FROM spools WHERE id = ?", (loaded["spool_id"],)):
@@ -1965,7 +1977,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         pr = next((x for x in printers_ if u.get("printer") and x["data"].get("orca_printer") == u["printer"]), None) \
             or next((x for x in printers_ if x["data"].get("orca_link")), None) or (printers_[0] if printers_ else None)
         loaded_map = (pr or {}).get("data", {}).get("loaded") or {}
-        out = []
+        out, short = [], []
         for s in slots:
             n = int(s.get("slot") or 1)
             loaded = loaded_map.get(str(n))
@@ -1978,15 +1990,18 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             sp = db.one("SELECT * FROM spools WHERE id = ?", (sid,)) if sid else None
             if sp and sp["remaining_g"] is not None and sp["remaining_g"] < grams:
                 label = spool_view(sp)["label"]
+                short.append({"slot": n, "spool": label, "left_g": round(sp["remaining_g"]), "needs_g": round(grams)})
                 alert("low", f"T{n}: {label} has {sp['remaining_g']:.0f} g left, but {job} needs {grams:.0f} g. "
                              "Swap in a fuller spool before printing.",
                       {"spool_id": sid, "slot": n, "needs_g": grams, "left_g": sp["remaining_g"], "job": job})
+            taken = take(sid, grams)
             uid = db.insert("usage", {"spool_id": sid, "profile_id": pid, "printer_id": (pr or {}).get("id"),
                                       "slot": n, "kind": "print", "job": job, "grams": grams, "counted_g": grams,
-                                      "data": {"preset": s.get("preset"), "sig": sig, "colour": s.get("colour")}})
-            take(sid, grams)
+                                      "data": {"preset": s.get("preset"), "sig": sig, "colour": s.get("colour"),
+                                               "taken_g": taken}})
             out.append(uid)
-        return {"recorded": out, "message": f"Counted {u.get('total_g', 0):g} g for {job}"}
+        return {"recorded": out, "short": short, "ask": db.get_setting("ask_when_short") is not False,
+                "message": f"Counted {u.get('total_g', 0):g} g for {job}"}
 
     @app.post("/api/usage/gcode")
     def usage_gcode(file: UploadFile = File(...)):
@@ -2033,9 +2048,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         new_spool = vals["spool_id"] if "spool_id" in vals else r["spool_id"]
         if new_spool and new_spool != r["spool_id"]:
             get_spool(new_spool)
-        take(r["spool_id"], -r["counted_g"])  # give back to the old spool, then take from the right one
-        take(new_spool, counted)
-        data = {**(r["data"] or {}), "percent": pct}
+        # give back what was really taken from the old spool, then take from the right one
+        take(r["spool_id"], -(r["data"] or {}).get("taken_g", r["counted_g"]))
+        taken = take(new_spool, counted)
+        data = {**(r["data"] or {}), "percent": pct, "taken_g": taken}
         db.update("usage", uid, {"status": status, "counted_g": counted, "spool_id": new_spool, "data": data})
         return usage_view(db.one("SELECT * FROM usage WHERE id = ?", (uid,)))
 
@@ -2144,17 +2160,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         cur = current_process()
         mine = {x["name"] for x in presets}
         return {"command": cmd, "auto": db.get_setting("hook_auto") is not False, "presets": presets,
+                "ask_when_short": db.get_setting("ask_when_short") is not False,
                 "recently_added": hook_state["added"], "current_process": cur,
                 "current_is_system": bool(cur) and cur not in mine}
 
     class HookIn(BaseModel):
-        auto: bool
+        auto: bool | None = None
+        ask_when_short: bool | None = None  # the Orca hook asks "Print anyway?" when a spool won't last
 
     @app.put("/api/settings/hook")
     def set_usage_hook(body: HookIn):
-        db.set_setting("hook_auto", body.auto)
-        if body.auto:
-            keep_hook(force=True)
+        if body.ask_when_short is not None:
+            db.set_setting("ask_when_short", body.ask_when_short)
+        if body.auto is not None:
+            db.set_setting("hook_auto", body.auto)
+            if body.auto:
+                keep_hook(force=True)
         return usage_hook()
 
     @app.post("/api/scan-swatch")
