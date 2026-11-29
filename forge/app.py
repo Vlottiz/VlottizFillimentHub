@@ -1899,6 +1899,17 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 n += 1
         return n
 
+    @app.get("/api/orca/installed")
+    def orca_installed():
+        """Which of your profiles have a preset in Orca (for picking what's in a toolhead)."""
+        out = []
+        for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL ORDER BY name"):
+            names = {preset_for(p)["name"].lower()} | orca.name_variants(p["name"], orca_group())
+            out.append({"id": p["id"], "name": p["name"], "printer_id": p["printer_id"], "material": p["material"],
+                        "colour": p["settings"].get("default_filament_colour"),
+                        "in_orca": bool(orca.find_copies(names))})
+        return out
+
     @app.get("/api/settings/username")
     def get_username():
         """Your Filament Forge username. It's also your group name in Orca ("Vlottiz Giantarm PLA ...")

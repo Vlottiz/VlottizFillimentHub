@@ -69,3 +69,15 @@ def test_friends_filament_keeps_their_name_in_orca(client):
     pre = client.get(f"/api/profiles/{p['id']}/preview").json()
     assert pre["name"] == "Vlottiz's Giantarm PLA Silk Silver @Snapmaker U1"  # not "Sam Vlottiz's ..."
     assert pre["filament_vendor"] == ["Vlottiz"]
+
+
+def test_installed_list_for_the_toolhead_picker(client):
+    client.put("/api/settings/username", json={"username": "Vlottiz"})
+    p = _profile(client)
+    f2 = client.post("/api/filaments", json={"brand": "eSUN", "name": "PETG", "material": "PETG", "spec": {}}).json()
+    other = client.post("/api/profiles", json={"filament_id": f2["id"], "printer_id": 1}).json()
+    client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": str(client.orca)})
+    got = {x["id"]: x["in_orca"] for x in client.get("/api/orca/installed").json()}
+    assert got[p["id"]] is True and got[other["id"]] is False
+    pr = client.put("/api/printers/1/toolheads/3", json={"profile_id": p["id"]}).json()
+    assert pr["data"]["loaded"]["3"]["profile_id"] == p["id"] and pr["data"]["loaded"]["3"]["source"] == "app"

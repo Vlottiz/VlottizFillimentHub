@@ -195,6 +195,16 @@ If you choose a toolhead in the app (after scanning a swatch), the app keeps you
 printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app needs Orca's plugin system
 (Orca 2.5.2 or newer); that's the next step.
 
+## What's in each toolhead
+
+On **Printers**, click a toolhead (T1–T4) to say what's in it: pick one of your filament profiles (the ones already in
+Orca are listed first), which spool it is (so prints come off the right one), and, with the Orca plugin running, tick
+**Also put it in Orca's filament slot**. With a printer linked to Orca, changing a slot in Orca also updates it here.
+
+**Cancelled or failed prints:** the app counts a print when Orca exports or sends it; it can't see the printer, so it
+doesn't know if you cancel. On **Spools → Recent prints**, click **failed part way** (and say how far it got) or
+**didn't print**, and the spool gets the filament back.
+
 ## Spools
 
 Each filament can have several spools, numbered **#1, #2, #3…**. Add them from **Spools → + Add spool** (or from the

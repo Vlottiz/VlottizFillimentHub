@@ -229,3 +229,6 @@ table.lookup td { vertical-align: middle; }
 
 .alert button.primary { padding: 4px 12px; }
 .toolhead.phone-pick { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+
+.toolhead.pickable { cursor: pointer; }
+.toolhead.pickable:hover { border-color: var(--accent); }

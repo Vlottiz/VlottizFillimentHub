@@ -1332,9 +1332,9 @@ async function renderPrinters() {
         `<dt>${esc(l)}</dt><dd>${p.data[k] != null && p.data[k] !== "" ? esc(p.data[k]) : `<span class="muted">not set</span>`}</dd>`).join("")}
         </dl>
       ${p.data.notes ? `<p class="small muted">${esc(p.data.notes)}</p>` : ""}
-      ${(p.data.toolheads || 0) > 0 ? `<div class="small muted" style="margin-top:8px">Loaded now:</div><div class="toolheads">${
+      ${(p.data.toolheads || 0) > 0 ? `<div class="small muted" style="margin-top:8px">Loaded now <span class="muted">(click a toolhead to change it)</span>:</div><div class="toolheads">${
         [...Array(Number(p.data.toolheads)).keys()].map((i) => { const v = (p.data.loaded || {})[String(i + 1)];
-          return `<div class="toolhead static"><b>T${i + 1}</b><span class="small">${v ? esc(v.name.split(" @")[0]) : "empty"}</span>
+          return `<div class="toolhead static pickable" data-pick-th="${p.id}:${i + 1}" title="Choose what's in T${i + 1}"><b>T${i + 1}</b><span class="small">${v ? esc(v.name.split(" @")[0]) : "empty"}</span>
             ${v?.spool_id ? `<span class="small muted">${esc(state.spoolNames?.[v.spool_id] || "")}</span>` : ""}
             ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in the app"}</span>` : ""}
             ${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}
@@ -1349,6 +1349,11 @@ async function renderPrinters() {
 }
 $("#add-printer").onclick = () => printerForm({ name: "", data: {} });
 $("#printer-list").addEventListener("click", guard(async (ev) => {
+  const pick = !ev.target.closest("[data-unload]") && ev.target.closest("[data-pick-th]");
+  if (pick) {
+    const [prid, n] = pick.dataset.pickTh.split(":").map(Number);
+    return toolheadDialog(state.printers.find((x) => x.id === prid), n);
+  }
   const u = ev.target.closest("[data-unload]");
   if (!u) return;
   const [prid, n] = u.dataset.unload.split(":");
@@ -1370,6 +1375,56 @@ $("#printer-list").onclick = guard(async (ev) => {
 });
 
 $("#link-orca-printer").onclick = () => linkOrcaDialog(null);
+
+/* Say which filament is in a toolhead: your profiles (ones already in Orca first), the spool, and Orca's slot. */
+async function toolheadDialog(pr, n) {
+  const [profs, plug] = await Promise.all([api("/api/orca/installed"), api("/api/orca/plugin").catch(() => ({ connected: false }))]);
+  const cur = (pr.data.loaded || {})[String(n)] || null;
+  const rank = (x) => (x.in_orca ? 0 : 2) + (x.printer_id === pr.id ? 0 : 1);
+  profs.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  const opt = (x) => `<option value="${x.id}" ${cur?.profile_id === x.id ? "selected" : ""}>${esc(x.name.split(" @")[0])}${x.material ? ` (${esc(x.material)})` : ""}${x.printer_id && x.printer_id !== pr.id ? " · other printer" : ""}</option>`;
+  const inOrca = profs.filter((x) => x.in_orca), notIn = profs.filter((x) => !x.in_orca);
+  const form = openDialog(`<h2>${esc(pr.name.split(" (")[0])}: what's in T${n}?</h2>
+    ${!profs.length ? `<p>You don't have any filament profiles yet. Make one from a filament on the Filaments page, or import your
+      Orca presets (Filaments → Import .json).</p><div class="actions"><button value="cancel" formnovalidate>Close</button></div>` : `
+    <div><label>Filament</label><select name="profile">
+      <option value="">— empty —</option>
+      ${inOrca.length ? `<optgroup label="Already in Orca">${inOrca.map(opt).join("")}</optgroup>` : ""}
+      ${notIn.length ? `<optgroup label="Not in Orca yet">${notIn.map(opt).join("")}</optgroup>` : ""}
+    </select></div>
+    <div id="th-spool" style="margin-top:10px"></div>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:10px">
+      <input type="checkbox" name="push" ${plug.connected ? "checked" : "disabled"}>
+      Also put it in Orca's filament slot ${n} ${plug.connected ? "(the Orca plugin is connected)" : "(needs the Filament Forge Link plugin running in Orca: Printers → Orca plugin)"}</label>
+    ${cur?.source === "orca" ? `<p class="small muted">Right now this comes from Orca${cur.profile_id ? "" : ` ("${esc(cur.name)}", which isn't in this app)`}.
+      What you pick here stays until you change that slot in Orca again.</p>` : ""}
+    <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`}`,
+  async (fd) => {
+    const pid = Number(fd.get("profile")) || null;
+    const sp = fd.get("spool");
+    const r = await api(`/api/printers/${pr.id}/toolheads/${n}`, { method: "PUT", json: {
+      profile_id: pid, spool_id: sp && sp !== "new" ? Number(sp) : null, push_to_orca: !!pid && fd.get("push") === "on" } });
+    if (pid && sp === "new") {
+      const made = await api("/api/spools", { json: { profile_id: pid } });
+      await api(`/api/printers/${pr.id}/toolheads/${n}`, { method: "PUT", json: { profile_id: pid, spool_id: made[0].id } });
+    }
+    toast(pid ? `T${n} set` : `T${n} emptied`);
+    renderPrinters();
+    if (r.orca_command) followOrcaCommand(r.orca_command.id, (msg) => toast(msg, msg.startsWith("Orca couldn't") || msg.startsWith("Orca hasn't")));
+  });
+  if (!profs.length) return;
+  const spoolBox = async () => {
+    const pid = Number(form.elements.profile.value);
+    if (!pid) { $("#th-spool", form).innerHTML = ""; return; }
+    const sps = await api(`/api/spools?profile_id=${pid}`);
+    $("#th-spool", form).innerHTML = `<label>Spool</label><select name="spool">
+      <option value="">${sps.length ? "— don't track a spool —" : "— no spools of this yet —"}</option>
+      ${sps.map((x) => `<option value="${x.id}" ${cur?.spool_id === x.id || sps.length === 1 ? "selected" : ""}>${esc(x.label)} · ${spoolLeft(x)}</option>`).join("")}
+      <option value="new">+ a new spool</option></select>`;
+  };
+  form.elements.profile.onchange = guard(spoolBox);
+  spoolBox();
+}
 $("#phone-btn").onclick = () => phoneDialog();
 $("#plugin-btn").onclick = () => pluginDialog();
 
