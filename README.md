@@ -324,9 +324,10 @@ network (port 8766), and only with your pairing code; **Unpair all phones** make
 ## Orca plugin: load filaments into Orca's slots, no restart
 
 Needs **OrcaSlicer 2.5.2 or newer**. **Settings → Phone & plugin → Orca plugin → Download the plugin**, install it from Orca's
-**Plugins** dialog, and allow it to connect to `http://127.0.0.1` when Orca asks. **Orca doesn't start plugins by
-itself** ("Activated" only means loaded): each time you open Orca, expand **Orbit Link** in the Plugins
-dialog and click **Run** (or run it from Speed Dial). Filaments picked while it wasn't running are loaded when it starts. While it runs, choosing a toolhead in Orbit (after scanning a swatch,
+**Plugins** dialog, and allow it to connect to `http://127.0.0.1` and run in the background when Orca asks. From
+version 0.3 it **starts by itself whenever Orca opens** (from the plugin's `on_load`), so there's nothing to click.
+If it ever shows as not connected, expand **Orbit Link** in Orca's Plugins dialog and click ▶. Filaments picked while
+Orca was closed are loaded when it starts. Orbit tells you when the installed plugin is out of date. While it runs, choosing a toolhead in Orbit (after scanning a swatch,
 or from your phone) also selects that filament in the same Orca filament slot. A filament Orca doesn't have yet is
 written into your VlottizFF bundle and reloaded live. The other direction (slot changes in Orca showing here)
 works without the plugin: **Printers → Link from Orca**.

@@ -169,7 +169,8 @@ async function renderConnect() {
       <div class="title">🔌 Orca plugin</div>
       <p class="muted">Puts the filament you pick for a toolhead straight into Orca's filament slot, without restarting Orca.</p>
       <p class="small">${plug.connected ? `<span class="ok-text">● Connected</span> (plugin ${esc(plug.version || "")})`
-        : `<span class="muted">○ Not running.</span> Start it in Orca each time: Plugins → Orbit Link → ▶`}</p>
+        : `<span class="muted">○ Not connected.</span> It starts with Orca once installed.`}
+        ${plug.outdated ? `<br><span class="warn-text" style="display:inline">An older version (${esc(plug.version)}) is installed: update it to start with Orca by itself.</span>` : ""}</p>
       <div class="actions"><button type="button" class="primary" id="cn-plugin">${plug.connected ? "Details" : "Set up"}</button></div>
     </div>
   </div>`;
@@ -1609,8 +1610,10 @@ async function toolheadDialog(pr, n) {
 async function pluginDialog() {
   const st = await api("/api/orca/plugin");
   openDialog(`<h2>Orca plugin: Orbit Link</h2>
-    <p>${st.connected ? `<b style="color:var(--good)">● Connected</b> (plugin ${esc(st.version || "")}).`
-      : `<b class="muted">○ Not connected.</b> Start it in Orca (step 3).`}</p>
+    <p>${st.connected ? `<b style="color:var(--good)">● Connected</b> (plugin ${esc(st.version || "")}${st.how === "auto" ? ", started with Orca" : ""}).`
+      : `<b class="muted">○ Not connected.</b> Is Orca open? (Install it with the steps below.)`}</p>
+    ${st.outdated ? `<p class="note">Orca has an older Orbit Link (${esc(st.version)}). Version ${esc(st.latest)} starts by itself when Orca
+      opens, so there's no ▶ to click. Download it below, remove the old one in Orca's Plugins window, and install the new one.</p>` : ""}
     <p class="muted">With it running, choosing a toolhead here (after scanning a swatch, or from your phone) also puts that filament
       into the same filament slot in OrcaSlicer, with no restart. A filament Orca doesn't have yet is added to your VlottizFF
       bundle and reloaded live. Needs <b>OrcaSlicer 2.5.2 or newer</b> (Help → About).</p>
@@ -1618,13 +1621,12 @@ async function pluginDialog() {
       <li><a class="btn" href="/api/orca/plugin/file" download>Download the plugin</a> (<code>orbit_link.py</code>).</li>
       <li>In Orca, open the <b>Plugins</b> dialog and install it from that file (<b>Install plugin</b>). Already have it (it was called
         <b>Filament Forge Link</b> before)? Remove the old one first.</li>
-      <li>When Orca loads it, it asks whether the plugin may connect to <code>http://127.0.0.1</code>: <b>allow</b> it. (That's
-        this app, on this computer only.)</li>
-      <li><b>Start it:</b> in the Plugins dialog, expand <b>Orbit Link</b> and click <b>Run</b> (or run it from Speed Dial).
-        "Activated" only means it's loaded: <b>Orca doesn't start plugins by itself</b>, so do this each time you open Orca.
-        It keeps running in the background until you close Orca.</li>
+      <li>Orca asks whether the plugin may connect to <code>http://127.0.0.1</code> (Orbit, on this computer only) and run in
+        the background: <b>allow</b> both.</li>
+      <li>That's it: from now on it <b>starts by itself whenever Orca opens</b> and runs until you close Orca. If it ever shows
+        as not connected, open Orca's Plugins, expand <b>Orbit Link</b> and click ▶ to start it by hand.</li>
     </ol>
-    <p class="small muted">Filaments you pick here while it isn't running wait, and go into Orca as soon as you start it.
+    <p class="small muted">Filaments you pick here while Orca is closed wait, and go into Orca as soon as it opens.
       With Orca closed, the app sets the slot in Orca's settings instead, so you don't need the plugin for that.</p>
     <p class="small muted">If the filament preset in that slot has unsaved changes, Orca asks what to do with them first; that's
       normal. Slot changes you make in Orca still show up here by themselves (Printers → Link from Orca).</p>

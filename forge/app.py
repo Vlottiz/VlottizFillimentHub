@@ -1335,9 +1335,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             return {"how": "plugin", "command": cmd, "message": f"Putting it in Orca's filament slot {n}…"}
         return {"how": "waiting", "command": cmd,
                 "message": (file_error or "") + f"Pick it for filament {n} on Orca's Prepare tab." if file_error else
-                f"Waiting for Orca: the Orbit Link plugin is installed but not started. Orca doesn't "
-                f"start plugins by itself: in Orca, open Plugins, expand Orbit Link and click Run (once "
-                f"each time you open Orca). It loads this into filament {n} as soon as it starts."
+                f"Waiting for Orca: Orbit Link isn't connected. Orbit Link 0.3 starts with Orca by itself; with "
+                f"an older one (or if it was stopped), open Orca's Plugins, expand Orbit Link and click ▶ "
+                f"(Settings → Phone & plugin has the new version). It loads this into filament {n} as soon as it connects."
                 if orca.orca_running() else
                 f"This printer isn't linked to an Orca printer (Printers → Link to Orca), so the app can't tell "
                 f"which Orca printer to change. Pick it for filament {n} on Orca's Prepare tab."}
@@ -1368,12 +1368,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     class PluginPollIn(BaseModel):
         version: str | None = None
         done: list[dict] = []
+        how: str | None = None  # "auto": started with Orca; "run": started by hand
+
+    def plugin_latest() -> str:
+        m = re.search(r'^VERSION = "([^"]+)"', PLUGIN_FILE.read_text(encoding="utf-8"), re.M)
+        return m.group(1) if m else "0"
+
+    def older(a: str | None, b: str) -> bool:
+        parse = lambda v: tuple(int(x) for x in re.findall(r"\d+", v or "0")[:3])
+        return parse(a) < parse(b)
 
     @app.post("/api/orca/plugin/poll")
     def plugin_poll(body: PluginPollIn):
         """The plugin running inside Orca checks in: report results, collect work."""
         plugin["last_seen"] = time.time()
         plugin["version"] = body.version or plugin["version"]
+        plugin["how"] = body.how or plugin.get("how")
         byid = {c["id"]: c for c in plugin["commands"]}
         for d in body.done:
             c = byid.get(d.get("id"))
@@ -1388,7 +1398,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     @app.get("/api/orca/plugin")
     def plugin_status():
-        return {"connected": plugin_connected(), "version": plugin["version"],
+        latest = plugin_latest()
+        return {"connected": plugin_connected(), "version": plugin["version"], "latest": latest,
+                "outdated": bool(plugin["version"]) and older(plugin["version"], latest), "how": plugin.get("how"),
                 "last_seen": plugin["last_seen"] or None,
                 "commands": [{k: c.get(k) for k in ("id", "slot", "label", "state", "error", "orca_name", "at")}
                              for c in plugin["commands"][-10:]]}

@@ -54,6 +54,10 @@ def test_plugin_round_trip(client):
     assert client.post("/api/orca/plugin/poll", json={"done": []}).json()["commands"] == []  # not sent twice
     st = client.get("/api/orca/plugin").json()
     assert st["connected"] and st["version"] == "0.1.0" and st["commands"][-1]["state"] == "sent"
+    assert st["outdated"] is True and st["latest"] == "0.3.0"  # an old plugin: Orbit says to reinstall
+    client.post("/api/orca/plugin/poll", json={"version": "0.3.0", "how": "auto", "done": []})
+    st = client.get("/api/orca/plugin").json()
+    assert st["outdated"] is False and st["how"] == "auto"
     # it reports back
     client.post("/api/orca/plugin/poll", json={"done": [{"id": cmd["id"], "ok": True, "name": names[-1]}]})
     assert client.get("/api/orca/plugin").json()["commands"][-1]["state"] == "done"
@@ -77,5 +81,8 @@ def test_plugin_file_is_valid_python_with_orca_header():
     # asks for its network permission while Orca loads it (on Orca's main thread, so Orca can prompt),
     # before registering, as Orca 2.5.2's request_permissions requires
     reg = src.index("def register_capabilities")
-    assert src.index("orca.request_permissions(network=[APP])", reg) < src.index("orca.register_capability(", reg)
+    assert src.index("orca.request_permissions(network=[APP], threading=True)", reg) < src.index("orca.register_capability(", reg)
     assert 'APP = "http://127.0.0.1:8765"' in src
+    # starts by itself when Orca loads it; Run still works by hand
+    cap = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "OrbitLink")
+    assert {"on_load", "on_unload", "execute"} <= {f.name for f in cap.body if isinstance(f, ast.FunctionDef)}
