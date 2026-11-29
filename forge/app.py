@@ -18,13 +18,14 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backgrounds, cal_photo, printer_setup, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
+from . import backgrounds, cal_photo, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
 from .ai.runtime import CONTEXT_CHOICES, OllamaManager
 from .db import DB, SCHEMA as SCHEMA_SQL, new_spool_uid
 from .fields import FIELDS
+from .version import BUILD, VERSION
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = paths.default_data_dir()
@@ -160,6 +161,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def meta():
         root = orca.config_dir()
         return {
+            "version": VERSION,
             "materials": [{"name": m, "info": materials.material_info(m),
                            "orca_parent": orca.ORCA_PARENT.get(m, "")}
                           for m in materials.material_names()],
@@ -2238,6 +2240,42 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 return str(e["process"])
         return (conf.get("presets") or {}).get("process")
 
+    # ------------------------------------------------ updates
+    app.state.updater = updates.Updater(VERSION)
+    app.state.quit = None  # set by the desktop app: quits Orbit cleanly (used to restart after an update)
+
+    @app.get("/api/updates")
+    def check_updates(force: bool = False):
+        return {**app.state.updater.check(force), "build": BUILD}
+
+    @app.post("/api/updates/install")
+    def install_update():
+        """Download the new Orbit.exe, put it in place, start it, and quit this one."""
+        upd = app.state.updater
+        info = upd.check()
+        if not info["available"]:
+            raise HTTPException(400, "Orbit is up to date")
+        if not info["can_install"] or not app.state.quit:
+            raise HTTPException(409, "Orbit can only update itself when it's running as Orbit.exe. "
+                                     f"Download the new version from {info['page'] or 'GitHub Releases'}.")
+        try:
+            new = upd.download()
+            exe = upd.swap(new)
+        except (OSError, RuntimeError) as e:
+            raise HTTPException(500, f"Couldn't update: {e}. Nothing was changed.")
+        upd.restart(exe)
+        threading_timer = __import__("threading").Timer(1.0, app.state.quit)
+        threading_timer.daemon = True
+        threading_timer.start()
+        return {"ok": True, "version": info["latest"], "message": f"Updating to Orbit {info['latest']}: it reopens in a few seconds."}
+
+    def keep_updates():
+        """Check a few times a day; say so once per new version."""
+        info = app.state.updater.check()
+        if info["available"] and db.get_setting("update_told") != info["latest"]:
+            db.set_setting("update_told", info["latest"])
+            alert("update", f"Orbit {info['latest']} is available (you have {VERSION}).", {"version": info["latest"]})
+
     # ------------------------------------------------ NASA backgrounds
     app.state.backgrounds = backgrounds.Library(DATA_DIR / "backgrounds")  # tests swap in a fake NASA
 
@@ -2938,7 +2976,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     def _share_loop():
         while not share_stop.wait(30):
-            for job in (sync_all, keep_hook, keep_backgrounds, keep_backups):  # also with no browser tab open
+            for job in (sync_all, keep_hook, keep_backgrounds, keep_backups, keep_updates):  # also with no browser tab open
                 try:
                     job()
                 except Exception:  # noqa: BLE001

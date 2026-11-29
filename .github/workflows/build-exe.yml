@@ -1,7 +1,8 @@
 # Builds Orbit.exe on Windows.
-# - Every push to main (and every pull request): the exe is attached to the workflow run
-#   (Actions tab → run → Artifacts).
-# - Push a tag like v1.2.0: also publishes a GitHub Release with the exe to download.
+# - Every pull request: the exe is attached to the workflow run (Actions tab → run → Artifacts).
+# - Every push to main: also published as a GitHub Release "Orbit 1.0.<build number>", which is
+#   what Orbit's in-app updater looks for.
+# - Push a tag like v1.2.0 to publish that exact version instead.
 name: Build Windows exe
 
 on:
@@ -23,6 +24,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Version
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) { $v = "${{ github.ref_name }}".TrimStart("v") }
+          elseif ("${{ github.event_name }}" -eq "push") { $v = "1.0.${{ github.run_number }}" }
+          else { $v = "1.0.0" }
+          $build = if ("${{ github.event_name }}" -eq "push") { "release" } else { "test" }
+          Set-Content -Path forge/version.py -Value "VERSION = `"$v`"`nBUILD = `"$build`"`n"
+          "ORBIT_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Orbit $v ($build)"
 
       - name: Install
         run: |
@@ -53,8 +65,11 @@ jobs:
           path: dist/Orbit.exe
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.ORBIT_VERSION }}
+          name: Orbit ${{ env.ORBIT_VERSION }}
+          target_commitish: ${{ github.sha }}
           files: dist/Orbit.exe
           generate_release_notes: true

@@ -165,10 +165,19 @@ def main() -> None:
     ap.add_argument("--background", action="store_true", help="start in the tray only (used when starting with Windows)")
     ap.add_argument("--no-tray", action="store_true", help="no tray icon: run in the foreground (servers, tests)")
     ap.add_argument("--report", metavar="GCODE", help="(used by Orca) count the filament a G-code file uses")
+    ap.add_argument("--after-update", action="store_true", help=argparse.SUPPRESS)
     args, _extra = ap.parse_known_args()
     if args.report:
         sys.exit(report(args.report, args.port))
     url = f"http://127.0.0.1:{args.port}"
+
+    if args.after_update:  # the old Orbit is closing: wait for it to let go of the port
+        for _ in range(60):
+            if not _port_in_use(args.port):
+                break
+            time.sleep(0.5)
+    from forge.updates import Updater
+    Updater.clean_up()  # the previous exe, left behind by an update
 
     if _port_in_use(args.port):
         # Already running (double-clicked again, or started with Windows): just show the window.
@@ -209,8 +218,17 @@ def main() -> None:
 
     def stop():
         server.should_exit = True  # shuts down cleanly: the AI stops, data is saved
+        if tray_icon:
+            try:
+                tray_icon[0].stop()
+            except Exception:  # noqa: BLE001
+                pass
+
+    tray_icon: list = []
+    app.state.quit = stop  # used to restart after an update
 
     def tray_ready(icon):  # Windows notifications from the tray: e.g. "not enough filament"
+        tray_icon.append(icon)
         app.state.notify = lambda title, text: icon.notify(text[:250], title)
 
     if not desktop.run_tray(url, DATA_DIR, stop, on_ready=tray_ready):

@@ -55,11 +55,16 @@ So updating never loses anything or re-downloads the AI. If you used an older ve
 
 ## Updating
 
-- **.exe:** download the new `Orbit.exe` and replace the old one.
-- **Source:** download the new ZIP and unzip it over the old folder (or `git pull`), then run `start.bat` / `start.sh` as usual; new packages install automatically.
+**From inside Orbit:** Orbit checks for a new version a few times a day. When there is one, a banner says so; click
+**Update now** (or **Settings → Updates**). Orbit downloads the new `Orbit.exe`, swaps it in, and reopens by itself
+in a few seconds. Your data isn't touched, and there's a daily backup anyway.
 
-### Making a release (for the repo owner)
-Every push to `main` builds the exe (Actions tab). To publish it on the Releases page, create a tag: on GitHub, **Releases → Draft a new release → Choose a tag → type e.g. `v1.0.0` → Create new tag → Publish**. The workflow attaches `Orbit.exe` to that release.
+Every change merged into `main` is built and published automatically as a GitHub Release, **Orbit 1.0.N**, where N is
+the build number. That's what the in-app updater installs. To publish a specific version number, push a tag such as
+`v1.2.0`.
+
+**By hand:** download the new `Orbit.exe` from **Releases** and replace the old one. From the source code: `git pull`
+(or download the new zip) and start it again.
 
 ## Typical workflow
 

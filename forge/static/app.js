@@ -63,7 +63,7 @@ function openDialog(html, onSubmit) {
 
 /* ---------- navigation ---------- */
 const SETTINGS_TABS = { backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI(),
-  look: () => renderLook() };
+  look: () => renderLook(), updates: () => renderUpdates() };
 
 function show(view) {
   if (SETTINGS_TABS[view]) { state.settingsTab = view; view = "settings"; }  // old names: "backup", "ai"
@@ -113,6 +113,38 @@ async function loadBackground() {
   if (bg.mode !== "stars" && !bg.items.length) bg = await api("/api/backgrounds/refresh", { json: {} }).catch(() => bg);
   applyBackground(bg);
   return bg;
+}
+
+/* Settings → Updates */
+async function installUpdate() {
+  if (!confirm("Update Orbit now? It closes and reopens by itself in a few seconds. Your data isn't touched.")) return;
+  const r = await api("/api/updates/install", { json: {} });
+  toast(r.message);
+  document.body.insertAdjacentHTML("beforeend", `<div class="updating"><div><b>Updating to Orbit ${esc(r.version)}…</b>
+    <p class="muted">It reopens by itself. You can close this window.</p></div></div>`);
+}
+
+async function renderUpdates(force = false) {
+  const box = $("#updates-body");
+  box.innerHTML = `<div class="card muted">Checking…</div>`;
+  const u = await api(`/api/updates${force ? "?force=true" : ""}`);
+  box.innerHTML = `<div class="card">
+      <div class="title">Orbit ${esc(u.current)} ${u.build === "source" ? `<span class="tag">from source</span>` : ""}</div>
+      <p class="${u.available ? "" : "muted"}">${u.available ? `<b>Orbit ${esc(u.latest)} is available.</b>`
+        : u.error ? esc(u.error) : u.latest ? "You have the latest version." : "No releases found yet."}
+        ${u.checked_at ? `<span class="small muted">Checked ${fmtDate(u.checked_at)}.</span>` : ""}</p>
+      ${u.available && u.notes ? `<details class="quiet" open><summary>What's new</summary><pre class="notes-text">${esc(u.notes)}</pre></details>` : ""}
+      <div class="actions">
+        ${u.available ? (u.can_install ? `<button type="button" class="primary" id="up-go">Update now</button>`
+          : `<a class="btn primary" href="${esc(u.page || "#")}" target="_blank" rel="noopener noreferrer">Download it</a>`) : ""}
+        <button type="button" id="up-check">Check now</button>
+        ${u.page ? `<a class="btn" href="${esc(u.page)}" target="_blank" rel="noopener noreferrer">Release page</a>` : ""}
+      </div>
+      <p class="small muted">Orbit checks for a new version a few times a day and tells you. Updating swaps in the new Orbit.exe and
+        reopens it; your filaments, profiles, spools and settings stay as they are (and there's a daily backup).</p>
+    </div>`;
+  $("#up-check").onclick = guard(() => renderUpdates(true));
+  if ($("#up-go")) $("#up-go").onclick = guard(installUpdate);
 }
 
 /* Settings → Background: newest Hubble pictures, one of your choice, or plain stars. */
@@ -2256,13 +2288,18 @@ async function showAlerts() {
   const box = $("#alerts");
   const list = state.alertCount ? await api("/api/alerts") : [];
   box.hidden = !list.length;
-  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${{ phone: "📱", phone_loaded: "📱", share: "📦", new_filament: "🧵" }[a.kind] || "⚠"} ${esc(a.message)}</span>
+  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${{ phone: "📱", phone_loaded: "📱", share: "📦", new_filament: "🧵", update: "✨", low: "⚠" }[a.kind] || "⚠"} ${esc(a.message)}</span>
     <span>${a.kind === "phone" ? `<button type="button" class="primary" data-review="${a.id}">Review</button> ` : ""}
     ${a.kind === "new_filament" ? `<button type="button" class="primary" data-newfil="${a.id}">Yes</button>
       <button type="button" data-newfil-no="${a.id}">No</button>` : ""}
     ${a.kind === "share" ? `<button type="button" class="primary" data-open-friends="${a.id}">Open</button> ` : ""}
+    ${a.kind === "update" ? `<button type="button" class="primary" data-update="${a.id}">Update now</button> ` : ""}
     ${a.kind === "new_filament" ? "" : `<button type="button" class="link" data-alert="${a.id}">dismiss</button>`}</span></div>`).join("");
   const done = () => { state.alertCount = Math.max(0, (state.alertCount || 1) - 1); showAlerts(); };
+  $$("[data-update]", box).forEach((b) => (b.onclick = guard(async () => {
+    await api(`/api/alerts/${b.dataset.update}/seen`, { json: {} });
+    state.settingsTab = "updates"; show("settings");
+  })));
   $$("[data-newfil]", box).forEach((b) => (b.onclick = guard(async () => {
     newFilamentDialog(list.find((x) => x.id == b.dataset.newfil), done);
   })));
