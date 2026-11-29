@@ -104,7 +104,9 @@ def test_two_friends_share_a_profile(tmp_path, monkeypatch):
     assert nick.get("/api/share/items").json()[0]["status"] == "delivered"
 
     # Sam accepts: it's imported with its sources (manual PA) and walls
-    prof = gf.post(f"/api/share/items/{items[0]['id']}/accept").json()
+    assert items[0]["printer"] == "Snapmaker U1 (0.4 nozzle)"  # the printer Nick made it on
+    assert gf.post(f"/api/share/items/{items[0]['id']}/accept", json={}).status_code == 400  # pick a printer
+    prof = gf.post(f"/api/share/items/{items[0]['id']}/accept", json={"printer_id": 1}).json()
     assert prof["name"] == "Nick's Giantarm PLA Silk Silver @Snapmaker U1"
     assert prof["filament"]["brand"] == "Giantarm"  # the real brand, not Nick's Orca group name
     assert "VlottizFF" not in prof["name"]
@@ -169,7 +171,7 @@ def test_shares_never_touch_your_own_profiles(tmp_path, monkeypatch):
         nick.post("/api/share/send", json={"profile_id": nicks["id"], "friend_ids": [fid]})
         sam.post("/api/share/sync")
         new = next(i for i in sam.get("/api/share/items").json() if i["status"] == "new")
-        return sam.post(f"/api/share/items/{new['id']}/accept", json={}).json()
+        return sam.post(f"/api/share/items/{new['id']}/accept", json={"printer_id": 1}).json()
 
     copy = share_and_accept()
     assert copy["id"] != sams_own["id"] and copy["name"].startswith("Nick's ")
@@ -187,3 +189,38 @@ def test_shares_never_touch_your_own_profiles(tmp_path, monkeypatch):
     assert again["sources"]["pressure_advance"] == "calibrated"
     assert sam.get(f"/api/profiles/{sams_own['id']}").json()["settings"]["pressure_advance"] == 0.05
     assert len(sam.get("/api/profiles").json()) == 2
+
+
+def test_collectors_save_to_spools_and_can_make_a_profile_later(tmp_path, monkeypatch):
+    relay = FakeRelay()
+    nick = make_app(tmp_path, "Nick", relay, monkeypatch)
+    sam = make_app(tmp_path, "Sam", relay, monkeypatch)
+    sam.post("/api/share/join", json={"link": nick.post("/api/share/invite").json()["link"]})
+    nick.post("/api/share/sync")
+    fid = nick.get("/api/share/friends").json()[0]["id"]
+    f = nick.post("/api/filaments", json={"brand": "Giantarm", "name": "PLA Silk Silver", "material": "PLA",
+                                          "colour_hex": "#C0C0C0", "spec": {}}).json()
+    p = nick.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+    nick.post("/api/share/send", json={"profile_id": p["id"], "friend_ids": [fid]})
+    sam.post("/api/share/sync")
+    item = sam.get("/api/share/items").json()[0]
+
+    # Sam has no printer set up: no profile, but the spool manager works
+    for pr in sam.get("/api/printers").json():
+        sam.delete(f"/api/printers/{pr['id']}")
+    r = sam.post(f"/api/share/items/{item['id']}/accept", json={"printer_id": 1})
+    assert r.status_code == 400 and "spools" in r.json()["error"]
+    saved = sam.post(f"/api/share/items/{item['id']}/spool", json={"grams": 750}).json()
+    assert saved["spool"]["remaining_g"] == 750 and saved["spool"]["profile_id"] is None
+    fil = sam.get("/api/filaments").json()
+    assert len(fil) == 1 and fil[0]["brand"] == "Giantarm" and "PLA Silk" in fil[0]["name"]
+    assert sam.get("/api/profiles").json() == []
+    item = sam.get("/api/share/items").json()[0]
+    assert item["status"] == "accepted" and item["imported_spool"] == saved["spool"]["id"]
+
+    # later she adds a printer and makes the profile: the spool joins it
+    pr = sam.post("/api/printers", json={"name": "Centauri Carbon", "data": {"toolheads": 1}}).json()
+    prof = sam.post(f"/api/share/items/{item['id']}/accept", json={"printer_id": pr["id"]}).json()
+    assert prof["name"] == "Nick's Giantarm PLA Silk Silver @Centauri Carbon"
+    assert [s["profile_id"] for s in sam.get("/api/spools").json()] == [prof["id"]]
+    assert len(sam.get("/api/filaments").json()) == 1  # the same filament, not a second one

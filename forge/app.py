@@ -1030,12 +1030,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return Response(s["content"], media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
-    def _import_preset(data: dict, printer_id: int | None, name_override: str | None = None) -> dict:
-        """Import an Orca filament preset as a filament (log entry) + profile.
-
-        Re-importing a preset whose profile already exists updates that profile
-        (with a new history version) instead of making a duplicate.
-        """
+    def _filament_for_preset(data: dict):
+        """The filament log entry for an Orca filament preset: an existing one with the same brand,
+        name and colour, or a new one. Returns (filament id, is new, parsed preset, info, material)."""
         if not isinstance(data, dict) or data.get("type", "filament") != "filament":
             raise HTTPException(400, "That file isn't an OrcaSlicer filament preset")
         group = orca_group()
@@ -1043,13 +1040,33 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not parsed["settings"]:
             raise HTTPException(400, "That preset has no settings in it")
         info = orca.filament_from_preset(parsed["name"], parsed["settings"], group)
-        profile_name = name_override or orca.strip_group(parsed["name"], group)
-
         # material: the name is often more specific than filament_type ("PLA Silk")
         ftype = parsed["material"]
         mat = ai_extract.guess_material(f"{info['name']} {ftype or ''}") or ftype
         if mat not in materials.MATERIALS:
             mat = next((m for m in materials.MATERIALS if mat and m.upper() == str(mat).upper()), mat)
+        f = db.one("SELECT * FROM filaments WHERE lower(coalesce(brand,'')) = ? AND lower(name) = ? "
+                   "AND lower(coalesce(colour_name,'')) = ?",
+                   ((info["brand"] or "").lower(), info["name"].lower(), (info["colour_name"] or "").lower()))
+        if f:
+            return f["id"], False, parsed, info, mat
+        fid = db.insert("filaments", {
+            "brand": info["brand"], "name": info["name"], "material": mat if mat in materials.MATERIALS else "PLA",
+            "colour_name": info["colour_name"], "colour_hex": info["colour_hex"],
+            "diameter": info["diameter"], "price": info["price"], "weight_g": info["weight_g"],
+            "spec": info["spec"], "notes": "Imported from an OrcaSlicer preset.",
+        })
+        return fid, True, parsed, info, mat
+
+    def _import_preset(data: dict, printer_id: int | None, name_override: str | None = None) -> dict:
+        """Import an Orca filament preset as a filament (log entry) + profile.
+
+        Re-importing a preset whose profile already exists updates that profile
+        (with a new history version) instead of making a duplicate.
+        """
+        fid, new_filament, parsed, info, mat = _filament_for_preset(data)
+        group = orca_group()
+        profile_name = name_override or orca.strip_group(parsed["name"], group)
 
         # printer: "@Snapmaker U1" in the name, or the preset's compatible printers
         if printer_id is None:
@@ -1060,21 +1077,6 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                                  for n in names if n) for h in hints):
                     printer_id = pr["id"]
                     break
-
-        # filament log entry: reuse one with the same brand + name
-        f = db.one("SELECT * FROM filaments WHERE lower(coalesce(brand,'')) = ? AND lower(name) = ? "
-                   "AND lower(coalesce(colour_name,'')) = ?",
-                   ((info["brand"] or "").lower(), info["name"].lower(), (info["colour_name"] or "").lower()))
-        new_filament = f is None
-        if new_filament:
-            fid = db.insert("filaments", {
-                "brand": info["brand"], "name": info["name"], "material": mat if mat in materials.MATERIALS else "PLA",
-                "colour_name": info["colour_name"], "colour_hex": info["colour_hex"],
-                "diameter": info["diameter"], "price": info["price"], "weight_g": info["weight_g"],
-                "spec": info["spec"], "notes": "Imported from an OrcaSlicer preset.",
-            })
-        else:
-            fid = f["id"]
 
         settings = parsed["settings"]
         if group.get("as_vendor") and settings.get("filament_vendor") == group.get("name") and info["brand"]:
@@ -2561,7 +2563,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         f = db.one("SELECT name FROM friends WHERE id = ?", (r["friend_id"],))
         return {k: r[k] for k in ("id", "friend_id", "direction", "profile_id", "name", "status", "sent_at", "created")} | {
             "friend": f["name"] if f else "?", "material": (r["data"].get("preset") or {}).get("filament_type", [None])[0]
-            if r["direction"] == "in" else None, "imported_profile": r["data"].get("imported_profile")}
+            if r["direction"] == "in" else None, "imported_profile": r["data"].get("imported_profile"),
+            "imported_spool": r["data"].get("imported_spool"), "printer": r["data"].get("printer"),
+            "colour": ((r["data"].get("preset") or {}).get("default_filament_colour") or [None])[0]}
 
     def publish(f: dict, msg: dict) -> None:
         share_settings_ = share_settings()
@@ -2610,7 +2614,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     sid = db.insert("shares", {"friend_id": f["id"], "direction": "in", "msg_id": msg["id"],
                                                "name": f"{who}'s {base}",
                                                "data": {"preset": msg["preset"], "walls": msg.get("walls") or {},
-                                                        "from_name": who, "base": base},
+                                                        "from_name": who, "base": base,
+                                                        "printer": str(msg["printer"])[:120] if msg.get("printer") else None},
                                                "status": "new"})
                     alert("share", f"{who} shared {who}'s {base} with you. Review it on the Friends page.",
                           {"share_id": sid})
@@ -2732,8 +2737,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             preset["filament_vendor"] = [brand]
         else:
             preset.pop("filament_vendor", None)
+        sp_pr = db.one("SELECT name, data FROM printers WHERE id = ?", (p["printer_id"],)) if p.get("printer_id") else None
         payload = {"name": p["name"], "base": p["name"].split(" @")[0], "from_name": me["my_name"],
-                   "preset": preset, "walls": wallmod.normalise(p.get("walls"))}
+                   "preset": preset, "walls": wallmod.normalise(p.get("walls")),
+                   "printer": (sp_pr["data"].get("orca_printer") or sp_pr["name"]) if sp_pr else None}
         if len(share.seal(share.new_friendship()["key"], payload)) > share.MAX_MESSAGE:
             raise HTTPException(400, "This profile is too big to send this way")
         made = []
@@ -2751,7 +2758,24 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return [share_view(r) for r in db.all("SELECT * FROM shares ORDER BY id DESC LIMIT 100")]
 
     class AcceptIn(BaseModel):
-        printer_id: int | None = None
+        printer_id: int | None = None  # needed for a profile: settings belong to a printer
+
+    class SpoolSaveIn(BaseModel):
+        grams: float | None = 1000  # filament on the spool now
+
+    @app.post("/api/share/items/{sid}/spool")
+    def share_to_spools(sid: int, body: SpoolSaveIn | None = None):
+        """Collecting: keep a friend's filament in your filament log and spools, no profile or printer needed."""
+        r = db.one("SELECT * FROM shares WHERE id = ? AND direction = 'in'", (sid,))
+        if not r:
+            raise HTTPException(404, "Not found")
+        fid, _, _, _, _ = _filament_for_preset(dict(r["data"]["preset"], name=r["data"].get("base") or r["name"]))
+        g = (body.grams if body else None) or 1000
+        sp = add_spools(SpoolIn(filament_id=fid, net_g=max(g, 1000), remaining_g=g,
+                                notes=f"From {r['data'].get('from_name') or 'a friend'}"))[0]
+        db.update("shares", sid, {"status": "accepted", "data": {**r["data"], "imported_spool": sp["id"],
+                                                                 "imported_filament": fid}})
+        return {"filament_id": fid, "spool": sp}
 
     @app.post("/api/share/items/{sid}/accept")
     def share_accept(sid: int, body: AcceptIn | None = None):
@@ -2767,10 +2791,12 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         base = r["data"].get("base") or (r["name"] or "Filament").split(" @")[0]
         if base.lower().startswith(f"{who.lower()}'s "):
             base = base[len(who) + 3:]
-        printers_ = db.all("SELECT * FROM printers ORDER BY id")
-        pr = next((x for x in printers_ if body and x["id"] == body.printer_id), None) \
-            or next((x for x in printers_ if x["data"].get("orca_link")), None) or (printers_[0] if printers_ else None)
-        new_name = f"{who}'s {base}" + (f" @{pr['name'].split('(')[0].strip()}" if pr else "")
+        if not db.one("SELECT id FROM printers LIMIT 1"):
+            raise HTTPException(400, "A profile needs a printer. Add yours on Printers, or save this to your spools instead.")
+        pr = db.one("SELECT * FROM printers WHERE id = ?", (body.printer_id,)) if body and body.printer_id else None
+        if not pr:
+            raise HTTPException(400, "Pick which of your printers you'll use it on")
+        new_name = f"{who}'s {base} @{pr['name'].split('(')[0].strip()}"
         preset = dict(r["data"]["preset"])
         preset["name"] = base  # brand and filament come from the plain name and filament_vendor
         old = db.one("SELECT * FROM profiles WHERE lower(name) = ?", (new_name.lower(),))
@@ -2780,7 +2806,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 "SELECT setting FROM calibrations WHERE profile_id = ? AND applied = 1 AND setting IS NOT NULL", (old["id"],))}
             mine |= {k for k, v in (old["sources"] or {}).items() if v == "tested"}
             keep = {k: (old["settings"][k], old["sources"].get(k)) for k in mine if k in old["settings"]}
-        res = _import_preset(preset, pr["id"] if pr else None, name_override=new_name)
+        res = _import_preset(preset, pr["id"], name_override=new_name)
         if keep:
             prof = get_profile(res["profile_id"])
             settings, sources = dict(prof["settings"]), dict(prof["sources"])
@@ -2792,6 +2818,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             db.update("profiles", res["profile_id"], {"walls": wallmod.normalise(walls)})
         db.update("profiles", res["profile_id"], {"shared_from": who})
         db.update("shares", sid, {"status": "accepted", "data": {**r["data"], "imported_profile": res["profile_id"]}})
+        if r["data"].get("imported_spool"):  # saved to spools before: that spool is this filament's
+            db.update("spools", r["data"]["imported_spool"], {"profile_id": res["profile_id"]})
         return {**profile_detail(res["profile_id"]), "import": res}
 
     @app.post("/api/share/items/{sid}/decline")
