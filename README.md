@@ -286,6 +286,16 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
 
+### Usage charts
+
+**Spools → Usage**:
+- **Totals:** filament used, number of prints, grams per print, and cost (where your filaments have a price).
+- **Weekly charts:** filament per week and cost per week.
+- **Rankings:** by filament and by printer.
+- **Period:** 4 weeks, 12 weeks, 6 months or a year.
+
+Hover a bar for its numbers, or open **Show as a table**. Prints you marked *didn't print* aren't counted.
+
 ### Will it fit?
 
 As soon as you **slice** a plate in Orca (before exporting or sending), the **Printers** and **Spools** pages show

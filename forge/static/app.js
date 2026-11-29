@@ -116,12 +116,109 @@ async function loadBackground() {
   return bg;
 }
 
+/* ======================= USAGE CHARTS (Spools → Usage) =======================
+   One measure per chart, one axis each (grams, cost). Bars in one validated coral (#e8714f on the dark
+   surface); a filament's own colour appears as a dot beside its name, never as the bar colour. */
+const fmtG = (g) => (g >= 1000 ? `${(g / 1000).toFixed(g >= 10000 ? 0 : 1)} kg` : `${Math.round(g)} g`);
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(v)), n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+
+/* Vertical bars over time, with a hover tooltip per bar. */
+function weekBars(weeks, key, fmt, label) {
+  const W = 760, H = 220, L = 46, B = 26, T = 10, R = 8;
+  const max = niceMax(Math.max(...weeks.map((w) => w[key]), 0));
+  const bw = (W - L - R) / weeks.length, gap = bw - Math.min(bw * 0.56, 30);  // thin bars, centred in their week
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  const ticks = [0, max / 2, max];
+  const every = Math.ceil(weeks.length / 8);
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
+    ${ticks.map((t) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>
+      <text class="axis" x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${esc(fmt(t))}</text>`).join("")}
+    ${weeks.map((w, i) => {
+      const x = L + i * bw + gap / 2, h = (H - T - B) - (y(w[key]) - T), d = new Date(w.week + "T12:00");
+      const lab = d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+      return `<g class="hit" data-tip="Week of ${esc(lab)}: ${esc(fmt(w[key]))}${w.prints ? ` · ${w.prints} print${w.prints > 1 ? "s" : ""}` : ""}">
+        <rect class="hover-area" x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}"/>
+        ${w[key] > 0 ? `<path class="bar" d="M${x},${H - B} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${bw - gap - 8} q4,0 4,4 v${Math.max(h - 4, 0)} z"/>` : ""}
+        ${i % every === 0 ? `<text class="axis" x="${x + (bw - gap) / 2}" y="${H - 8}" text-anchor="middle">${esc(lab)}</text>` : ""}
+      </g>`; }).join("")}
+    <line class="base" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
+  </svg>`;
+}
+
+/* Ranked horizontal bars (by filament / by printer), direct-labelled. */
+function rankBars(items, money) {
+  const top = items.slice(0, 8), rest = items.slice(8);
+  if (rest.length) top.push({ name: `Other (${rest.length})`, grams: rest.reduce((a, x) => a + x.grams, 0), cost: rest.reduce((a, x) => a + x.cost, 0), prints: rest.reduce((a, x) => a + x.prints, 0) });
+  const max = Math.max(...top.map((x) => x.grams), 1);
+  return `<div class="rank">${top.map((x) => `<div class="rank-row" data-tip="${esc(x.name)}: ${esc(fmtG(x.grams))}${x.cost ? ` · ${esc(money(x.cost))}` : ""} · ${x.prints} print${x.prints === 1 ? "" : "s"}">
+      <span class="rank-name">${x.colour ? `<span class="swatch" style="background:${esc(x.colour)}"></span>` : ""}${esc(x.name)}</span>
+      <span class="rank-track"><span class="rank-fill" style="width:${(100 * x.grams / max).toFixed(1)}%"></span></span>
+      <span class="rank-val">${esc(fmtG(x.grams))}</span></div>`).join("")}</div>`;
+}
+
+async function renderUsage() {
+  const box = $("#usage-body");
+  const weeks = state.usageWeeks || 12;
+  const s = await api(`/api/usage/stats?weeks=${weeks}`);
+  const money = (v) => (s.currency ? `${v.toFixed(2)} ${s.currency}` : v.toFixed(2));
+  const hasCost = s.cost > 0;
+  const avg = s.prints ? s.total_g / s.prints : 0;
+  box.innerHTML = `
+    <div class="seg small-seg" role="tablist">${[[4, "4 weeks"], [12, "12 weeks"], [26, "6 months"], [52, "A year"]].map(([w, l]) =>
+      `<button type="button" data-weeks="${w}" class="${w === weeks ? "active" : ""}">${l}</button>`).join("")}</div>
+    ${!s.prints ? `<div class="empty-state"><b>No prints counted yet</b>Once Orca reports prints (export or send with the hook on), they show up here.</div>` : `
+    <div class="tiles">
+      <div class="tile"><small>Filament used</small><b>${esc(fmtG(s.total_g))}</b></div>
+      <div class="tile"><small>Prints</small><b>${s.prints}</b></div>
+      <div class="tile"><small>Per print</small><b>${esc(fmtG(avg))}</b></div>
+      <div class="tile"><small>Cost</small><b>${hasCost ? esc(money(s.cost)) : "—"}</b>
+        ${hasCost && s.priced_share < 1 ? `<span class="small muted">${Math.round(s.priced_share * 100)}% of prints have a price</span>` : !hasCost ? `<span class="small muted">add prices on filaments</span>` : ""}</div>
+    </div>
+    <div class="card chart-card"><div class="chart-title">Filament per week <span class="small muted">grams</span></div>${weekBars(s.weeks, "grams", fmtG, "Filament used per week")}</div>
+    ${hasCost ? `<div class="card chart-card"><div class="chart-title">Cost per week <span class="small muted">${esc(s.currency || "")}</span></div>${weekBars(s.weeks, "cost", (v) => v.toFixed(v < 10 ? 2 : 0), "Filament cost per week")}</div>` : ""}
+    <div class="cards wide">
+      <div class="card chart-card"><div class="chart-title">By filament</div>${rankBars(s.by_filament, money)}</div>
+      <div class="card chart-card"><div class="chart-title">By printer</div>${rankBars(s.by_printer, money)}</div>
+    </div>
+    <details class="quiet"><summary>Show as a table</summary>
+      <table class="settings"><tr class="small muted"><td>Week of</td><td>Filament</td><td>Prints</td><td>Cost</td></tr>
+        ${s.weeks.slice().reverse().map((w) => `<tr><td>${esc(new Date(w.week + "T12:00").toLocaleDateString())}</td><td>${esc(fmtG(w.grams))}</td>
+          <td>${w.prints}</td><td>${w.cost ? esc(money(w.cost)) : "—"}</td></tr>`).join("")}</table></details>`}`;
+  $$("[data-weeks]", box).forEach((b) => (b.onclick = guard(() => { state.usageWeeks = Number(b.dataset.weeks); return renderUsage(); })));
+  wireTips(box);
+}
+
+/* One floating tooltip for every [data-tip] mark: bigger hit areas than the marks themselves. */
+function wireTips(root) {
+  let tip = $("#chart-tip");
+  if (!tip) { tip = document.createElement("div"); tip.id = "chart-tip"; tip.hidden = true; document.body.appendChild(tip); }
+  $$("[data-tip]", root).forEach((el) => {
+    el.onmousemove = (ev) => { tip.textContent = el.dataset.tip; tip.hidden = false;
+      tip.style.left = `${Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`; tip.style.top = `${ev.clientY + 14}px`; el.classList.add("on"); };
+    el.onmouseleave = () => { tip.hidden = true; el.classList.remove("on"); };
+  });
+}
+
+$$("[data-sptab]").forEach((b) => (b.onclick = guard(async () => {
+  state.spoolTab = b.dataset.sptab;
+  $$("[data-sptab]").forEach((x) => x.classList.toggle("active", x === b));
+  $("#view-spools .fit-slot").hidden = state.spoolTab === "usage";
+  $("#spools-body").hidden = state.spoolTab !== "spools";
+  $("#usage-body").hidden = state.spoolTab !== "usage";
+  if (state.spoolTab === "usage") await renderUsage(); else await renderSpools();
+})));
+
 /* Will it fit? The plate just sliced in Orca against the spool in each toolhead. */
 const FIT_LABEL = { ok: "Fits", tight: "Tight", short: "Not enough", unknown: "No spool tracked" };
 const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 
 async function drawFit() {
-  const slots = $$(".view.active .fit-slot");
+  const slots = $$(".view.active .fit-slot:not([hidden])");
   if (!slots.length) return;
   const r = await api("/api/fit").catch(() => null);
   if (!r) return;

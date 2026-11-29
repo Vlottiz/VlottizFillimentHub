@@ -472,3 +472,30 @@ nav button.active .badge { box-shadow: 0 0 0 2px rgba(255, 255, 255, .5); }
 @media (max-width: 700px) { .fit-row { grid-template-columns: auto 1fr; } .fit-bar, .fit-row .pill { grid-column: 2; justify-self: start; } }
 
 button.link.danger { color: var(--bad); }
+
+/* usage charts: one validated coral for bars (#e8714f on the dark surface), recessive grid and axes */
+.small-seg { margin-top: 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.tile { padding: 14px 16px; border-radius: 18px; background: var(--glass); border: 1px solid var(--line); }
+.tile small { display: block; color: var(--muted); font-size: 12px; }
+.tile b { display: block; font: 650 26px var(--font-display); letter-spacing: -.02em; margin-top: 2px; }
+.chart-card { margin-bottom: 14px; }
+.chart-title { font: 600 15px var(--font-display); margin-bottom: 8px; }
+svg.chart { width: 100%; height: auto; display: block; overflow: visible; }
+svg.chart .grid { stroke: rgba(255, 255, 255, .07); stroke-width: 1; }
+svg.chart .base { stroke: rgba(255, 255, 255, .2); stroke-width: 1; }
+svg.chart .axis { fill: var(--faint); font: 11px var(--font); }
+svg.chart .bar { fill: #e8714f; transition: fill .15s; }
+svg.chart .hover-area { fill: transparent; }
+svg.chart .hit.on .hover-area { fill: rgba(255, 255, 255, .04); }
+svg.chart .hit.on .bar { fill: #f0896b; }
+.rank { display: grid; gap: 4px; }
+.rank-row { display: grid; grid-template-columns: minmax(150px, 1.6fr) 2fr auto; gap: 10px; align-items: center; padding: 5px 6px; border-radius: 10px; }
+.rank-row.on { background: rgba(255, 255, 255, .04); }
+.rank-name { display: flex; gap: 8px; align-items: center; font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-name .swatch { width: 12px; height: 12px; box-shadow: none; }
+.rank-track { height: 10px; border-radius: 999px; background: rgba(255, 255, 255, .06); overflow: hidden; }
+.rank-fill { display: block; height: 100%; background: #e8714f; border-radius: 999px; }
+.rank-val { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#chart-tip { position: fixed; z-index: 60; pointer-events: none; padding: 6px 10px; border-radius: 10px; font-size: 12.5px;
+  background: rgba(20, 21, 50, .96); border: 1px solid var(--line-2); color: var(--text); box-shadow: var(--shadow); }

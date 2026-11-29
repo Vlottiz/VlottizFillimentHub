@@ -66,8 +66,13 @@
       <input type="file" id="count-gcode-file" accept=".gcode,.gco,.g,.bgcode" hidden>
       <button class="primary" id="add-spool">Add spool</button>
     </div>
+    <div class="seg" role="tablist" id="spool-tabs">
+      <button type="button" data-sptab="spools" class="active">Spools</button>
+      <button type="button" data-sptab="usage">Usage</button>
+    </div>
     <div class="fit-slot"></div>
     <div id="spools-body"></div>
+    <div id="usage-body" hidden></div>
   </section>
 
   <section id="view-calibrate" class="view">

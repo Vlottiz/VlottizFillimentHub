@@ -2160,6 +2160,55 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 "currency": (v or {}).get("currency") or "",
                 "filament": prof["name"].split(" @")[0] if prof else (r["data"] or {}).get("preset")}
 
+    @app.get("/api/usage/stats")
+    def usage_stats(weeks: int = 12):
+        """Filament used over time: per week, per filament, per printer, with cost where there's a price."""
+        from datetime import date, datetime, timedelta
+        weeks = max(1, min(int(weeks), 104))
+        today = date.today()
+        start = today - timedelta(days=today.weekday()) - timedelta(weeks=weeks - 1)  # Mondays
+        since = datetime.combine(start, datetime.min.time()).timestamp()
+        rows = [usage_view(r) for r in db.all(
+            "SELECT * FROM usage WHERE kind = 'print' AND counted_g > 0 AND created >= ? ORDER BY created", (since,))]
+        week = {(start + timedelta(weeks=i)).isoformat(): {"grams": 0.0, "cost": 0.0, "prints": 0} for i in range(weeks)}
+        by_fil: dict[str, dict] = {}
+        by_pr: dict[str, dict] = {}
+        jobs = set()
+        currencies: dict[str, int] = {}
+        printers_ = {pr["id"]: pr["name"] for pr in db.all("SELECT id, name FROM printers")}
+        for r in rows:
+            d = date.fromtimestamp(r["created"])
+            wk = (d - timedelta(days=d.weekday())).isoformat()
+            g, c = r["counted_g"], r["cost"] or 0.0
+            if wk in week:
+                week[wk]["grams"] += g
+                week[wk]["cost"] += c
+            name = r["filament"] or "Unknown filament"
+            f = by_fil.setdefault(name, {"name": name, "grams": 0.0, "cost": 0.0, "prints": 0, "colour": (r["data"] or {}).get("colour")})
+            f["grams"] += g
+            f["cost"] += c
+            f["prints"] += 1
+            pname = printers_.get(r["printer_id"], "Unknown printer")
+            pp = by_pr.setdefault(pname, {"name": pname, "grams": 0.0, "cost": 0.0, "prints": 0})
+            pp["grams"] += g
+            pp["cost"] += c
+            pp["prints"] += 1
+            key = (r["job"], int(r["created"] // 60))
+            if key not in jobs and wk in week:
+                week[wk]["prints"] += 1
+            jobs.add(key)
+            if r["currency"]:
+                currencies[r["currency"]] = currencies.get(r["currency"], 0) + 1
+        tidy = lambda x: {**x, "grams": round(x["grams"], 1), "cost": round(x["cost"], 2)}  # noqa: E731
+        total_g = sum(r["counted_g"] for r in rows)
+        priced = [r for r in rows if r["cost"] is not None]
+        return {"weeks": [{"week": k, **tidy(v)} for k, v in week.items()],
+                "by_filament": sorted((tidy(v) for v in by_fil.values()), key=lambda x: -x["grams"]),
+                "by_printer": sorted((tidy(v) for v in by_pr.values()), key=lambda x: -x["grams"]),
+                "total_g": round(total_g, 1), "prints": len(jobs),
+                "cost": round(sum(r["cost"] for r in priced), 2), "priced_share": round(len(priced) / len(rows), 2) if rows else 0,
+                "currency": max(currencies, key=currencies.get) if currencies else "", "since": start.isoformat()}
+
     @app.get("/api/usage")
     def list_usage(spool_id: int | None = None, limit: int = 50):
         if spool_id:
