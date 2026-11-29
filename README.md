@@ -239,6 +239,12 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
   **Others → Post-processing Scripts**. After every slice you export or send, Orca runs it. Filament Forge reads the
   grams each slot uses from the G-code and takes them off the spool loaded in that toolhead. It never changes the
   G-code. If the app is closed, the print is counted when it next starts.
+  - **Keep it in all my Orca process presets** (on by default) adds that line to every process preset of yours,
+    and to new ones within 30 seconds, so it isn't lost when you make or switch presets. It also updates the line
+    if you move the app. Other post-processing scripts you have are kept.
+  - Orca's own process presets (e.g. *0.20mm Standard @Snapmaker U1*) can't be changed. Save the one you use as
+    your own preset in Orca once, and it gets the line.
+  - Orca reads presets when it starts, so after making a new process preset, restart Orca once.
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
 

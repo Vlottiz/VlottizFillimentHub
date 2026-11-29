@@ -1749,14 +1749,26 @@ async function renderSpools() {
     <div class="card">
       <p class="small" style="margin-top:0">Orca can run Filament Forge after every slice you <b>export or send to the printer</b>. It reads how many grams
         each filament slot uses and takes them off the spool loaded in that toolhead. It only reads the G-code, never changes it.</p>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="hook-auto" ${hook.auto ? "checked" : ""}>
+        <b>Keep it in all my Orca process presets</b> <span class="small muted">(checks every 30 s, and adds it to new ones)</span></label>
+      ${hook.auto ? `<p class="small" style="margin:6px 0">${hook.presets.length
+        ? `${hook.presets.filter((x) => x.has_hook).length} of ${hook.presets.length} of your process presets have it.
+           ${hook.presets.some((x) => !x.has_hook) ? "The rest get it within 30 seconds." : ""}`
+        : "You don't have any process presets of your own yet."}
+        ${hook.recently_added.length ? `<span class="muted">Added lately: ${hook.recently_added.slice(0, 5).map(esc).join(", ")}.</span>` : ""}</p>
+      ${hook.current_is_system ? `<p class="small" style="color:var(--warn)">Orca is using <b>${esc(hook.current_process)}</b>, one of Orca's own
+        process presets, which can't be changed. In Orca, save it as your own (the save icon next to the process), and it gets the line.</p>` : ""}
+      <p class="small muted">Orca reads presets when it starts: if you just made a new process preset, restart Orca once for it to
+        pick up the line.</p>` : ""}
+      <details class="small"><summary>Or add it by hand</summary>
       <ol class="small">
         <li>In Orca, open the <b>process</b> (print settings) and turn on <b>Advanced</b> view.</li>
         <li>Go to <b>Others → Post-processing Scripts</b> and paste this line:</li>
       </ol>
       <div class="copyline"><code id="hook-cmd">${esc(hook.command)}</code><button type="button" id="hook-copy">Copy</button></div>
       <ol class="small" start="3">
-        <li>Save the process preset. Do it for each process preset you print with (or save it into your favourites).</li>
-      </ol>
+        <li>Save the process preset. Do it for each process preset you print with.</li>
+      </ol></details>
       <p class="small muted">If Filament Forge isn't open when you export, the print is counted the next time it starts.
         Slicing alone counts nothing; only export or send does. If a print fails, mark it above so the spool gets the rest back.</p>
     </div>`;
@@ -1784,6 +1796,11 @@ async function renderSpools() {
     await api(`/api/usage/${sel.dataset.useSpool}`, { method: "PUT", json: { spool_id: sel.value ? Number(sel.value) : null } });
     renderSpools();
   })));
+  $("#hook-auto").onchange = guard(async (ev) => {
+    const r = await api("/api/settings/hook", { method: "PUT", json: { auto: ev.target.checked } });
+    toast(r.auto ? `On: ${r.presets.filter((x) => x.has_hook).length} of ${r.presets.length} process presets have it` : "Off");
+    renderSpools();
+  });
   $("#hook-copy").onclick = async () => {
     try { await navigator.clipboard.writeText(hook.command); toast("Copied"); }
     catch { getSelection().selectAllChildren($("#hook-cmd")); toast("Press Ctrl+C to copy"); }
