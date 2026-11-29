@@ -64,12 +64,21 @@
     document.getElementById("fr").onclick = () => { location.href = "http://127.0.0.1:8765/#friend=" + encodeURIComponent(link); };
     return;
   }
-  const toPc = () => {
-    location.href = `http://${pc.host}/phone?t=${encodeURIComponent(pc.token)}#swatch=${encodeURIComponent(location.href)}`;
+  const toPc = (load) => {
+    location.href = `http://${pc.host}/phone?t=${encodeURIComponent(pc.token)}#swatch=${encodeURIComponent(location.href)}${load ? "&load=1" : ""}`;
   };
-  const pcButton = () => (pc ? `<button class="primary" id="pc">Send to my PC</button>
-    <p class="muted" style="margin:4px 0 10px">Pick which toolhead it's going in, then confirm on your PC.</p>` : "");
-  const wirePc = () => { const b = document.getElementById("pc"); if (b) b.onclick = toPc; };
+  const pcButton = () => `<button class="primary" id="load">Already a profile? Load it into a toolhead</button>
+    <p class="muted" id="load-note" style="margin:4px 0 10px">Pick the toolhead (and spool) you put it in. Done: no confirming on the PC.</p>
+    ${pc ? `<button id="pc">New filament? Send it to my PC to add</button>
+    <p class="muted" style="margin:4px 0 10px">Pick which toolhead it's going in, then confirm on your PC.</p>` : ""}`;
+  const wirePc = () => {
+    const b = document.getElementById("pc"); if (b) b.onclick = () => toPc(false);
+    document.getElementById("load").onclick = () => {
+      if (pc) return toPc(true);
+      document.getElementById("load-note").innerHTML = `<b>Pair this phone first.</b> In Filament Forge on your PC, go to
+        <b>Printers → Phone</b>, turn phone access on and scan the pairing QR with this phone. Then scan the swatch again.`;
+    };
+  };
   let d;
   try {
     if (!location.hash || location.hash.length < 3) throw new Error("Scan a Filament Forge QR swatch to see its filament here.");
@@ -87,7 +96,7 @@
       <p>This is a <b>quick-scan</b> swatch: it holds the filament's name, and its settings are in Filament Forge on the computer
         that made it.</p>
       ${pcButton()}
-      <button class="${pc ? "" : "primary"}" id="app">Open in Filament Forge on this computer</button>
+      <button id="app">Open in Filament Forge on this computer</button>
       <p class="muted" style="margin-top:6px">Opens the app if it's running on this computer, and checks the filament is in the app,
         in Orca, and which toolhead it's loaded in. To share the settings with someone else, print a <b>full settings</b> swatch
         or send them the .json.</p>`;

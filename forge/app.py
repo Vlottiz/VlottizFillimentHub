@@ -1235,6 +1235,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             st = orca_status(p["id"])
             result["orca"] = {"installed": st["installed"], "up_to_date": st["up_to_date"],
                               "copies": len(st["copies"]), "orca_running": st["orca_running"]}
+            result["spools"] = [{"id": sp["id"], "label": sp["label"], "number": sp["number"], "remaining_g": sp["remaining_g"]}
+                                for sp in list_spools(profile_id=p["id"])]
+        result["orca"]["plugin"] = plugin_connected()
         # printers that could load it, and what's in their toolheads now
         printers = []
         for pr in db.all("SELECT * FROM printers ORDER BY id"):
@@ -2389,6 +2392,42 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         alert("phone", f"From your phone: {d['name'].split(' @')[0]} → {where}. Review and confirm.",
               {"link": body.link, "printer_id": pr["id"] if pr else None, "toolhead": body.toolhead})
         return {"ok": True, "message": "Sent. Confirm it on your PC."}
+
+    class PhoneLoadIn(BaseModel):
+        link: str
+        printer_id: int
+        toolhead: int
+        spool_id: int | None = None
+        new_spool: bool = False
+
+    @app.post("/api/phone/load")
+    def phone_load(body: PhoneLoadIn):
+        """'Already a profile? Load it into a toolhead': no confirming on the PC, it's yours already."""
+        d = _decode_link(body.link)
+        p = _find_profile_for(d)
+        if not p:
+            raise HTTPException(409, "This filament isn't a profile in Filament Forge yet. Send it to your PC to add it first.")
+        spool_id = body.spool_id
+        if body.new_spool:
+            spool_id = add_spools(SpoolIn(profile_id=p["id"]))[0]["id"]
+        elif spool_id is not None and not db.one("SELECT id FROM spools WHERE id = ? AND profile_id = ?", (spool_id, p["id"])):
+            raise HTTPException(400, "That spool isn't one of this filament's")
+        push = plugin_connected()
+        try:
+            pr = set_toolhead(body.printer_id, body.toolhead, ToolheadIn(profile_id=p["id"], spool_id=spool_id, push_to_orca=push))
+        except HTTPException as e:
+            if not push or e.status_code != 409:
+                raise
+            push = False  # Orca's folder isn't here: still record the toolhead
+            pr = set_toolhead(body.printer_id, body.toolhead, ToolheadIn(profile_id=p["id"], spool_id=spool_id))
+        cur = pr["data"]["loaded"][str(body.toolhead)]
+        sp = db.one("SELECT * FROM spools WHERE id = ?", (cur["spool_id"],)) if cur.get("spool_id") else None
+        where = f"{pr['name'].split(' (')[0]} T{body.toolhead}"
+        spool_txt = f" (spool #{sp['number']})" if sp else ""
+        alert("phone_loaded", f"From your phone: {p['name'].split(' @')[0]}{spool_txt} is now in {where}.",
+              {"printer_id": pr["id"], "toolhead": body.toolhead, "profile_id": p["id"]})
+        return {"ok": True, "where": where, "name": p["name"].split(" @")[0], "spool": spool_view(sp) if sp else None,
+                "orca": "loading" if push else "manual"}
 
     # ------------------------------------------------------ sharing with friends
     import threading as _threading

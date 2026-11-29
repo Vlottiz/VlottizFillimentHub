@@ -342,6 +342,8 @@ async function swatchCheck(link, fromPhone = null) {
         ${esc(sw.name.split(" @")[0])}</h2>
       <p class="small muted" style="margin-top:-6px">${esc(sw.material || "")}${sw.nozzle ? ` · ${esc(sw.nozzle)} °C` : ""}${sw.printer ? ` · for ${esc(sw.printer)}` : ""}
         ${sw.calibrated.length ? ` · ${sw.calibrated.length} settings calibrated` : ""}</p>
+      ${c.app.profile_id && !st.done && !(st.app && st.orca) ? `<div class="actions" style="margin-top:0">
+        <button type="button" class="primary" data-sc="load-now">Already a profile? Load it into a toolhead</button></div>` : ""}
       ${step(1, "In Filament Forge", st.app, !st.app, appBody)}
       ${step(2, "In OrcaSlicer", st.orca, st.app && !st.orca, orcaBody)}
       ${step(3, "Loaded in a toolhead", !!st.done, st.app && st.orca, thBody)}
@@ -355,6 +357,7 @@ async function swatchCheck(link, fromPhone = null) {
         toast(act === "add" ? "Added to the app" : "Updated from the swatch");
         st.app = true; await refresh(); loadProfiles(); renderFilaments();
       } else if (act === "keep") { st.app = true; draw(); }
+      else if (act === "load-now") { st.app = true; st.orca = true; draw(); }
       else if (act === "install") {
         const r = await api(`/api/profiles/${c.app.profile_id}/install`, { json: { target_dir: state.meta.orca_active_dir } });
         toast(r.message); st.orca = true; await refresh();
@@ -1840,7 +1843,7 @@ async function showAlerts() {
   const box = $("#alerts");
   const list = state.alertCount ? await api("/api/alerts") : [];
   box.hidden = !list.length;
-  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${{ phone: "📱", share: "📦", new_filament: "🧵" }[a.kind] || "⚠"} ${esc(a.message)}</span>
+  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${{ phone: "📱", phone_loaded: "📱", share: "📦", new_filament: "🧵" }[a.kind] || "⚠"} ${esc(a.message)}</span>
     <span>${a.kind === "phone" ? `<button type="button" class="primary" data-review="${a.id}">Review</button> ` : ""}
     ${a.kind === "new_filament" ? `<button type="button" class="primary" data-newfil="${a.id}">Yes</button>
       <button type="button" data-newfil-no="${a.id}">No</button>` : ""}
