@@ -152,5 +152,5 @@ def test_orca_open_without_the_plugin_says_what_to_do(client, monkeypatch):
     p = client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
     before = (client.root / "OrcaSlicer.conf").read_text()
     r = client.put("/api/printers/1/toolheads/1", json={"profile_id": p["id"], "push_to_orca": True}).json()
-    assert r["orca"]["how"] == "waiting" and "Prepare tab" in r["orca"]["message"]
+    assert r["orca"]["how"] == "waiting" and "click Run" in r["orca"]["message"]
     assert (client.root / "OrcaSlicer.conf").read_text() == before  # an open Orca would overwrite it anyway

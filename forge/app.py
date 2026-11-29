@@ -1333,9 +1333,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             return {"how": "plugin", "command": cmd, "message": f"Putting it in Orca's filament slot {n}…"}
         return {"how": "waiting", "command": cmd,
                 "message": (file_error or "") + f"Pick it for filament {n} on Orca's Prepare tab." if file_error else
-                f"Orca is open but the Filament Forge Link plugin isn't running, so Orca can't be changed "
-                           f"from here. Pick it for filament {n} on Orca's Prepare tab, or close Orca and save this "
-                           f"again (or start the plugin: Printers → Orca plugin)."
+                f"Waiting for Orca: the Filament Forge Link plugin is installed but not started. Orca doesn't "
+                f"start plugins by itself: in Orca, open Plugins, expand Filament Forge Link and click Run (once "
+                f"each time you open Orca). It loads this into filament {n} as soon as it starts."
                 if orca.orca_running() else
                 f"This printer isn't linked to an Orca printer (Printers → Link to Orca), so the app can't tell "
                 f"which Orca printer to change. Pick it for filament {n} on Orca's Prepare tab."}

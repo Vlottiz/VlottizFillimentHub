@@ -5,20 +5,23 @@
 # name = "Filament Forge Link"
 # description = "Loads filaments into Orca's filament slots when you pick a toolhead in Filament Forge, without restarting Orca."
 # author = "VlottizFF"
-# version = "0.1.0"
+# version = "0.2.0"
 # ///
 """Filament Forge Link (OrcaSlicer 2.5.2 or newer).
 
-Run it from Orca's Plugins dialog once each time you open Orca. It keeps running in the
+Orca doesn't start plugins by itself: start this one once each time you open Orca
+(Plugins dialog -> Filament Forge Link -> Run, or from Speed Dial). It keeps running in the
 background and every two seconds asks Filament Forge (on this computer, port 8765) whether
-there's a filament to load. For each one it:
+there's a filament to load. Filaments you picked in Filament Forge while it wasn't running
+are loaded as soon as it starts. For each one it:
 
   1. reloads Filament Forge's local preset bundle if the filament is new to Orca
      (orca.host.preset.bundles.reload_local), so no restart is needed,
   2. selects it for the slot (orca.host.preset.filament.begin_update(slot, name)),
   3. tells Filament Forge it worked (or why not).
 
-The first time, Orca asks whether this plugin may connect to http://127.0.0.1 : allow it.
+When Orca loads the plugin it asks once whether it may connect to http://127.0.0.1 (this
+computer only): allow it.
 If a filament preset has unsaved edits, Orca asks you what to do with them first; that's
 normal and the plugin waits for your answer.
 """
@@ -29,7 +32,7 @@ import urllib.request
 import orca
 
 APP = "http://127.0.0.1:8765"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 POLL_SECONDS = 2
 
 
@@ -91,4 +94,7 @@ class FilamentForgeLink(orca.script.ScriptPluginCapabilityBase):
 @orca.plugin
 class FilamentForgeLinkPlugin(orca.base):
     def register_capabilities(self):
+        # Asked once, when Orca loads the plugin. Without it, Orca blocks the first connection from
+        # the running script and only asks afterwards.
+        orca.request_permissions(network=[APP])
         orca.register_capability(FilamentForgeLink)

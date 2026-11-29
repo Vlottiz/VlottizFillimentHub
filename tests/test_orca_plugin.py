@@ -74,3 +74,8 @@ def test_plugin_file_is_valid_python_with_orca_header():
     classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
     assert {"FilamentForgeLink", "FilamentForgeLinkPlugin"} <= classes
     assert src.startswith("# /// script") and 'name = "Filament Forge Link"' in src
+    # asks for its network permission while Orca loads it (on Orca's main thread, so Orca can prompt),
+    # before registering, as Orca 2.5.2's request_permissions requires
+    reg = src.index("def register_capabilities")
+    assert src.index("orca.request_permissions(network=[APP])", reg) < src.index("orca.register_capability(", reg)
+    assert 'APP = "http://127.0.0.1:8765"' in src

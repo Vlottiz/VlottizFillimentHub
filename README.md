@@ -318,8 +318,9 @@ network (port 8766), and only with your pairing code; **Unpair all phones** make
 ## Orca plugin: load filaments into Orca's slots, no restart
 
 Needs **OrcaSlicer 2.5.2 or newer**. **Printers → Orca plugin → Download the plugin**, install it from Orca's
-**Plugins** dialog, and run **Filament Forge Link** there each time you open Orca (allow it to connect to
-`http://127.0.0.1` the first time). While it runs, choosing a toolhead in Filament Forge (after scanning a swatch,
+**Plugins** dialog, and allow it to connect to `http://127.0.0.1` when Orca asks. **Orca doesn't start plugins by
+itself** ("Activated" only means loaded): each time you open Orca, expand **Filament Forge Link** in the Plugins
+dialog and click **Run** (or run it from Speed Dial). Filaments picked while it wasn't running are loaded when it starts. While it runs, choosing a toolhead in Filament Forge (after scanning a swatch,
 or from your phone) also selects that filament in the same Orca filament slot. A filament Orca doesn't have yet is
 written into your VlottizFF bundle and reloaded live. The other direction (slot changes in Orca showing here)
 works without the plugin: **Printers → Link from Orca**.
