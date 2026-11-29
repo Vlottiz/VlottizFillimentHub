@@ -2704,5 +2704,19 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     async def http_err(_, exc: HTTPException):
         return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
+    @app.exception_handler(Exception)
+    async def unexpected_err(request, exc: Exception):
+        """A bug: say so in the app, and keep the details in crash.log (in the data folder) to send in."""
+        import traceback
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            with open(DATA_DIR / "crash.log", "a", encoding="utf-8") as log:
+                log.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} {request.method} {request.url.path}\n")
+                log.write("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+        except OSError:
+            pass
+        return JSONResponse({"error": f"Something went wrong ({type(exc).__name__}: {exc}). "
+                                      f"The details are in crash.log in your data folder."}, status_code=500)
+
     app.mount("/", StaticFiles(directory=ROOT / "static", html=True), name="static")
     return app

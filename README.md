@@ -322,6 +322,13 @@ data and a random mailbox name. If your friend's app is closed, the relay holds 
 and your app re-sends every 4 hours until their app confirms it, for up to a week. You can point both apps at your
 own ntfy relay under **How it works / relay**. With sharing off, nothing is sent or fetched.
 
+## If it freezes or crashes
+
+- **Clicking inside Filament Forge's black window** used to pause the whole app until you pressed a key
+  (a Windows console setting called QuickEdit). The app now turns that off for its window.
+- **Crash details** go to `crash.log` in your data folder (`%LOCALAPPDATA%\FilamentForge` on Windows). That includes
+  crashes that close the window. Send that file in with a bug report.
+
 ## Backups
 
 **Orca & backup** tab:

@@ -135,3 +135,16 @@ def test_phone_load_needs_the_profile_in_the_app(app, tmp_path):
     local.delete(f"/api/profiles/{p['id']}")
     r = local.post("/api/phone/load", json={"link": link, "printer_id": 1, "toolhead": 1})
     assert r.status_code == 409 and "isn't a profile" in r.json()["error"]
+
+
+def test_unexpected_errors_are_logged_not_fatal(app, tmp_path, monkeypatch):
+    from forge import app as app_mod
+    local = TestClient(app, raise_server_exceptions=False)
+    p, _ = _link(local)
+    monkeypatch.setattr(app_mod.orca, "find_copies", lambda *a, **k: 1 / 0)
+    r = local.get(f"/api/profiles/{p['id']}/orca-status")
+    assert r.status_code == 500 and "ZeroDivisionError" in r.json()["error"]
+    assert "ZeroDivisionError" in (tmp_path / "crash.log").read_text()
+    # deleting still works, and the app keeps going
+    assert local.delete(f"/api/profiles/{p['id']}").json() == {"ok": True}
+    assert local.get("/api/profiles").json() == []
