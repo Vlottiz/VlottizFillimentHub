@@ -385,7 +385,12 @@ nothing saved yet, you get the starfield.
 
 ## Backups
 
-**Orca & backup** tab:
+**Automatic backups:** while Orbit runs, it makes a backup every day (kept for 7 days) and one every week (kept for
+14 days), so you can always go back to any of the last 7 days, or up to two weeks. They're in the `backups` folder
+inside your data folder, and listed under **Settings → Orca & backup**, each with a **restore** button. Restoring keeps
+a safety copy of your current data first.
+
+**Settings → Orca & backup**:
 
 - **Snapshot Orca presets:** stores a copy of every user filament preset in Orca. Only changed files are saved again.
 - **Download backup:** one zip with your whole log, profiles, history and photos. **Restore backup** puts it back and saves a safety copy of the current data first.

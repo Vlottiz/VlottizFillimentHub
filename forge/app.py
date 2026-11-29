@@ -2253,9 +2253,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         db.set_setting("orca_group", new)
         return {**get_username(), "moved": moved, "group": orca_group()}
 
-    @app.get("/api/backup")
-    def backup():
-        """Download the whole database (all filaments, profiles, history)."""
+    def backup_bytes() -> bytes:
+        """The whole database (all filaments, profiles, spools, history) and photos, as a zip."""
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             with db.lock:
@@ -2264,14 +2263,17 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if PHOTO_DIR.is_dir():
                 for ph in PHOTO_DIR.iterdir():
                     z.write(ph, f"photos/{ph.name}")
+        return buf.getvalue()
+
+    @app.get("/api/backup")
+    def backup():
+        """Download the whole database (all filaments, profiles, history)."""
         stamp = time.strftime("%Y%m%d-%H%M")
-        return Response(buf.getvalue(), media_type="application/zip",
+        return Response(backup_bytes(), media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="orbit-backup-{stamp}.zip"'})
 
-    @app.post("/api/backup/restore")
-    async def restore(file: UploadFile = File(...)):
-        """Replace everything with a backup zip made by /api/backup."""
-        raw = await file.read()
+    def restore_bytes(raw: bytes) -> dict:
+        """Replace everything with a backup zip. The current data is kept as a safety copy first."""
         try:
             z = zipfile.ZipFile(io.BytesIO(raw))
             sql = z.read("forge.sql").decode("utf-8")
@@ -2284,7 +2286,6 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 raise HTTPException(400, "Backup has no profiles table")
         except sqlite3.Error as e:
             raise HTTPException(400, f"Backup is damaged: {e}")
-        # keep a safety copy of the current data first
         safety = DATA_DIR / f"before-restore-{int(time.time())}.sql"
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         with db.lock:
@@ -2298,6 +2299,72 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 PHOTO_DIR.mkdir(parents=True, exist_ok=True)
                 (PHOTO_DIR / Path(name).name).write_bytes(z.read(name))
         return {"ok": True, "safety_copy": str(safety)}
+
+    @app.post("/api/backup/restore")
+    async def restore(file: UploadFile = File(...)):
+        """Replace everything with a backup zip made by /api/backup."""
+        return restore_bytes(await file.read())
+
+    # ---------------------------------------- automatic backups (rolling)
+    # Every day: a daily backup, kept 7 days. Every 7 days: a weekly one, kept 14 days.
+    # So there's always one from each of the last 7 days, and one from up to two weeks back.
+    AUTO_DIR = lambda: DATA_DIR / "backups"  # noqa: E731 - DATA_DIR can change in tests
+    KEEP = {"daily": 7, "weekly": 14}
+
+    def auto_backups() -> list[dict]:
+        out = []
+        for f in sorted(AUTO_DIR().glob("*.zip"), reverse=True):
+            m = re.match(r"^(daily|weekly)-(\d{4}-\d{2}-\d{2})\.zip$", f.name)
+            if m:
+                out.append({"name": f.name, "kind": m.group(1), "date": m.group(2), "size": f.stat().st_size})
+        return out
+
+    def auto_backup(today: str | None = None) -> list[str]:
+        """Make today's backup if it isn't there yet, add a weekly one every 7 days, and drop old ones."""
+        from datetime import date, timedelta
+        day = date.fromisoformat(today) if today else date.today()
+        folder = AUTO_DIR()
+        folder.mkdir(parents=True, exist_ok=True)
+        made = []
+        daily = folder / f"daily-{day.isoformat()}.zip"
+        if not daily.exists():
+            tmp = daily.with_suffix(".part")
+            tmp.write_bytes(backup_bytes())
+            tmp.replace(daily)
+            made.append(daily.name)
+        weeklies = sorted(folder.glob("weekly-*.zip"))
+        last_week = date.fromisoformat(weeklies[-1].stem[7:]) if weeklies else None
+        if last_week is None or (day - last_week).days >= 7:
+            w = folder / f"weekly-{day.isoformat()}.zip"
+            w.write_bytes(daily.read_bytes())
+            made.append(w.name)
+        for b in auto_backups():
+            if (day - date.fromisoformat(b["date"])).days >= KEEP[b["kind"]]:
+                (folder / b["name"]).unlink(missing_ok=True)
+        return made
+
+    app.state.auto_backup = auto_backup  # tests run it day by day
+
+    @app.get("/api/backups")
+    def list_backups():
+        return {"backups": auto_backups(), "folder": str(AUTO_DIR()), "keep": KEEP}
+
+    @app.post("/api/backups/now")
+    def backup_now():
+        made = auto_backup()
+        return {**list_backups(), "made": made}
+
+    @app.post("/api/backups/{name}/restore")
+    def restore_auto(name: str):
+        if not any(b["name"] == name for b in auto_backups()):
+            raise HTTPException(404, "No backup with that name")
+        return restore_bytes((AUTO_DIR() / name).read_bytes())
+
+    def keep_backups():
+        """Background: one backup a day (checked every 30 s, so a PC left on overnight gets one too)."""
+        from datetime import date
+        if not (AUTO_DIR() / f"daily-{date.today().isoformat()}.zip").exists():
+            auto_backup()
 
     # --------------------------------------------------------------------- AI
     class AISettings(BaseModel):
@@ -2711,7 +2778,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     def _share_loop():
         while not share_stop.wait(30):
-            for job in (sync_all, keep_hook, keep_backgrounds):  # also with no browser tab open
+            for job in (sync_all, keep_hook, keep_backgrounds, keep_backups):  # also with no browser tab open
                 try:
                     job()
                 except Exception:  # noqa: BLE001

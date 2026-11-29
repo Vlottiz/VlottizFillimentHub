@@ -400,3 +400,8 @@ body.has-photo .card, body.has-photo .detail { background: rgba(16, 17, 40, .55)
   background: linear-gradient(transparent, rgba(0, 0, 0, .78)); }
 .shot small { display: block; color: rgba(255, 255, 255, .6); font-size: 11px; margin-top: 2px; }
 .shot.on { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(255, 163, 122, .6), 0 10px 30px -10px var(--glow); }
+
+.backup-list { display: grid; gap: 2px; max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 14px; padding: 4px; }
+.backup-row { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; align-items: center; padding: 6px 10px; border-radius: 10px; color: var(--text); }
+.backup-row:hover { background: var(--glass-2); }
+.backup-row span:nth-child(2) { color: var(--faint); font-size: 12px; }

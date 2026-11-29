@@ -2271,6 +2271,29 @@ async function renderFriends() {
 }
 
 /* ======================= ORCA & BACKUP ======================= */
+/* Automatic backups: one a day kept 7 days, one a week kept 14 days. */
+async function drawAutoBackups() {
+  const box = $("#auto-backups");
+  if (!box) return;
+  const r = await api("/api/backups").catch(() => null);
+  if (!r) { box.textContent = ""; return; }
+  const label = (b) => `${new Date(b.date + "T12:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}${b.kind === "weekly" ? " · weekly" : ""}`;
+  box.innerHTML = `<p style="margin:10px 0 6px"><b style="color:var(--text)">Automatic backups</b> · one every day, kept a week, plus
+      one a week kept two weeks. ${r.backups.length ? "" : "The first one is made within a minute of starting."}</p>
+    ${r.backups.length ? `<div class="backup-list">${r.backups.map((b) => `<div class="backup-row"><span>${label(b)}</span>
+      <span>${(b.size / 1024).toFixed(0)} KB</span><button type="button" class="link" data-auto-restore="${esc(b.name)}">restore</button></div>`).join("")}</div>` : ""}
+    <div class="actions" style="margin-top:8px"><button type="button" id="backup-now">Back up now</button></div>`;
+  $("#backup-now").onclick = guard(async () => {
+    const res = await api("/api/backups/now", { json: {} });
+    toast(res.made.length ? "Backed up" : "Today's backup is already there"); drawAutoBackups();
+  });
+  $$("[data-auto-restore]", box).forEach((b) => (b.onclick = guard(async () => {
+    if (!confirm("Replace everything in Orbit with this backup? (Your current data is kept as a safety copy first.)")) return;
+    await api(`/api/backups/${encodeURIComponent(b.dataset.autoRestore)}/restore`, { json: {} });
+    toast("Restored"); location.reload();
+  })));
+}
+
 async function renderBackup() {
   const m = state.meta;
   const scan = await api("/api/orca/scan");
@@ -2310,7 +2333,8 @@ async function renderBackup() {
       </div>
       <div class="card">
         <div class="title">This app's data</div>
-        <p class="small muted">Everything (filament log, profiles, history, calibration photos) in one zip.</p>
+        <p class="small muted">Everything (filament log, profiles, spools, history, calibration photos) in one zip.</p>
+        <div id="auto-backups" class="small muted">Checking automatic backups…</div>
         <div class="actions">
           <a class="btn primary" href="/api/backup">Download backup</a>
           <a class="btn" href="/api/export-all">All profiles as Orca .json (zip)</a>
@@ -2331,6 +2355,7 @@ async function renderBackup() {
     ${scan.snapshots.length ? `<ul class="history">${scan.snapshots.map((s) => `<li>${esc(fmtDate(s.created))} — ${esc(s.name)}
       <a href="/api/orca/snapshots/${s.id}">download</a></li>`).join("")}</ul>` : `<p class="muted">No snapshots yet.</p>`}
   `;
+  drawAutoBackups();
   $("#snap").onclick = guard(async () => {
     const r = await api("/api/orca/snapshot", { method: "POST" });
     toast(r.saved ? `Saved ${r.saved} changed preset(s)` : "Nothing changed since the last snapshot");
