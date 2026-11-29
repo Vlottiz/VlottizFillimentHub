@@ -12,7 +12,7 @@ hidden = (
     collect_submodules("uvicorn")
     + collect_submodules("forge")
     + ["python_multipart", "multipart", "segno", "pypdf", "PIL.ImageFont", "zxingcpp",
-       "cryptography.hazmat.primitives.ciphers.aead"]
+       "cryptography.hazmat.primitives.ciphers.aead", "pystray", "pystray._win32", "winreg"]
 )
 
 a = Analysis(  # noqa: F821
@@ -30,6 +30,7 @@ exe = EXE(  # noqa: F821
     a.binaries,
     a.datas,
     name="Orbit",
-    console=True,   # the window shows the address; closing it quits the app (and stops the AI)
+    console=False,  # a desktop app: its own window and a tray icon (Quit is in the tray); messages go to orbit.log
+    icon=str(ROOT / "packaging" / "orbit.ico"),
     upx=False,
 )

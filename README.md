@@ -22,7 +22,14 @@ Everything runs on your computer. Nothing is uploaded anywhere, including the AI
 ## Run it
 
 ### Windows: the .exe (easiest)
-Download **Orbit.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Windows exe → Artifacts**) and double-click it. A small window opens with the app's address and your browser opens the app. **Keep that window open while you use it; closing it quits the app and stops the AI.**
+Download **Orbit.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Windows exe → Artifacts**) and double-click it. Orbit opens in **its own app window** (no browser tabs or address bar), and a **planet icon** appears in the tray next to the clock:
+
+- **Open Orbit:** opens the window again (or double-click the icon).
+- **Start with Windows:** Orbit starts quietly in the tray when you sign in.
+- **Open data folder.**
+- **Quit Orbit:** stops everything, including the AI.
+
+Closing the window doesn't quit: Orbit keeps running in the tray, so the Orca hook, your phone, friends and backups keep working.
 
 Windows may warn the first time ("Windows protected your PC") because the exe isn't signed: click **More info → Run anyway**.
 

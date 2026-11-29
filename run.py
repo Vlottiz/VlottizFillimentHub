@@ -1,15 +1,42 @@
-"""Start Orbit and open it in your browser."""
+"""Start Orbit: the server, its own app window, and the tray icon."""
 
 import argparse
+import os
 import socket
 import sys
 import threading
-import webbrowser
+import time
 
 import uvicorn
 
-from forge import paths
+from forge import desktop, paths
 from forge.app import DATA_DIR, create_app
+
+
+def _quiet_output() -> None:
+    """The packaged app has no console window: send messages to orbit.log in the data folder.
+    (Without a console, Python has no stdout at all, which some libraries trip over.)"""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        log = open(DATA_DIR / "orbit.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+    except OSError:
+        log = open(os.devnull, "w")  # noqa: SIM115
+    sys.stdout = sys.stdout or log
+    sys.stderr = sys.stderr or log
+
+
+def _message_box(text: str) -> None:
+    """Show an error when there's no console to print it to."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, "Orbit", 0x10)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    print(text)
 
 
 def _no_quick_edit() -> None:
@@ -96,10 +123,17 @@ def report(gcode: str, port: int) -> int:
 
 
 def main() -> None:
-    sys.stdout.reconfigure(line_buffering=True)  # show messages straight away in the window
+    _quiet_output()
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(line_buffering=True)
+        except (OSError, ValueError):
+            pass
     ap = argparse.ArgumentParser(description="Orbit")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    ap.add_argument("--no-browser", "--no-window", dest="no_window", action="store_true", help="don't open a window")
+    ap.add_argument("--background", action="store_true", help="start in the tray only (used when starting with Windows)")
+    ap.add_argument("--no-tray", action="store_true", help="no tray icon: run in the foreground (servers, tests)")
     ap.add_argument("--report", metavar="GCODE", help="(used by Orca) count the filament a G-code file uses")
     args, _extra = ap.parse_known_args()
     if args.report:
@@ -107,10 +141,10 @@ def main() -> None:
     url = f"http://127.0.0.1:{args.port}"
 
     if _port_in_use(args.port):
-        # Already running (e.g. double-clicked twice): just open it.
+        # Already running (double-clicked again, or started with Windows): just show the window.
         print(f"Orbit is already running at {url}")
-        if not args.no_browser:
-            webbrowser.open(url)
+        if not args.no_window:
+            desktop.open_window(url, DATA_DIR)
         return
 
     # Older versions kept data inside the app folder; move it to the per-user folder once.
@@ -121,20 +155,43 @@ def main() -> None:
     _no_quick_edit()
     _crash_log()
 
-    if not args.no_browser:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    # Bound to 127.0.0.1 so only this computer can reach it (the phone has its own, separate listener).
+    server = uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=args.port, log_level="warning"))
+    if args.no_tray:
+        if not args.no_window and not args.background:
+            threading.Timer(1.0, lambda: desktop.open_window(url, DATA_DIR)).start()
+        print(f"Orbit running at {url}. Press Ctrl+C to quit.")
+        server.run()
+        return
+
+    worker = threading.Thread(target=server.run, name="orbit-server", daemon=True)
+    worker.start()
+    for _ in range(100):  # wait for it to be ready before opening the window
+        if server.started or not worker.is_alive():
+            break
+        time.sleep(0.1)
+    if not worker.is_alive():
+        raise RuntimeError(f"Orbit couldn't start its server on port {args.port}")
+    if not args.no_window and not args.background:
+        desktop.open_window(url, DATA_DIR)
     print(f"Orbit running at {url}")
-    print("Keep this window open while you use it. Close it (or press Ctrl+C) to quit; the AI stops too.")
-    # Bound to 127.0.0.1 so only this computer can reach it.
-    uvicorn.run(create_app(), host="127.0.0.1", port=args.port, log_level="warning")
+
+    def stop():
+        server.should_exit = True  # shuts down cleanly: the AI stops, data is saved
+
+    if not desktop.run_tray(url, DATA_DIR, stop):
+        print("No tray available: Orbit keeps running here. Press Ctrl+C to quit.")
+        try:
+            while worker.is_alive():
+                worker.join(0.5)
+        except KeyboardInterrupt:
+            stop()
+    worker.join(15)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:  # keep the window open on Windows so the error can be read
-        print(f"\nOrbit stopped with an error: {e}")
-        print(f"(Details are in {DATA_DIR / 'crash.log'})")
-        if getattr(sys, "frozen", False):
-            input("Press Enter to close…")
+    except Exception as e:  # there's no console window: say so in a message box
+        _message_box(f"Orbit stopped with an error:\n\n{e}\n\nDetails are in {DATA_DIR / 'crash.log'}")
         raise

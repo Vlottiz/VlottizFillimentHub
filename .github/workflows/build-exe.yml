@@ -40,7 +40,7 @@ jobs:
         shell: pwsh
         run: |
           $env:FORGE_DATA_DIR = "$env:RUNNER_TEMP\ff-data"
-          $p = Start-Process -FilePath dist\Orbit.exe -ArgumentList "--no-browser" -PassThru
+          $p = Start-Process -FilePath dist\Orbit.exe -ArgumentList "--no-window","--no-tray" -PassThru
           Start-Sleep -Seconds 15
           $meta = Invoke-RestMethod http://127.0.0.1:8765/api/meta
           Write-Host "data dir: $($meta.data_dir)"
