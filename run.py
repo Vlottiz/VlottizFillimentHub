@@ -1,4 +1,4 @@
-"""Start Filament Forge and open it in your browser."""
+"""Start Orbit and open it in your browser."""
 
 import argparse
 import socket
@@ -73,7 +73,7 @@ def report(gcode: str, port: int) -> int:
     try:
         raw = Path(gcode).read_bytes()
     except OSError as e:
-        print(f"Filament Forge: couldn't read {gcode}: {e}")
+        print(f"Orbit: couldn't read {gcode}: {e}")
         return 0
     usage = spools.parse_usage(spools.read_gcode_bytes(raw))
     # Orca gives the real output name here; the path it passes may be a temp file.
@@ -83,7 +83,7 @@ def report(gcode: str, port: int) -> int:
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
-            print("Filament Forge:", json.loads(r.read()).get("message"))
+            print("Orbit:", json.loads(r.read()).get("message"))
     except OSError:
         # The app isn't open: keep the numbers so they're counted next time it starts.
         from forge.app import DATA_DIR
@@ -91,13 +91,13 @@ def report(gcode: str, port: int) -> int:
         pending.parent.mkdir(parents=True, exist_ok=True)
         with pending.open("a", encoding="utf-8") as f:
             f.write(body.decode() + "\n")
-        print("Filament Forge isn't running; this print will be counted when it starts.")
+        print("Orbit isn't running; this print will be counted when it starts.")
     return 0
 
 
 def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)  # show messages straight away in the window
-    ap = argparse.ArgumentParser(description="Filament Forge")
+    ap = argparse.ArgumentParser(description="Orbit")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
     ap.add_argument("--report", metavar="GCODE", help="(used by Orca) count the filament a G-code file uses")
@@ -108,7 +108,7 @@ def main() -> None:
 
     if _port_in_use(args.port):
         # Already running (e.g. double-clicked twice): just open it.
-        print(f"Filament Forge is already running at {url}")
+        print(f"Orbit is already running at {url}")
         if not args.no_browser:
             webbrowser.open(url)
         return
@@ -123,7 +123,7 @@ def main() -> None:
 
     if not args.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    print(f"Filament Forge running at {url}")
+    print(f"Orbit running at {url}")
     print("Keep this window open while you use it. Close it (or press Ctrl+C) to quit; the AI stops too.")
     # Bound to 127.0.0.1 so only this computer can reach it.
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port, log_level="warning")
@@ -133,7 +133,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as e:  # keep the window open on Windows so the error can be read
-        print(f"\nFilament Forge stopped with an error: {e}")
+        print(f"\nOrbit stopped with an error: {e}")
         print(f"(Details are in {DATA_DIR / 'crash.log'})")
         if getattr(sys, "frozen", False):
             input("Press Enter to close…")

@@ -58,7 +58,7 @@ def read_link(link: str) -> dict:
     if frag.startswith("friend="):
         frag = urllib.parse.unquote(frag[len("friend="):]).split("#", 1)[-1]
     if not frag.startswith("friend*"):
-        raise ValueError("That isn't a Filament Forge friend link")
+        raise ValueError("That isn't an Orbit friend link")
     try:
         data = json.loads(zlib.decompress(_b64d(frag[len("friend*"):])))
     except Exception:  # noqa: BLE001

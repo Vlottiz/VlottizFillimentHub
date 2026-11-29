@@ -3,34 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Filament Forge</title>
+<meta name="color-scheme" content="dark">
+<title>Orbit</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="sky" aria-hidden="true"></div>
 <header class="top">
-  <div class="brand">Filament Forge</div>
-  <nav id="tabs">
+  <a class="brand" href="#" id="brand" aria-label="Orbit home">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><defs>
+      <radialGradient id="lg-planet" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#ffe1b8"/><stop offset=".55" stop-color="#ff9e7a"/><stop offset="1" stop-color="#b45bd6"/></radialGradient></defs>
+      <ellipse cx="16" cy="16" rx="14.5" ry="5.2" fill="none" stroke="#c9b8ff" stroke-opacity=".55" stroke-width="1.4" transform="rotate(-22 16 16)"/>
+      <circle cx="16" cy="16" r="7.5" fill="url(#lg-planet)"/>
+      <path d="M2.6 21.4a14.5 5.2 -22 0 0 26.8 -10.8" fill="none" stroke="#e9e0ff" stroke-width="1.4" stroke-linecap="round"/>
+    </svg>
+    <span>Orbit</span>
+  </a>
+  <nav id="tabs" aria-label="Sections">
     <button data-view="filaments" class="active">Filaments</button>
     <button data-view="profiles">Profiles</button>
-    <button data-view="calibrate">Calibrate</button>
     <button data-view="spools">Spools</button>
+    <button data-view="calibrate">Calibrate</button>
     <button data-view="printers">Printers</button>
-    <button data-view="backup">Orca &amp; backup</button>
     <button data-view="friends">Friends</button>
-    <button data-view="ai">AI <span id="ai-dot" class="dot"></span></button>
+    <button data-view="settings" title="Orca, backups, AI, phone">Settings <span id="ai-dot" class="dot" title="AI helper"></span></button>
   </nav>
 </header>
 
 <main>
   <div id="alerts" hidden></div>
+
   <section id="view-filaments" class="view active">
     <div class="bar">
-      <h1>Filament log</h1>
+      <div class="heading"><h1>Filaments</h1><p>Every filament you own or have tried.</p></div>
       <input id="fil-search" type="search" placeholder="Search brand, name, colour…">
-      <button id="import-json" title="Import OrcaSlicer filament presets (.json or a .zip of them)">Import .json</button>
       <button id="import-link" title="Read a QR swatch with your webcam or a photo, or paste its link">Scan swatch</button>
+      <button id="import-json" title="Import OrcaSlicer filament presets (.json or a .zip of them)">Import</button>
       <input type="file" id="import-json-file" accept=".json,.zip,application/json" multiple hidden>
-      <button class="primary" id="add-filament">+ Add filament</button>
+      <button class="primary" id="add-filament">Add filament</button>
     </div>
     <div id="filament-list" class="cards"></div>
   </section>
@@ -38,57 +49,59 @@
   <section id="view-profiles" class="view">
     <div class="split">
       <aside>
-        <div class="bar"><h1>Profiles</h1></div>
-        <a class="btn primary" id="bundle-btn" href="/api/export-bundle" style="width:100%;text-align:center;margin-bottom:6px">Download bundle for Orca</a>
-        <p class="small muted" style="margin:0 0 12px">All profiles in one file. In Orca: File → Import → Import Configs.</p>
+        <div class="bar"><div class="heading"><h1>Profiles</h1><p>Print settings, one per filament and printer.</p></div></div>
+        <a class="btn block" id="bundle-btn" href="/api/export-bundle" title="All profiles in one file. In Orca: File → Import → Import Configs.">Download bundle for Orca</a>
         <div id="profile-list" class="list"></div>
       </aside>
-      <div id="profile-detail" class="detail"><p class="muted">Choose a profile, or make one from a filament in the Filaments tab.</p></div>
+      <div id="profile-detail" class="detail"><div class="empty-state"><b>Choose a profile</b>or make one from a filament on the Filaments page.</div></div>
     </div>
-  </section>
-
-  <section id="view-calibrate" class="view">
-    <div class="bar">
-      <h1>Calibrate</h1>
-      <select id="cal-profile" style="max-width:420px"></select>
-    </div>
-    <div id="cal-body"></div>
   </section>
 
   <section id="view-spools" class="view">
     <div class="bar">
-      <h1>Spools</h1>
-      <label class="small" style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="spool-all"> Show empty</label>
-      <button id="count-gcode">Count a G-code file</button>
+      <div class="heading"><h1>Spools</h1><p>What's left on each spool, and what each print used.</p></div>
+      <label class="toggle"><input type="checkbox" id="spool-all"> Show empty</label>
+      <button id="count-gcode" title="Count the filament a G-code file uses">Count a G-code</button>
       <input type="file" id="count-gcode-file" accept=".gcode,.gco,.g,.bgcode" hidden>
-      <button class="primary" id="add-spool">+ Add spool</button>
+      <button class="primary" id="add-spool">Add spool</button>
     </div>
     <div id="spools-body"></div>
   </section>
 
-  <section id="view-friends" class="view">
-    <div class="bar"><h1>Friends</h1></div>
-    <div id="friends-body"></div>
+  <section id="view-calibrate" class="view">
+    <div class="bar">
+      <div class="heading"><h1>Calibrate</h1><p>Step-by-step tests that make a profile yours.</p></div>
+      <select id="cal-profile" class="grow-select"></select>
+    </div>
+    <div id="cal-body"></div>
   </section>
 
   <section id="view-printers" class="view">
     <div class="bar">
-      <h1>Printers</h1>
-      <button id="phone-btn" title="Scan swatches with your phone and send them here">📱 Phone</button>
-      <button id="plugin-btn" title="Load filaments into Orca's slots from here, without restarting Orca">Orca plugin</button>
+      <div class="heading"><h1>Printers</h1><p>Your printers, and what's loaded in each toolhead.</p></div>
+      <button id="add-printer">Add printer</button>
       <button id="link-orca-printer" class="primary">Link from Orca</button>
-      <button id="add-printer">+ Add printer</button>
     </div>
     <div id="printer-list" class="cards wide"></div>
   </section>
 
-  <section id="view-backup" class="view">
-    <div class="bar"><h1>Orca &amp; backup</h1></div>
-    <div id="backup-body"></div>
+  <section id="view-friends" class="view">
+    <div class="bar"><div class="heading"><h1>Friends</h1><p>Share filament profiles with people you trust.</p></div></div>
+    <div id="friends-body"></div>
   </section>
-  <section id="view-ai" class="view">
-    <div class="bar"><h1>AI helper</h1></div>
-    <div id="ai-body"></div>
+
+  <section id="view-settings" class="view">
+    <div class="bar">
+      <div class="heading"><h1>Settings</h1><p>Orca, backups, the AI helper and your phone.</p></div>
+    </div>
+    <div class="seg" role="tablist" id="settings-tabs">
+      <button type="button" data-stab="backup" class="active">Orca &amp; backup</button>
+      <button type="button" data-stab="connect">Phone &amp; plugin</button>
+      <button type="button" data-stab="ai">AI helper</button>
+    </div>
+    <div class="stab" data-stab-pane="backup" id="backup-body"></div>
+    <div class="stab" data-stab-pane="connect" id="connect-body" hidden></div>
+    <div class="stab" data-stab-pane="ai" id="ai-body" hidden></div>
   </section>
 </main>
 

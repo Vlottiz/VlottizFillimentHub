@@ -324,7 +324,7 @@ BUNDLE_EXT = ".orca_filament"
 def bundle_id(name: str) -> str:
     """Stable id, so importing a newer bundle replaces the old one."""
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    return slug or "filament-forge"
+    return slug or "orbit"
 
 
 def make_bundle(presets: list[dict], name: str, author: str = "", description: str = "") -> bytes:
@@ -341,7 +341,7 @@ def make_bundle(presets: list[dict], name: str, author: str = "", description: s
         "id": bundle_id(name),
         "name": name,
         "version": time.strftime("%Y.%m.%d.%H%M", time.localtime(now)),
-        "description": description or f"{name} filament presets from Filament Forge",
+        "description": description or f"{name} filament presets from Orbit",
         "author": author,
         "updated_time": now,
         "print_presets": [],
@@ -380,7 +380,7 @@ def write_local_bundle(presets: list[dict], name: str, account_dir: Path) -> tup
         if fname not in files:
             files.append(fname)
     meta.update({"id": bid, "name": name, "version": time.strftime("%Y.%m.%d.%H%M", time.localtime(now)),
-                 "description": meta.get("description") or f"{name} filament presets from Filament Forge",
+                 "description": meta.get("description") or f"{name} filament presets from Orbit",
                  "author": meta.get("author", ""), "imported_time": meta.get("imported_time", now),
                  "updated_time": now, "print_presets": meta.get("print_presets", []),
                  "filament_presets": files, "printer_presets": meta.get("printer_presets", [])})
@@ -426,7 +426,7 @@ def read_sources_tag(notes: str, settings: dict) -> dict:
 def notes_for(settings: dict, sources: dict, calibrations: list[dict] | None = None,
               walls_line: str | None = None) -> str:
     """Readable notes for Orca's Notes tab, ending with the machine-readable tag."""
-    lines = ["Made with Filament Forge."]
+    lines = ["Made with Orbit."]
     if walls_line:
         lines.append(walls_line)
     cal = [k for k in QR_FIELDS_V1 if sources.get(k) == "calibrated" and k in settings]
@@ -520,9 +520,11 @@ def orca_running() -> bool:
 
 # ------------------------------------------------- the usage hook in process presets
 def is_hook_line(line: str) -> bool:
-    """A Filament Forge usage hook, wherever the app was when it was added."""
+    """An Orbit usage hook, wherever the app was when it was added."""
     low = str(line).lower()
-    return "--report" in low and ("filamentforge" in low.replace(" ", "") or "run.py" in low)
+    flat = low.replace(" ", "")
+    # Orbit.exe now; FilamentForge.exe before the rename (replaced with the new line)
+    return "--report" in low and ("filamentforge" in flat or "orbit" in flat or "run.py" in low)
 
 
 def process_presets(root: Path | None = None) -> list[Path]:

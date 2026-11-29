@@ -1,4 +1,4 @@
-"""Runs a local Ollama server for as long as Filament Forge is running.
+"""Runs a local Ollama server for as long as Orbit is running.
 
 Three modes:
     bundled   Download Ollama's portable build into data/ollama and run it as a

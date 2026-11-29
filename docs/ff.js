@@ -1,4 +1,4 @@
-/* Filament Forge QR link decoder. Rebuilds the OrcaSlicer filament preset from
+/* Orbit QR link decoder. Rebuilds the OrcaSlicer filament preset from
  * the data packed into the link (see forge/swatch.py). Works in the browser
  * (window.FF) and in Node (module.exports) so tests can check it matches the app. */
 (function (root) {
@@ -26,7 +26,7 @@
       if (parts[3]) settings.default_filament_colour = "#" + parts[3];
       return { short: true, name: parts[1], group: "", inherits: "", printer: "", settings, sources: "" };
     }
-    if (parts[0] !== "1") throw new Error("This isn't a Filament Forge swatch link (or it's from a newer version).");
+    if (parts[0] !== "1") throw new Error("This isn't an Orbit swatch link (or it's from a newer version).");
     if (parts.length !== 5 + FIELDS.length + 1) throw new Error("This link is incomplete. Try scanning again.");
     const [, name, group, inherits, printer] = parts;
     const settings = {};
@@ -35,7 +35,7 @@
   }
 
   function notes(d) {
-    const lines = ["Made with Filament Forge."];
+    const lines = ["Made with Orbit."];
     const pick = (code) => FIELDS.filter((k, i) => d.sources[i] === code && k in d.settings);
     const cal = pick("c");
     if (cal.length) lines.push("Calibrated: " + cal.map((k) => `${k} ${d.settings[k]}`).join(", "));
@@ -67,7 +67,7 @@
   }
 
   function bundleId(name) {
-    return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "filament-forge";
+    return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "orbit";
   }
 
   // --- tiny zip writer (stored, no compression) for the .orca_filament bundle
@@ -102,13 +102,13 @@
   /* Same manifest as forge/orca.py make_bundle(). */
   function bundleFiles(d) {
     const enc = new TextEncoder();
-    const group = (d.group || "").trim() || "Filament Forge";
+    const group = (d.group || "").trim() || "Orbit";
     const preset = buildPreset(d, true);
     const fname = safeFilename(preset.name) + ".json";
     const now = new Date(), pad = (n) => String(n).padStart(2, "0");
     const manifest = { id: bundleId(group), name: group,
       version: `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())}.${pad(now.getHours())}${pad(now.getMinutes())}`,
-      description: `${group} filament presets from Filament Forge`, author: "",
+      description: `${group} filament presets from Orbit`, author: "",
       updated_time: Math.floor(now.getTime() / 1000), print_presets: [], filament_presets: [fname], printer_presets: [] };
     return { group, files: [
       { name: "bundle_structure.json", data: enc.encode(JSON.stringify(manifest, null, 4)) },

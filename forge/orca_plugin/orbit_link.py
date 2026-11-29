@@ -2,23 +2,23 @@
 # requires-python = ">=3.12"
 #
 # [tool.orcaslicer.plugin]
-# name = "Filament Forge Link"
-# description = "Loads filaments into Orca's filament slots when you pick a toolhead in Filament Forge, without restarting Orca."
+# name = "Orbit Link"
+# description = "Loads filaments into Orca's filament slots when you pick a toolhead in Orbit, without restarting Orca."
 # author = "VlottizFF"
 # version = "0.2.0"
 # ///
-"""Filament Forge Link (OrcaSlicer 2.5.2 or newer).
+"""Orbit Link (OrcaSlicer 2.5.2 or newer).
 
 Orca doesn't start plugins by itself: start this one once each time you open Orca
-(Plugins dialog -> Filament Forge Link -> Run, or from Speed Dial). It keeps running in the
-background and every two seconds asks Filament Forge (on this computer, port 8765) whether
-there's a filament to load. Filaments you picked in Filament Forge while it wasn't running
+(Plugins dialog -> Orbit Link -> Run, or from Speed Dial). It keeps running in the
+background and every two seconds asks Orbit (on this computer, port 8765) whether
+there's a filament to load. Filaments you picked in Orbit while it wasn't running
 are loaded as soon as it starts. For each one it:
 
-  1. reloads Filament Forge's local preset bundle if the filament is new to Orca
+  1. reloads Orbit's local preset bundle if the filament is new to Orca
      (orca.host.preset.bundles.reload_local), so no restart is needed,
   2. selects it for the slot (orca.host.preset.filament.begin_update(slot, name)),
-  3. tells Filament Forge it worked (or why not).
+  3. tells Orbit it worked (or why not).
 
 When Orca loads the plugin it asks once whether it may connect to http://127.0.0.1 (this
 computer only): allow it.
@@ -68,9 +68,9 @@ def load(cmd):
     return pick
 
 
-class FilamentForgeLink(orca.script.ScriptPluginCapabilityBase):
+class OrbitLink(orca.script.ScriptPluginCapabilityBase):
     def get_name(self):
-        return "Filament Forge Link"
+        return "Orbit Link"
 
     async def execute(self):
         done = []
@@ -85,16 +85,16 @@ class FilamentForgeLink(orca.script.ScriptPluginCapabilityBase):
                     except Exception as e:  # noqa: BLE001
                         done.append({"id": cmd["id"], "ok": False, "error": str(e)})
                 if reply.get("stop"):
-                    return orca.ExecutionResult.success("Filament Forge Link stopped.")
+                    return orca.ExecutionResult.success("Orbit Link stopped.")
             except Exception:  # noqa: BLE001 - app closed, or the network permission isn't granted yet
                 pass
             await asyncio.sleep(POLL_SECONDS)
 
 
 @orca.plugin
-class FilamentForgeLinkPlugin(orca.base):
+class OrbitLinkPlugin(orca.base):
     def register_capabilities(self):
         # Asked once, when Orca loads the plugin. Without it, Orca blocks the first connection from
         # the running script and only asks afterwards.
         orca.request_permissions(network=[APP])
-        orca.register_capability(FilamentForgeLink)
+        orca.register_capability(OrbitLink)

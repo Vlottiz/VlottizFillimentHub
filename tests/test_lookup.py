@@ -132,6 +132,14 @@ def test_lookup_endpoint_and_apply(client):
     assert prof["sources"]["pressure_advance"] == "manual"
     assert client.post(f"/api/profiles/{p['id']}/lookup/apply",
                        json={"values": {"pressure_advance": 5}}).status_code == 400
+    # a calibrated value is kept unless you choose to replace it
+    client.post(f"/api/profiles/{p['id']}/calibrations",
+                data={"test": "pressure_advance", "inputs": '{"method": "pattern", "pa": "0.042"}', "apply": "true"})
+    kept = client.post(f"/api/profiles/{p['id']}/lookup/apply", json={"values": {"pressure_advance": 0.035}}).json()
+    assert kept["changed"] == [] and kept["settings"]["pressure_advance"] == 0.042
+    replaced = client.post(f"/api/profiles/{p['id']}/lookup/apply",
+                           json={"values": {"pressure_advance": 0.035}, "replace_mine": ["pressure_advance"]}).json()
+    assert replaced["changed"] == ["pressure_advance"] and replaced["settings"]["pressure_advance"] == 0.035
     # rebuild keeps looked-up values
     client.post(f"/api/profiles/{p['id']}/rebuild")
     assert client.get(f"/api/profiles/{p['id']}").json()["sources"]["nozzle_temperature"] == "community:90"

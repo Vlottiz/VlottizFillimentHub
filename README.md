@@ -1,4 +1,4 @@
-# Filament Forge
+# Orbit
 
 A small local app for building, calibrating and keeping track of OrcaSlicer filament profiles. It's tuned for the Snapmaker U1 but works with any Klipper printer.
 
@@ -13,10 +13,16 @@ A small local app for building, calibrating and keeping track of OrcaSlicer fila
 
 Everything runs on your computer. Nothing is uploaded anywhere, including the AI.
 
+**Orbit used to be called Filament Forge.** Nothing is lost in the change:
+- **Your data:** the first time Orbit starts, it renames your old `FilamentForge` data folder to `Orbit`.
+- **The Orca hook:** the post-processing line in your process presets is updated to point at `Orbit.exe`.
+- **Friend and swatch links:** links you already made keep working.
+- **The Orca plugin:** remove the old **Filament Forge Link** in Orca's Plugins window, then install **Orbit Link** (Settings → Phone & plugin).
+
 ## Run it
 
 ### Windows: the .exe (easiest)
-Download **FilamentForge.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Windows exe → Artifacts**) and double-click it. A small window opens with the app's address and your browser opens the app. **Keep that window open while you use it; closing it quits the app and stops the AI.**
+Download **Orbit.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Windows exe → Artifacts**) and double-click it. A small window opens with the app's address and your browser opens the app. **Keep that window open while you use it; closing it quits the app and stops the AI.**
 
 Windows may warn the first time ("Windows protected your PC") because the exe isn't signed: click **More info → Run anyway**.
 
@@ -34,19 +40,19 @@ Everything you make (filament log, profiles, history, photos, backups) **and the
 
 | OS | Folder |
 |---|---|
-| Windows | `%LOCALAPPDATA%\FilamentForge` |
-| macOS | `~/Library/Application Support/FilamentForge` |
-| Linux | `~/.local/share/filament-forge` |
+| Windows | `%LOCALAPPDATA%\Orbit` |
+| macOS | `~/Library/Application Support/Orbit` |
+| Linux | `~/.local/share/orbit` |
 
 So updating never loses anything or re-downloads the AI. If you used an older version that kept a `data` folder inside the app folder, it's moved there automatically the first time you start the new version. (Set `FORGE_DATA_DIR` to use a different folder.)
 
 ## Updating
 
-- **.exe:** download the new `FilamentForge.exe` and replace the old one.
+- **.exe:** download the new `Orbit.exe` and replace the old one.
 - **Source:** download the new ZIP and unzip it over the old folder (or `git pull`), then run `start.bat` / `start.sh` as usual; new packages install automatically.
 
 ### Making a release (for the repo owner)
-Every push to `main` builds the exe (Actions tab). To publish it on the Releases page, create a tag: on GitHub, **Releases → Draft a new release → Choose a tag → type e.g. `v1.0.0` → Create new tag → Publish**. The workflow attaches `FilamentForge.exe` to that release.
+Every push to `main` builds the exe (Actions tab). To publish it on the Releases page, create a tag: on GitHub, **Releases → Draft a new release → Choose a tag → type e.g. `v1.0.0` → Create new tag → Publish**. The workflow attaches `Orbit.exe` to that release.
 
 ## Typical workflow
 
@@ -111,11 +117,11 @@ at least **1.5 mm**, so phones can read it off a 0.4 mm nozzle print; the plate 
 
 The filament's name is printed under the code (you can change the text in the dialog, or leave it blank).
 
-**Swatch check:** however you scan a swatch, the app walks you through three steps: **(1) In Filament Forge?** (adds it if missing; if the app's copy has changed since the swatch was printed, it lists the differences and lets you use the swatch's values or keep the app's), **(2) In OrcaSlicer?** (installs or updates it), and **(3) Which toolhead is it loaded in?** (or just adding it). The app remembers what's in each toolhead: see the Printers page (with **unload**) and the badge on the profile. Orca itself still needs you to pick the filament for that slot on the Prepare tab.
+**Swatch check:** however you scan a swatch, the app walks you through three steps: **(1) In Orbit?** (adds it if missing; if the app's copy has changed since the swatch was printed, it lists the differences and lets you use the swatch's values or keep the app's), **(2) In OrcaSlicer?** (installs or updates it), and **(3) Which toolhead is it loaded in?** (or just adding it). The app remembers what's in each toolhead: see the Printers page (with **unload**) and the badge on the profile. Orca itself still needs you to pick the filament for that slot on the Prepare tab.
 
 **Getting a swatch into the app:**
 - **Scan swatch** (Filaments page): hold the swatch up to your PC's webcam, or upload a photo of it. The app reads the code and imports the profile.
-- On the scan page (phone or PC): **Add to Filament Forge on this computer** opens the app and imports it, if the app is running on that computer. On a phone, **Save or send** the .json or bundle instead.
+- On the scan page (phone or PC): **Add to Orbit on this computer** opens the app and imports it, if the app is running on that computer. On a phone, **Save or send** the .json or bundle instead.
 - Or paste the link your phone shows into **Scan swatch → Paste a swatch link**.
 
 **Scanning shows nothing?** Reprint it: older swatches had squares under 1 mm. Print the code in a *different, darker, matte* filament than the plate (same filament = invisible code); silk and other shiny filaments reflect light and are hard to read, so use a matte plate for silk. Check that GitHub Pages is turned on (below), and try scanning in good light from about 15–20 cm. Without the scan page, you can still get the profile: copy the link your phone shows, and in the app use **Filaments → Paste swatch link**.
@@ -169,7 +175,7 @@ Open the **AI** tab and click **Download & start**. The app:
 1. Detects your graphics card (NVIDIA, AMD, or none).
 2. Downloads Ollama's portable build (~1.6 GB, plus an AMD add-on if needed) into `data/ollama`, checking its checksum.
 3. Downloads the AI model (default `qwen2.5vl:7b`, ~6 GB, which reads text and photos).
-4. Runs it in the background **only while Filament Forge is open**. Closing the app stops it. On Windows it's tied to the app's process, so even closing the window or a crash kills it. Elsewhere, a leftover from a crash is cleaned up on the next launch.
+4. Runs it in the background **only while Orbit is open**. Closing the app stops it. On Windows it's tied to the app's process, so even closing the window or a crash kills it. Elsewhere, a leftover from a crash is cleaned up on the next launch.
 
 After the first setup it starts automatically with the app in a few seconds. Then use **Fill in with AI** at the top of the Add filament form.
 
@@ -209,7 +215,7 @@ changing a slot in Orca also updates it here.
   over any change). The app says so: pick it on Orca's Prepare tab, close Orca and save again, or start the plugin.
 
 **New filament in Orca:** when you put a filament in an Orca slot that the app doesn't have, a banner asks
-*"New filament detected on U1 T2: Panchroma PLA. Would you like to make Panchroma PLA in Filament Forge?"*
+*"New filament detected on U1 T2: Panchroma PLA. Would you like to make Panchroma PLA in Orbit?"*
 
 - **Yes** opens a form filled in from Orca's preset (brand, name, material, colour). Save it and it goes into your
   **Filaments** log. It can also become a profile with Orca's settings, and it's set as what's in that toolhead.
@@ -236,7 +242,7 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
   the app works out the empty weight (reading minus the 1 kg of filament). Or, on an opened spool, weigh it before and
   after printing: the app shows what the scale says you used next to what Orca counted, and corrects what's left.
 - **Count prints from Orca**: the Spools page shows a line to paste into Orca's process settings, under
-  **Others → Post-processing Scripts**. After every slice you export or send, Orca runs it. Filament Forge reads the
+  **Others → Post-processing Scripts**. After every slice you export or send, Orca runs it. Orbit reads the
   grams each slot uses from the G-code and takes them off the spool loaded in that toolhead. It never changes the
   G-code. If the app is closed, the print is counted when it next starts.
   - **Keep it in all my Orca process presets** (on by default) adds that line to every process preset of yours,
@@ -290,37 +296,37 @@ yourself before saving. Height tests (retraction, max flow, PA tower) still need
 
 Scan swatches with your phone and send them to the PC:
 
-1. **Printers → 📱 Phone → Let my phone connect.** (Windows may ask about the network the first time: allow it on
+1. **Settings → Phone & plugin → Phone → Set up → Let my phone connect.** (Windows may ask about the network the first time: allow it on
    **private** networks.) A pairing QR code appears.
 2. Scan it once with your phone's camera. The swatch page remembers your PC.
 3. From then on, scanning a swatch with your phone shows two buttons:
    - **Already a profile? Load it into a toolhead.** Pick the toolhead (T1–T4) and the spool (or **+ new spool**),
      tap **Load in T2**, and it's done. Nothing to confirm on the PC: the toolhead and spool are set straight
      away, and Orca's filament slot changes too if the Orca plugin is running.
-   - **New filament? Send it to my PC to add.** Pick the toolhead and send. A banner appears in Filament Forge on
+   - **New filament? Send it to my PC to add.** Pick the toolhead and send. A banner appears in Orbit on
      the PC: **Review** opens the swatch check (add it, install into Orca), with your phone's toolhead
      highlighted. Click it to confirm.
 
    You can also take a photo of a swatch on the phone page. Scanning a swatch on the PC (**Scan swatch**) has the
    same **Already a profile?** shortcut, which skips straight to picking the toolhead.
 
-Your phone and PC must be on the same Wi-Fi with Filament Forge open. Only the phone page is reachable from the
+Your phone and PC must be on the same Wi-Fi with Orbit open. Only the phone page is reachable from the
 network (port 8766), and only with your pairing code; **Unpair all phones** makes a new code.
 
 **Phone says "Webpage not available" / `ERR_ADDRESS_UNREACHABLE`:** the phone can't find the PC at that address.
-- **Wrong address:** a PC with a VPN, WSL, Hyper-V or VirtualBox has several addresses. In **Printers → 📱 Phone**, pick
+- **Wrong address:** a PC with a VPN, WSL, Hyper-V or VirtualBox has several addresses. In **Settings → Phone & plugin → Phone**, pick
   the one that starts like your phone's Wi-Fi address (e.g. both `192.168.50.x`), then scan the new pairing code.
 - **Different network:** the phone must be on the same Wi-Fi, not mobile data or a guest network. Turn off "AP/client
   isolation" on mesh routers.
-- **Firewall:** in Windows Security → Firewall → *Allow an app through firewall*, tick **Private** for FilamentForge,
+- **Firewall:** in Windows Security → Firewall → *Allow an app through firewall*, tick **Private** for Orbit,
   and make sure your Wi-Fi is a Private network in Windows.
 
 ## Orca plugin: load filaments into Orca's slots, no restart
 
-Needs **OrcaSlicer 2.5.2 or newer**. **Printers → Orca plugin → Download the plugin**, install it from Orca's
+Needs **OrcaSlicer 2.5.2 or newer**. **Settings → Phone & plugin → Orca plugin → Download the plugin**, install it from Orca's
 **Plugins** dialog, and allow it to connect to `http://127.0.0.1` when Orca asks. **Orca doesn't start plugins by
-itself** ("Activated" only means loaded): each time you open Orca, expand **Filament Forge Link** in the Plugins
-dialog and click **Run** (or run it from Speed Dial). Filaments picked while it wasn't running are loaded when it starts. While it runs, choosing a toolhead in Filament Forge (after scanning a swatch,
+itself** ("Activated" only means loaded): each time you open Orca, expand **Orbit Link** in the Plugins
+dialog and click **Run** (or run it from Speed Dial). Filaments picked while it wasn't running are loaded when it starts. While it runs, choosing a toolhead in Orbit (after scanning a swatch,
 or from your phone) also selects that filament in the same Orca filament slot. A filament Orca doesn't have yet is
 written into your VlottizFF bundle and reloaded live. The other direction (slot changes in Orca showing here)
 works without the plugin: **Printers → Link from Orca**.
@@ -331,7 +337,7 @@ works without the plugin: **Printers → Link from Orca**.
 
 1. Turn **File sharing on** (you share as your username, set when you first open the app).
 2. **Make a friend link** and send it to one friend. When they open it (or paste it on their Friends page) with
-   Filament Forge running, you're linked for good.
+   Orbit running, you're linked for good.
 3. On any profile, **Share with a friend**. It arrives in their **Shared with you** list (and a banner) as
    **"<your username>'s <filament>"**, e.g. "Vlottiz's Giantarm PLA Silk Silver"; they choose **Add to my app** (and
    which of their printers it's for) or **Decline**. Settings, where each value came from (calibrated, proven, looked
@@ -350,9 +356,9 @@ own ntfy relay under **How it works / relay**. With sharing off, nothing is sent
 
 ## If it freezes or crashes
 
-- **Clicking inside Filament Forge's black window** used to pause the whole app until you pressed a key
+- **Clicking inside Orbit's black window** used to pause the whole app until you pressed a key
   (a Windows console setting called QuickEdit). The app now turns that off for its window.
-- **Crash details** go to `crash.log` in your data folder (`%LOCALAPPDATA%\FilamentForge` on Windows). That includes
+- **Crash details** go to `crash.log` in your data folder (`%LOCALAPPDATA%\Orbit` on Windows). That includes
   crashes that close the window. Send that file in with a bug report.
 
 ## Backups

@@ -2,32 +2,52 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Filament Swatch</title>
+<title>Orbit swatch</title>
 <style>
-  :root { --bg: #f6f7f9; --panel: #fff; --line: #dde1e7; --text: #1b1f24; --muted: #667085; --accent: #e8590c; --good: #2f9e44; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111317; --panel: #1a1d23; --line: #2e333d; --text: #e6e8eb; --muted: #98a2b3; --accent: #ff7a2e; } }
+  :root { --sky-0: #05060f; --sky-1: #0b0d22; --glass: rgba(255,255,255,.05); --glass-2: rgba(255,255,255,.09);
+    --line: rgba(255,255,255,.1); --line-2: rgba(255,255,255,.18); --text: #f3f1fb; --muted: #a9a6c4;
+    --accent: #ffa37a; --ink: #2a1020; --good: #6ee7b7; --bad: #ff6b81; --glow: rgba(255,140,120,.35);
+    --grad: linear-gradient(135deg, #ffc38a 0%, #ff9a7a 45%, #ff7aa2 100%); color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 560px; margin: 0 auto; padding: 20px 16px 40px; }
-  .brand { color: var(--accent); font-weight: 700; font-size: 14px; margin-bottom: 14px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
-  h1 { font-size: 21px; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; }
-  .swatch { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); flex: none; }
-  .muted { color: var(--muted); font-size: 14px; }
-  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 16px 0; }
+  html { background: var(--sky-0); }
+  body { margin: 0; min-height: 100vh; color: var(--text); -webkit-font-smoothing: antialiased;
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(90vw 60vw at 100% -10%, rgba(180,91,214,.3), transparent 60%),
+      radial-gradient(80vw 60vw at -20% 30%, rgba(90,110,255,.22), transparent 60%),
+      radial-gradient(70vw 50vw at 50% 110%, rgba(255,140,110,.18), transparent 60%),
+      linear-gradient(180deg, var(--sky-1), var(--sky-0) 70%) fixed; }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; opacity: .5; pointer-events: none; background-size: 220px 220px; background-image:
+    radial-gradient(1px 1px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 140px 80px, #dcd6ff, transparent),
+    radial-gradient(1.2px 1.2px at 90px 190px, #fff, transparent), radial-gradient(1px 1px at 200px 150px, #ffe6d6, transparent); }
+  main { max-width: 540px; margin: 0 auto; padding: 22px 16px 48px; }
+  .brand { display: flex; align-items: center; gap: 8px; color: var(--text); font: 600 18px -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif;
+    letter-spacing: -.02em; margin-bottom: 16px; }
+  .brand::before { content: ""; width: 22px; height: 22px; border-radius: 50%; flex: none;
+    background: radial-gradient(circle at 35% 30%, #ffe1b8, #ff9e7a 55%, #b45bd6); box-shadow: 0 0 14px rgba(255,150,120,.5); }
+  .card { background: var(--glass); border: 1px solid var(--line); border-radius: 24px; padding: 20px; margin: 12px 0;
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 10px 40px -12px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.06); }
+  h1 { font: 650 22px -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif; letter-spacing: -.02em; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; }
+  .swatch, .sw { width: 26px; height: 26px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); flex: none;
+    box-shadow: inset 0 -3px 6px rgba(0,0,0,.25), inset 0 2px 4px rgba(255,255,255,.35); }
+  .muted { color: var(--muted); } .small { font-size: 14px; }
+  .ok { color: var(--good); } .err, .error { color: var(--bad); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 18px 0; }
   dt { color: var(--muted); } dd { margin: 0; font-weight: 600; }
   .cal { color: var(--good); font-size: 12px; font-weight: 600; margin-left: 6px; }
-  button, a.button { display: block; box-sizing: border-box; text-align: center; text-decoration: none; width: 100%; font: inherit; font-weight: 600; padding: 13px; border-radius: 10px; border: 1px solid var(--line);
-    background: var(--panel); color: var(--text); margin-top: 10px; cursor: pointer; }
-  button.primary, a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button, a.button, .btn { display: block; width: 100%; text-align: center; text-decoration: none; font: 600 16px inherit; font-family: inherit;
+    padding: 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--glass-2); color: var(--text); margin-top: 10px; cursor: pointer; }
+  button:active, a.button:active, .btn:active { transform: scale(.98); }
+  button:disabled { opacity: .45; }
+  button.primary, a.button.primary, .btn.primary { background: var(--grad); border-color: transparent; color: var(--ink); box-shadow: 0 6px 22px -6px var(--glow); }
   .how { margin-top: 18px; font-size: 14px; color: var(--muted); }
-  .error { color: #e03131; }
+  input[type=file] { display: none; }
 </style>
 </head>
 <body>
 <main>
-  <div class="brand">Filament Forge swatch</div>
+  <div class="brand">Orbit swatch</div>
   <div class="card" id="card"><p class="muted">Loading…</p></div>
   <div class="how" id="how" hidden>
     <b>Add it to OrcaSlicer:</b> File → Import → Import Configs…, then pick the file.
@@ -50,17 +70,17 @@
     card.innerHTML = `<h1>✓ Paired with your PC</h1>
       <p>From now on, when you scan a swatch with this phone's camera, the page that opens has a <b>Send to my PC</b> button.
         You pick the toolhead on the phone, and confirm on the PC.</p>
-      <p class="muted">Your phone and PC need to be on the same Wi-Fi, with Filament Forge open and phone access on.</p>
-      <a class="button primary" href="http://${esc(pc.host)}/phone?t=${encodeURIComponent(pc.token)}">Open Filament Forge on my PC</a>`;
+      <p class="muted">Your phone and PC need to be on the same Wi-Fi, with Orbit open and phone access on.</p>
+      <a class="button primary" href="http://${esc(pc.host)}/phone?t=${encodeURIComponent(pc.token)}">Open Orbit on my PC</a>`;
     return;
   }
   if (/^#friend\*/.test(location.hash)) {
     const link = location.href;
-    card.innerHTML = `<h1>Filament Forge friend link</h1>
-      <p>Someone wants to share filament profiles with you. Open this on the computer where Filament Forge is installed, with the app
+    card.innerHTML = `<h1>Orbit friend link</h1>
+      <p>Someone wants to share filament profiles with you. Open this on the computer where Orbit is installed, with the app
         running, and tap the button. (Or copy this page's address and paste it on the app's <b>Friends</b> page.)</p>
-      <button class="primary" id="fr">Open in Filament Forge on this computer</button>
-      <p class="muted">Don't have it? Get Filament Forge from its GitHub Releases page.</p>`;
+      <button class="primary" id="fr">Open in Orbit on this computer</button>
+      <p class="muted">Don't have it? Get Orbit from its GitHub Releases page.</p>`;
     document.getElementById("fr").onclick = () => { location.href = "http://127.0.0.1:8765/#friend=" + encodeURIComponent(link); };
     return;
   }
@@ -75,13 +95,13 @@
     const b = document.getElementById("pc"); if (b) b.onclick = () => toPc(false);
     document.getElementById("load").onclick = () => {
       if (pc) return toPc(true);
-      document.getElementById("load-note").innerHTML = `<b>Pair this phone first.</b> In Filament Forge on your PC, go to
-        <b>Printers → Phone</b>, turn phone access on and scan the pairing QR with this phone. Then scan the swatch again.`;
+      document.getElementById("load-note").innerHTML = `<b>Pair this phone first.</b> In Orbit on your PC, go to
+        <b>Settings → Phone &amp; plugin → Phone</b>, turn phone access on and scan the pairing QR with this phone. Then scan the swatch again.`;
     };
   };
   let d;
   try {
-    if (!location.hash || location.hash.length < 3) throw new Error("Scan a Filament Forge QR swatch to see its filament here.");
+    if (!location.hash || location.hash.length < 3) throw new Error("Scan an Orbit QR swatch to see its filament here.");
     d = FF.decode(location.hash);
   } catch (e) {
     card.innerHTML = `<p class="error">${esc(e.message)}</p>`;
@@ -93,10 +113,10 @@
     card.innerHTML = `
       <h1><span class="swatch" style="background:${esc(d.settings.default_filament_colour || "#ccc")}"></span>${esc(d.name)}</h1>
       <div class="muted">${esc(d.settings.filament_type || "")}</div>
-      <p>This is a <b>quick-scan</b> swatch: it holds the filament's name, and its settings are in Filament Forge on the computer
+      <p>This is a <b>quick-scan</b> swatch: it holds the filament's name, and its settings are in Orbit on the computer
         that made it.</p>
       ${pcButton()}
-      <button id="app">Open in Filament Forge on this computer</button>
+      <button id="app">Open in Orbit on this computer</button>
       <p class="muted" style="margin-top:6px">Opens the app if it's running on this computer, and checks the filament is in the app,
         in Orca, and which toolhead it's loaded in. To share the settings with someone else, print a <b>full settings</b> swatch
         or send them the .json.</p>`;
@@ -122,10 +142,10 @@
       ${row("Fan", "fan_max_speed", " %")}
     </dl>
     ${pcButton()}
-    <button class="primary" id="share" hidden>Save or send…</button>
+    <button id="share" hidden>Save or send…</button>
     <button id="json">Download .json</button>
-    <button id="bundle">Download ${esc((d.group || "").trim() || "Filament Forge")} bundle (.orca_filament)</button>
-    <button id="app">Add to Filament Forge on this computer</button>
+    <button id="bundle">Download ${esc((d.group || "").trim() || "Orbit")} bundle (.orca_filament)</button>
+    <button id="app">Add to Orbit on this computer</button>
     <p class="muted" style="margin-top:6px">Opens the app if it's running on this computer and imports this filament.
       On a phone, use Save or send instead, or scan the swatch with the app's <b>Scan swatch</b> button.</p>`;
   document.getElementById("how").hidden = false;

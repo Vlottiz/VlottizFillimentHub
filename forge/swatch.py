@@ -73,7 +73,7 @@ def decode(fragment: str) -> dict:
         return {"short": True, "name": parts[1], "group": "", "inherits": "", "printer": "",
                 "settings": settings, "sources": {}}
     if not parts or parts[0] != "1":
-        raise ValueError("Not a Filament Forge QR link (or a newer version)")
+        raise ValueError("Not an Orbit QR link (or a newer version)")
     n = len(orca.QR_FIELDS_V1)
     if len(parts) != 5 + n + 1:
         raise ValueError("QR link is incomplete")
@@ -283,7 +283,7 @@ def to_3mf(parts: list[tuple[str, _Mesh]], title: str) -> bytes:
     comps = "".join(f'<component objectid="{i}"/>' for i in range(1, len(parts) + 1))
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n'
              '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
-             f'<metadata name="Title">{esc(title)}</metadata><metadata name="Application">Filament Forge</metadata>'
+             f'<metadata name="Title">{esc(title)}</metadata><metadata name="Application">Orbit</metadata>'
              f'<resources>{"".join(objs)}<object id="{comp_id}" name="{esc(title)}" type="model">'
              f'<components>{comps}</components></object></resources>'
              f'<build><item objectid="{comp_id}"/></build></model>')
@@ -306,7 +306,7 @@ def to_3mf(parts: list[tuple[str, _Mesh]], title: str) -> bytes:
 
 # ------------------------------------------------------------- reading
 def read_qr(image_bytes: bytes) -> str | None:
-    """Find a Filament Forge swatch link in a photo (or webcam frame).
+    """Find an Orbit swatch link in a photo (or webcam frame).
 
     Tries the photo as-is, then with boosted contrast, then inverted (the
     hollow style can read light-on-dark in some lighting), at a couple of sizes.

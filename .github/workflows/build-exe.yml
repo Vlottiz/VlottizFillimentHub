@@ -1,4 +1,4 @@
-# Builds FilamentForge.exe on Windows.
+# Builds Orbit.exe on Windows.
 # - Every push to main (and every pull request): the exe is attached to the workflow run
 #   (Actions tab → run → Artifacts).
 # - Push a tag like v1.2.0: also publishes a GitHub Release with the exe to download.
@@ -34,13 +34,13 @@ jobs:
         run: python -m pytest -q
 
       - name: Build exe
-        run: pyinstaller --noconfirm packaging/FilamentForge.spec
+        run: pyinstaller --noconfirm packaging/Orbit.spec
 
       - name: Smoke test the exe
         shell: pwsh
         run: |
           $env:FORGE_DATA_DIR = "$env:RUNNER_TEMP\ff-data"
-          $p = Start-Process -FilePath dist\FilamentForge.exe -ArgumentList "--no-browser" -PassThru
+          $p = Start-Process -FilePath dist\Orbit.exe -ArgumentList "--no-browser" -PassThru
           Start-Sleep -Seconds 15
           $meta = Invoke-RestMethod http://127.0.0.1:8765/api/meta
           Write-Host "data dir: $($meta.data_dir)"
@@ -49,12 +49,12 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FilamentForge-windows
-          path: dist/FilamentForge.exe
+          name: Orbit-windows
+          path: dist/Orbit.exe
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/FilamentForge.exe
+          files: dist/Orbit.exe
           generate_release_notes: true

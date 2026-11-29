@@ -483,7 +483,7 @@ def test_calibration_survives_export_import_round_trip(client):
     client.post(f"/api/profiles/{pid}/confirm", json={"keys": ["fan_max_speed"]})
     preset = client.get(f"/api/profiles/{pid}/preview").json()
     notes = preset["filament_notes"][0]
-    assert notes.startswith("Made with Filament Forge.") and "[ff1:" in notes and "Calibrated:" in notes
+    assert notes.startswith("Made with Orbit.") and "[ff1:" in notes and "Calibrated:" in notes
 
     # import into an empty app (e.g. another computer): sources come back
     client.delete(f"/api/profiles/{pid}")

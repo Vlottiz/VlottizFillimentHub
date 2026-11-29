@@ -69,11 +69,11 @@ def test_plugin_round_trip(client):
 
 def test_plugin_file_is_valid_python_with_orca_header():
     from forge import app as app_mod
-    src = (app_mod.ROOT / "orca_plugin" / "filament_forge_link.py").read_text()
+    src = (app_mod.ROOT / "orca_plugin" / "orbit_link.py").read_text()
     tree = ast.parse(src)
     classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
-    assert {"FilamentForgeLink", "FilamentForgeLinkPlugin"} <= classes
-    assert src.startswith("# /// script") and 'name = "Filament Forge Link"' in src
+    assert {"OrbitLink", "OrbitLinkPlugin"} <= classes
+    assert src.startswith("# /// script") and 'name = "Orbit Link"' in src
     # asks for its network permission while Orca loads it (on Orca's main thread, so Orca can prompt),
     # before registering, as Orca 2.5.2's request_permissions requires
     reg = src.index("def register_capabilities")

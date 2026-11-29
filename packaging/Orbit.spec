@@ -1,5 +1,5 @@
-# PyInstaller recipe: builds a single FilamentForge(.exe).
-#   pyinstaller packaging/FilamentForge.spec
+# PyInstaller recipe: builds a single Orbit(.exe).
+#   pyinstaller packaging/Orbit.spec
 # Your data is NOT inside the exe; it lives in the per-user folder (see forge/paths.py),
 # so replacing the exe with a newer one keeps everything, including the AI.
 from pathlib import Path
@@ -29,7 +29,7 @@ exe = EXE(  # noqa: F821
     a.scripts,
     a.binaries,
     a.datas,
-    name="FilamentForge",
+    name="Orbit",
     console=True,   # the window shows the address; closing it quits the app (and stops the AI)
     upx=False,
 )

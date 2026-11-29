@@ -1,5 +1,5 @@
 "use strict";
-/* Filament Forge front end: plain JS, no build step. */
+/* Orbit front end: plain JS, no build step. */
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -61,14 +61,51 @@ function openDialog(html, onSubmit) {
 }
 
 /* ---------- navigation ---------- */
+const SETTINGS_TABS = { backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI() };
+
 function show(view) {
+  if (SETTINGS_TABS[view]) { state.settingsTab = view; view = "settings"; }  // old names: "backup", "ai"
+  if (!$("#view-" + view)) view = "filaments";
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
-  ({ filaments: renderFilaments, profiles: loadProfiles, calibrate: renderCalibrate,
-    printers: renderPrinters, backup: renderBackup, ai: renderAI, spools: renderSpools, friends: renderFriends })[view]?.();
+  ({ filaments: renderFilaments, profiles: loadProfiles, calibrate: renderCalibrate, printers: renderPrinters,
+    spools: renderSpools, friends: renderFriends, settings: renderSettings })[view]?.();
   try { localStorage.setItem("ff-view", view); } catch {}
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 $$("#tabs button").forEach((b) => (b.onclick = () => show(b.dataset.view)));
+$("#brand").onclick = (ev) => { ev.preventDefault(); show("filaments"); };
+
+function renderSettings() {
+  const tab = state.settingsTab || "backup";
+  $$("[data-stab]").forEach((b) => b.classList.toggle("active", b.dataset.stab === tab));
+  $$("[data-stab-pane]").forEach((x) => (x.hidden = x.dataset.stabPane !== tab));
+  SETTINGS_TABS[tab]();
+}
+$$("[data-stab]").forEach((b) => (b.onclick = () => { state.settingsTab = b.dataset.stab; renderSettings(); }));
+
+/* Settings → Phone & plugin: the two ways to reach Orbit from outside this window. */
+async function renderConnect() {
+  const [ph, plug] = await Promise.all([api("/api/settings/phone"), api("/api/orca/plugin").catch(() => ({ connected: false }))]);
+  $("#connect-body").innerHTML = `<div class="cards wide">
+    <div class="card feature">
+      <div class="title">📱 Phone</div>
+      <p class="muted">Scan swatches with your phone and load them into a toolhead from there.</p>
+      <p class="small">${ph.enabled ? (ph.running ? `<span class="ok-text">● On</span> at ${esc(ph.ip)}:${ph.port}` : `<span class="bad-text">● Couldn't start</span>`)
+        : `<span class="muted">○ Off</span>`}</p>
+      <div class="actions"><button type="button" class="primary" id="cn-phone">${ph.enabled ? "Pair a phone / settings" : "Set up"}</button></div>
+    </div>
+    <div class="card feature">
+      <div class="title">🔌 Orca plugin</div>
+      <p class="muted">Puts the filament you pick for a toolhead straight into Orca's filament slot, without restarting Orca.</p>
+      <p class="small">${plug.connected ? `<span class="ok-text">● Connected</span> (plugin ${esc(plug.version || "")})`
+        : `<span class="muted">○ Not running.</span> Start it in Orca each time: Plugins → Orbit Link → ▶`}</p>
+      <div class="actions"><button type="button" class="primary" id="cn-plugin">${plug.connected ? "Details" : "Set up"}</button></div>
+    </div>
+  </div>`;
+  $("#cn-phone").onclick = () => phoneDialog();
+  $("#cn-plugin").onclick = () => pluginDialog();
+}
 
 /* ======================= FILAMENTS ======================= */
 async function loadFilaments() { state.filaments = await api("/api/filaments"); }
@@ -315,7 +352,7 @@ async function swatchCheck(link, fromPhone = null) {
     const appBody = a.status === "missing" ? (a.can_add === false
         ? `<p>This is a quick-scan swatch, which only holds the name, and <b>${esc(sw.name.split(" @")[0])}</b> isn't in this app.
             It was made on another computer: ask for a full-settings swatch or the profile's .json.</p>`
-        : `<p>Not in Filament Forge yet.</p>
+        : `<p>Not in Orbit yet.</p>
         <div class="actions"><button type="button" class="primary" data-sc="add">Add it to the app</button></div>`)
       : a.status === "same" || st.app ? `<p>In the app${a.status === "same" && !sw.short ? ", with the same values as the swatch" : ""}.</p>`
       : `<p>In the app, but these values are different from the swatch:</p>
@@ -344,7 +381,7 @@ async function swatchCheck(link, fromPhone = null) {
         ${sw.calibrated.length ? ` · ${sw.calibrated.length} settings calibrated` : ""}</p>
       ${c.app.profile_id && !st.done && !(st.app && st.orca) ? `<div class="actions" style="margin-top:0">
         <button type="button" class="primary" data-sc="load-now">Already a profile? Load it into a toolhead</button></div>` : ""}
-      ${step(1, "In Filament Forge", st.app, !st.app, appBody)}
+      ${step(1, "In Orbit", st.app, !st.app, appBody)}
       ${step(2, "In OrcaSlicer", st.orca, st.app && !st.orca, orcaBody)}
       ${step(3, "Loaded in a toolhead", !!st.done, st.app && st.orca, thBody)}
       <div class="actions">${st.done && c.app.profile_id ? `<button type="button" class="primary" data-sc="open">Open the profile</button>` : ""}
@@ -388,7 +425,7 @@ async function followOrcaCommand(id, report) {
     if (c.state === "done") { report(`✓ Loaded in Orca: filament slot ${c.slot} is now ${c.label}. No restart needed.`); toast("Loaded in Orca"); return; }
     if (c.state === "failed") { report(`Orca couldn't load it into slot ${c.slot}: ${c.error}. Pick it on Orca's Prepare tab instead.`); return; }
   }
-  report("Orca hasn't picked it up yet. Is the Filament Forge Link plugin running in Orca? (Printers → Orca plugin)");
+  report("Orca hasn't picked it up yet. Is the Orbit Link plugin running in Orca? (Settings → Phone & plugin)");
 }
 
 /* Which spool is it? Shown after loading a filament in a toolhead. */
@@ -418,13 +455,6 @@ async function spoolPick(box, profileId, prid, n) {
 }
 
 const spoolLeft = (sp) => sp.remaining_g == null ? "? g" : `${Math.round(sp.remaining_g)} g left`;
-
-async function importSwatchLink(link) {
-  const p = await api("/api/import-swatch-link", { json: { link } });
-  toast(`Imported ${p.name}: ${p.import.new_profile ? (p.import.new_filament ? "new filament + profile" : "new profile") : "updated"}`);
-  state.current = p.id; show("profiles");
-  return p;
-}
 
 $("#import-link").onclick = () => {
   let stream = null, timer = null, busy = false;
@@ -502,7 +532,7 @@ window.addEventListener("drop", guard(async (ev) => {
 /* ======================= PROFILES ======================= */
 async function loadProfiles() {
   api("/api/settings/orca-group").then((g) => {
-    $("#bundle-btn").textContent = `Download ${g.name || "Filament Forge"} bundle for Orca`;
+    $("#bundle-btn").textContent = `Download ${g.name || "Orbit"} bundle for Orca`;
   }).catch(() => {});
   state.profiles = await api("/api/profiles");
   const el = $("#profile-list");
@@ -701,19 +731,24 @@ function wireWalls(p, el) {
 }
 
 /* Look up what others use: Orca's own profiles, and the web read by the AI. */
+/* Find settings: compare the profile with Orca's own profiles (and the web), and pick what to use. */
 async function lookupDialog(p) {
   const [ls, st] = await Promise.all([api("/api/settings/lookup"), api("/api/ai/status").catch(() => null)]);
   state.aiReady = st?.state === "ready";
-  const form = openDialog(`<h2>Look up settings for ${esc(p.name.split(" @")[0])}</h2>
-    <p class="muted">Checks OrcaSlicer's own filament profiles (offline) and, if you like, searches the web, where the AI reads each page.
-      Every suggestion shows where it came from and how sure it is. Nothing changes until you pick values and click <b>Use these</b>.</p>
-    <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="web" ${state.aiReady ? "checked" : ""}>
-      Also search the web (${esc(ls.engine)}${state.aiReady ? "" : "; needs the AI, set it up in the AI tab"})</label>
-    <div class="actions"><button type="button" class="primary" id="lk-go">Look up</button><button value="cancel" formnovalidate>Close</button></div>
+  const form = openDialog(`<h2>Find settings</h2>
+    <p class="lead">For <b>${esc(p.name.split(" @")[0])}</b>. Orbit looks at what others use for this filament and suggests values.
+      Nothing changes until you choose.</p>
+    <div class="choice-row">
+      <label class="choice"><input type="radio" name="where" value="orca" checked>
+        <span><b>Orca's profiles</b><small>Instant, works offline</small></span></label>
+      <label class="choice ${state.aiReady ? "" : "off"}"><input type="radio" name="where" value="web" ${state.aiReady ? "" : "disabled"}>
+        <span><b>Orca + the web</b><small>${state.aiReady ? `The AI reads pages (${esc(ls.engine)}), about a minute` : "Needs the AI (set it up in the AI tab)"}</small></span></label>
+    </div>
+    <div class="actions"><button type="button" class="primary" id="lk-go">Find settings</button><button value="cancel" formnovalidate>Close</button></div>
     <div id="lk-out"></div>
-    <details style="margin-top:12px"><summary class="small">Search engine</summary>
-      <p class="small muted">Without a key the app uses DuckDuckGo, which sometimes blocks apps. A free Brave Search API key
-        (search “Brave Search API”, the free plan is 2,000 searches a month) is more reliable. It's stored only on this computer.</p>
+    <details class="quiet"><summary>Web search settings</summary>
+      <p class="small muted">Without a key Orbit uses DuckDuckGo, which sometimes blocks apps. A free Brave Search API key (2,000
+        searches a month) is more reliable. It's stored only on this computer.</p>
       <div class="row"><div><label>Brave Search API key</label><input id="lk-key" type="password" placeholder="${ls.brave_key_set ? "saved (leave blank to keep)" : "optional"}"></div></div>
       <div class="actions"><button type="button" id="lk-key-save">Save key</button>${ls.brave_key_set ? `<button type="button" id="lk-key-clear">Remove key</button>` : ""}</div>
     </details>`, () => {});
@@ -727,52 +762,90 @@ async function lookupDialog(p) {
     await api("/api/settings/lookup", { method: "PUT", json: { brave_key: null } }); toast("Removed"); lookupDialog(p);
   });
   $("#lk-go", form).onclick = guard(async () => {
-    const btn = $("#lk-go", form);
-    btn.disabled = true; btn.textContent = form.elements.web.checked ? "Searching… (the AI reads each page, ~1 min)" : "Looking…";
+    const web = form.elements.where.value === "web", btn = $("#lk-go", form);
+    btn.disabled = true; btn.textContent = web ? "Searching… about a minute" : "Looking…";
     let r;
-    try { r = await api(`/api/profiles/${p.id}/lookup`, { json: { web: form.elements.web.checked } }); }
-    finally { btn.disabled = false; btn.textContent = "Look up again"; }
-    const keys = Object.keys(r.settings);
-    const confOf = (src) => { const [k, c] = String(src || "baseline").split(":");
-      return c ? Number(c) : (state.meta.source_confidence[k] ?? 40); };
-    const fmt = (v) => (v == null ? "—" : Number(v) === Math.round(v) ? String(Math.round(v)) : String(+Number(v).toFixed(3)));
-    $("#lk-out", form).innerHTML = `
-      ${r.notes.map((n) => `<p class="small" style="color:var(--warn, var(--bad))">${esc(n)}</p>`).join("")}
-      ${!keys.length ? `<p>Nothing found for <b>${esc([r.filament.brand, r.filament.name].join(" "))}</b>.
-          ${r.filament.brand ? "" : "Add the brand on the filament (Filaments page) so Orca's brand profiles can be matched."}</p>` : `
-      <table class="settings lookup">
-        <tr class="small muted"><td></td><td>Setting</td><td>Yours now</td><td>Suggested</td><td>Confidence</td></tr>
-        ${keys.map((k) => { const c = r.settings[k], locked = ["calibrated", "tested"].includes(c.current_source);
-          const better = !locked && c.confidence > confOf(c.current_source) && fmt(c.value) !== fmt(c.current);
-          return `<tr>
-          <td><input type="checkbox" data-lk="${esc(k)}" ${better ? "checked" : ""} ${locked ? "disabled title='Your own calibration is kept'" : ""}></td>
-          <td>${esc(c.label)}</td>
-          <td class="nowrap">${esc(fmt(c.current))} ${c.current_source ? srcTag(c.current_source) : ""}</td>
-          <td class="nowrap"><b>${esc(fmt(c.value))}</b></td>
-          <td><div class="bar-meter ${c.confidence < 50 ? "low" : ""}" style="width:90px;display:inline-block;vertical-align:middle"><span style="width:${c.confidence}%"></span></div>
-            <b>${c.confidence}%</b> <span class="small muted">${c.agree} of ${c.of} source${c.of > 1 ? "s" : ""} agree:
-            ${c.from.map((f) => `${esc(fmt(f.value))} <sup>${f.source + 1}</sup>`).join(", ")}</span></td></tr>`; }).join("")}
-      </table>
-      <div class="actions"><button type="button" class="primary" id="lk-apply">Use these</button></div>`}
-      ${r.sources.length ? `<h3 style="margin-top:14px">Sources</h3><ol class="small lk-sources">${r.sources.map((s) => `<li>
-          ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>` : esc(s.title)}
-          <span class="muted">· ${esc({ orca: "OrcaSlicer's own profile", maker: "the maker's site", community: "Printables/MakerWorld",
-            forum: "forum / Reddit", web: "website" }[s.kind] || s.kind)} · for ${esc(s.fits)} · weight ${s.weight}</span></li>`).join("")}</ol>
-        <p class="small muted">Weight: the maker's site 1.0, Orca's profile 0.8, Printables/MakerWorld 0.6, forums 0.5, other sites 0.4;
-          ×1.25 when it's for your printer, ×0.85 for a different printer. Confidence grows with how much weight agrees, up to 90%:
-          only your own calibration or a print reaches 100%.</p>` : ""}
-      <p class="small muted">Searched for: ${esc(r.query)}</p>`;
-    const apply = $("#lk-apply", form);
-    if (apply) apply.onclick = guard(async () => {
-      const values = {}, confidence = {};
-      $$("[data-lk]:checked", form).forEach((b) => { values[b.dataset.lk] = r.settings[b.dataset.lk].value;
-        confidence[b.dataset.lk] = r.settings[b.dataset.lk].confidence; });
-      if (!Object.keys(values).length) return toast("Tick the values you want", true);
-      const res = await api(`/api/profiles/${p.id}/lookup/apply`, { json: { values, confidence } });
-      toast(`Updated ${res.changed.length} setting${res.changed.length === 1 ? "" : "s"}. Install into Orca again to use them.`);
-      $("#dlg").close();
-      renderProfile(p.id);
+    try { r = await api(`/api/profiles/${p.id}/lookup`, { json: { web } }); }
+    finally { btn.disabled = false; btn.textContent = "Search again"; }
+    showLookup(form, p, r);
+  });
+}
+
+function showLookup(form, p, r) {
+  const confOf = (src) => { const [k, c] = String(src || "baseline").split(":");
+    return c ? Number(c) : (state.meta.source_confidence[k] ?? 40); };
+  const fmt = (v) => (v == null ? "—" : Number(v) === Math.round(v) ? String(Math.round(v)) : String(+Number(v).toFixed(3)));
+  const level = (c) => (c >= 70 ? "high" : c >= 45 ? "medium" : "low");
+  const rows = Object.entries(r.settings).map(([key, c]) => {
+    const mine = ["calibrated", "tested"].includes(c.current_source);
+    const same = fmt(c.value) === fmt(c.current);
+    const group = same ? "same" : mine ? "mine" : c.confidence > confOf(c.current_source) ? "better" : "other";
+    return { key, c, mine, group };
+  });
+  const by = (g) => rows.filter((x) => x.group === g);
+  const unit = (label) => { const m = /\(([^)]+)\)\s*$/.exec(label); return m ? m[1] : ""; };
+  const name = (label) => label.replace(/\s*\([^)]+\)\s*$/, "");
+  const row = ({ key, c, mine, group }) => `<label class="lk-row ${mine ? "mine" : ""}">
+      <input type="checkbox" data-lk="${esc(key)}" ${group === "better" ? "checked" : ""} ${mine ? "data-mine" : ""}>
+      <span class="lk-name">${esc(name(c.label))}${unit(c.label) ? ` <small>${esc(unit(c.label))}</small>` : ""}</span>
+      <span class="lk-change"><span class="now" title="Yours now">${esc(fmt(c.current))}</span><span class="arrow">→</span><b class="new">${esc(fmt(c.value))}</b></span>
+      <span class="lk-why"><span class="pill ${level(c.confidence)}">${{ high: "High", medium: "Medium", low: "Low" }[level(c.confidence)]} · ${c.confidence}%</span>
+        <small>${c.agree} of ${c.of} source${c.of > 1 ? "s" : ""} agree${c.from.length > 1 ? `: ${c.from.map((f) => `${esc(fmt(f.value))}<sup>${f.source + 1}</sup>`).join(", ")}` : ` <sup>${c.from[0]?.source + 1}</sup>`}
+        · yours is ${c.current_source ? srcTag(c.current_source) : "unset"}</small>
+        ${mine ? `<small class="warn-text">Your own ${c.current_source === "tested" ? "tested value" : "calibration"}: tick only if you want to replace it.</small>` : ""}</span>
+    </label>`;
+  const section = (title, hint, list, open = true) => list.length ? `<div class="lk-group"><div class="lk-head"><b>${title}</b>
+      <span class="small muted">${hint}</span></div>${open ? list.map(row).join("") : ""}</div>` : "";
+  const better = by("better"), same = by("same");
+  $("#lk-out", form).innerHTML = `
+    ${r.notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}
+    ${!rows.length ? `<div class="empty-state"><b>Nothing found</b> for ${esc([r.filament.brand, r.filament.name].filter(Boolean).join(" "))}.
+        ${r.filament.brand ? "" : "Add the brand on the filament so Orca's brand profiles can be matched."}</div>` : `
+    <div class="lk-summary"><b>${better.length ? `${better.length} suggested change${better.length > 1 ? "s" : ""}` : "No changes needed"}</b>
+      from ${r.sources.length} source${r.sources.length === 1 ? "" : "s"}${same.length ? `, ${same.length} already match yours` : ""}.
+      <span class="lk-select">Select <button type="button" class="link" data-sel="better">suggested</button>
+        <button type="button" class="link" data-sel="all">all</button> <button type="button" class="link" data-sel="none">none</button></span></div>
+    ${section("Suggested changes", "more trustworthy than what you have now", better)}
+    ${section("Other suggestions", "less certain than your current values", by("other"))}
+    ${section("Your calibrations", "kept unless you tick them", by("mine"))}
+    ${same.length ? `<p class="small muted">Already the same as yours: ${same.map((x) => esc(name(x.c.label))).join(", ")}.</p>` : ""}
+    <div class="sticky-actions"><button type="button" class="primary" id="lk-apply"></button>
+      <span class="small muted">Then install it into Orca again to use the new values.</span></div>`}
+    ${r.sources.length ? `<details class="quiet"><summary>Where these came from (${r.sources.length})</summary>
+      <ol class="small lk-sources">${r.sources.map((s) => `<li>
+        ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>` : esc(s.title)}
+        <span class="muted">· ${esc({ orca: "OrcaSlicer's own profile", maker: "the maker's site", community: "Printables/MakerWorld",
+          forum: "forum / Reddit", web: "website" }[s.kind] || s.kind)} · for ${esc(s.fits)}</span></li>`).join("")}</ol>
+      <p class="small muted"><b>How sure is it?</b> Each source counts by how trustworthy it is (the maker's own site most, then
+        Orca's profiles, Printables/MakerWorld, forums, other sites), a bit more when it's for your printer. The more of that weight
+        agrees, the higher the confidence, up to 90%. Only your own calibration or a real print reaches 100%.</p>
+      <p class="small muted">Searched for: ${esc(r.query)}</p></details>` : ""}`;
+  const apply = $("#lk-apply", form);
+  if (!apply) return;
+  const count = () => {
+    const n = $$("[data-lk]:checked", form).length;
+    apply.textContent = n ? `Use ${n} selected` : "Select values to use";
+    apply.disabled = !n;
+  };
+  $$("[data-lk]", form).forEach((b) => (b.onchange = count));
+  $$("[data-sel]", form).forEach((b) => (b.onclick = () => {
+    $$("[data-lk]", form).forEach((x) => { x.checked = b.dataset.sel === "all" ? !x.hasAttribute("data-mine")
+      : b.dataset.sel === "better" ? rows.find((y) => y.key === x.dataset.lk).group === "better" : false; });
+    count();
+  }));
+  count();
+  apply.onclick = guard(async () => {
+    const values = {}, confidence = {}, replace_mine = [];
+    $$("[data-lk]:checked", form).forEach((b) => {
+      const k = b.dataset.lk;
+      values[k] = r.settings[k].value; confidence[k] = r.settings[k].confidence;
+      if (b.hasAttribute("data-mine")) replace_mine.push(k);
     });
+    if (replace_mine.length && !confirm(`Replace your own ${replace_mine.length > 1 ? "calibrations" : "calibration"} with the looked-up value? (The old one stays in the profile's history.)`)) return;
+    const res = await api(`/api/profiles/${p.id}/lookup/apply`, { json: { values, confidence, replace_mine } });
+    toast(`Updated ${res.changed.length} setting${res.changed.length === 1 ? "" : "s"}. Install into Orca again to use them.`);
+    $("#dlg").close();
+    renderProfile(p.id);
   });
 }
 
@@ -885,72 +958,98 @@ const renderProfile = guard(async (id) => {
   };
 
   const sp = p.speed;
+  const tab = state.profileTab || "overview";
   el.innerHTML = `
-    <div class="head">
-      <div class="gauge" style="--v:${conf.overall};--gc:${gaugeColour(conf.overall)}"><span>${conf.overall}%</span></div>
-      <div style="flex:1;min-width:240px">
-        <input id="pf-name" value="${esc(p.name)}" style="font-size:18px;font-weight:600">
-        <div class="small muted" style="margin-top:4px">In Orca: <b>${esc(p.orca_name)}</b>
-          <span id="pf-orca-status" class="orca-status"></span>
-          ${p.loaded_in?.length ? `<span class="tag loaded">Loaded in ${p.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}</span>` : ""}</div>
-        <div class="row two" style="margin-top:8px">
-          <div><label>Printer</label><select id="pf-printer">${printerOptions(p.printer_id)}</select></div>
-          <div><label>Orca parent preset</label><input id="pf-inherits" value="${esc(p.inherits || "")}"
-            title="The Orca system preset this inherits from. Leave blank for a standalone preset."></div>
+    <div class="hero">
+      <div class="gauge" style="--v:${conf.overall};--gc:${gaugeColour(conf.overall)}" title="How sure Orbit is about these settings overall"><span>${conf.overall}%</span></div>
+      <div class="hero-main">
+        <input id="pf-name" class="title-input" value="${esc(p.name)}" aria-label="Profile name">
+        <div class="chips">
+          <span class="chip" title="Its name in OrcaSlicer">Orca: ${esc(p.orca_name)}</span>
+          <span id="pf-orca-status" class="chip orca-status"></span>
+          ${p.loaded_in?.length ? `<span class="chip live">Loaded in ${p.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}</span>` : ""}
         </div>
       </div>
     </div>
-    <div class="legend" style="margin:10px 0">Where each value came from:
-      ${Object.entries(SRC_LABEL).map(([k, v]) => `<span class="src ${k}">${v}</span>`).join("")}</div>
 
-    <div class="actions">
-      <button class="primary" id="pf-save">Save changes</button>
-      <a class="btn" href="/api/profiles/${p.id}/export">Export .json for Orca</a>
-      <button id="pf-install">Install into Orca</button>
-      <button id="pf-uninstall" hidden>Remove from Orca</button>
+    <div class="actions main-actions">
+      <button class="primary save-btn" id="pf-save" hidden>Save changes</button>
+      <button class="primary" id="pf-install">Install into Orca</button>
       <button id="pf-cal">Calibrate</button>
-      <button id="pf-rebuild" title="Recalculate from material, specs and printer. Your edits and calibrations are kept.">Rebuild</button>
-      <button id="pf-lookup" title="See what Orca's own profiles and people online use for this filament">Look up settings</button>
+      <button id="pf-lookup" title="See what Orca's own profiles and people online use for this filament">Find settings</button>
       <button id="pf-fix">Fix a print problem</button>
-      <button id="pf-qr">Print QR swatch</button>
-      <button id="pf-share">Share with a friend</button>
-      <button id="pf-preview">Show JSON</button>
-      <button id="pf-dup">Duplicate</button>
-      <button class="danger" id="pf-del">Delete</button>
+      <details class="menu"><summary class="btn">More</summary><div class="menu-pop">
+        <button type="button" id="pf-share">Share with a friend</button>
+        <button type="button" id="pf-qr">Print QR swatch</button>
+        <a class="btn" href="/api/profiles/${p.id}/export">Export .json</a>
+        <button type="button" id="pf-preview">Show JSON</button>
+        <button type="button" id="pf-rebuild" title="Recalculate from material, specs and printer. Your edits and calibrations are kept.">Rebuild from specs</button>
+        <button type="button" id="pf-dup">Duplicate</button>
+        <button type="button" id="pf-uninstall" hidden>Remove from Orca</button>
+        <button type="button" class="danger" id="pf-del">Delete</button>
+      </div></details>
     </div>
 
     ${trialBanner(p)}
-    ${todoPanel(p)}
-    <h2>Speed check</h2>
-    <div class="speed">
-      <div><span class="muted small">Fastest at ${sp.layer_height} mm layers × ${sp.line_width} mm lines</span>
-        <b>${sp.effective_max_speed ?? "?"} mm/s</b></div>
-      <div><span class="muted small">Filament flow allows</span><b>${sp.flow_limited_speed ?? "?"} mm/s</b></div>
-      <div><span class="muted small">Printer max</span><b>${sp.machine_max_speed ?? "?"} mm/s</b></div>
-      <div><span class="muted small">Limited by</span><b>${esc(sp.limited_by || "?")}</b></div>
+
+    <div class="seg" role="tablist">
+      ${[["overview", "Overview"], ["settings", "Settings"], ["history", "History"]].map(([k, l]) =>
+        `<button type="button" role="tab" data-ptab="${k}" class="${tab === k ? "active" : ""}">${l}</button>`).join("")}
     </div>
 
-    ${spoolsCard(p)}
-    ${wallsCard(p)}
+    <div class="ptab" data-pane="overview" ${tab === "overview" ? "" : "hidden"}>
+      ${todoPanel(p)}
+      <h2>Speed</h2>
+      <div class="stats">
+        <div><small>Fastest at ${sp.layer_height} mm layers × ${sp.line_width} mm lines</small><b>${sp.effective_max_speed ?? "?"} mm/s</b></div>
+        <div><small>Filament flow allows</small><b>${sp.flow_limited_speed ?? "?"} mm/s</b></div>
+        <div><small>Printer max</small><b>${sp.machine_max_speed ?? "?"} mm/s</b></div>
+        <div><small>Limited by</small><b>${esc(sp.limited_by || "?")}</b></div>
+      </div>
+      ${spoolsCard(p)}
+      ${wallsCard(p)}
+      ${p.notes?.length ? `<div class="notes"><ul>${p.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
+    </div>
 
-    ${p.notes?.length ? `<div class="notes"><ul style="margin:0;padding-left:18px">${p.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
+    <div class="ptab" data-pane="settings" ${tab === "settings" ? "" : "hidden"}>
+      <p class="small muted">Edit any value: a <b>Save changes</b> button appears at the top. Install into Orca again afterwards to use it there.</p>
+      <div class="row two">
+        <div><label>Printer</label><select id="pf-printer">${printerOptions(p.printer_id)}</select></div>
+        <div><label>Orca parent preset</label><input id="pf-inherits" value="${esc(p.inherits || "")}"
+          title="The Orca system preset this inherits from. Leave blank for a standalone preset."></div>
+      </div>
+      <details class="quiet"><summary>What do the coloured tags mean?</summary>
+        <div class="legend">${Object.entries(SRC_LABEL).map(([k, v]) => `<span class="src ${k}">${v}</span>`).join("")}</div>
+        <p class="small muted">Each value shows where it came from. Your own calibrations and proven prints are the most trustworthy;
+          material defaults the least. "likely" shows the range the value probably falls in.</p></details>
+      ${groups.map((g) => {
+        const rows = fields.filter((f) => f.group === g).map((f) => row(f.key, f.label, f.unit, f.step)).join("");
+        return `<h3>${esc(g)}</h3><table class="settings">${rows}</table>`;
+      }).join("")}
+      ${extra.length ? `<h3>Other settings</h3><table class="settings">${extra.map((k) => row(k, k, "", null)).join("")}</table>` : ""}
+    </div>
 
-    ${groups.map((g) => {
-      const rows = fields.filter((f) => f.group === g).map((f) => row(f.key, f.label, f.unit, f.step)).join("");
-      return `<h3>${esc(g)}</h3><table class="settings">${rows}</table>`;
-    }).join("")}
-    ${extra.length ? `<h3>Other settings</h3><table class="settings">${extra.map((k) => row(k, k, "", null)).join("")}</table>` : ""}
-
-    ${p.troubleshoots?.length ? `<h2>Print problems</h2>${p.troubleshoots.map(problemCard).join("")}` : ""}
-    <h2>Calibration log</h2>
-    ${p.calibrations.length ? p.calibrations.map(calCard).join("") : `<p class="muted">No calibrations yet.</p>`}
-
-    <h2>History</h2>
-    <ul class="history">${p.versions.map((v, i) => `<li>${esc(fmtDate(v.created))} — ${esc(v.reason || "")}
-      ${i > 0 ? `<button class="link" data-restore="${v.id}">restore</button>` : `<span class="tag">current</span>`}</li>`).join("")}</ul>
-    ${p.exports.length ? `<h2>Exports</h2><ul class="history">${p.exports.map((x) =>
-      `<li>${esc(fmtDate(x.created))} — ${esc(x.target)}</li>`).join("")}</ul>` : ""}
+    <div class="ptab" data-pane="history" ${tab === "history" ? "" : "hidden"}>
+      ${p.troubleshoots?.length ? `<h2>Print problems</h2>${p.troubleshoots.map(problemCard).join("")}` : ""}
+      <h2>Calibrations</h2>
+      ${p.calibrations.length ? p.calibrations.map(calCard).join("") : `<p class="muted">No calibrations yet.</p>`}
+      <h2>Changes</h2>
+      <ul class="history">${p.versions.map((v, i) => `<li>${esc(fmtDate(v.created))} — ${esc(v.reason || "")}
+        ${i > 0 ? `<button class="link" data-restore="${v.id}">restore</button>` : `<span class="tag">current</span>`}</li>`).join("")}</ul>
+      ${p.exports.length ? `<h2>Exports</h2><ul class="history">${p.exports.map((x) =>
+        `<li>${esc(fmtDate(x.created))} — ${esc(x.target)}</li>`).join("")}</ul>` : ""}
+    </div>
   `;
+  $$("[data-ptab]", el).forEach((b) => (b.onclick = () => {
+    state.profileTab = b.dataset.ptab;
+    $$("[data-ptab]", el).forEach((x) => x.classList.toggle("active", x === b));
+    $$("[data-pane]", el).forEach((x) => (x.hidden = x.dataset.pane !== b.dataset.ptab));
+  }));
+  $$(".menu-pop button, .menu-pop a", el).forEach((b) => b.addEventListener("click", () => b.closest("details").open = false));
+  // Save appears once something changed: the name, printer, parent preset or any setting
+  const dirty = () => { $("#pf-save", el).hidden = false; };
+  ["#pf-name", "#pf-printer", "#pf-inherits"].forEach((sel) => $(sel, el).addEventListener("input", dirty));
+  $$("table.settings input", el).forEach((inp) => inp.addEventListener("input", dirty));
 
   $$("table.settings input", el).forEach((inp) =>
     (inp.oninput = () => inp.classList.toggle("changed", inp.value !== inp.dataset.orig)));
@@ -1085,11 +1184,11 @@ async function showOrcaStatus(p) {
   try { st = await api(`/api/profiles/${p.id}/orca-status`); } catch { return; }
   if (!$("#pf-orca-status") || state.current !== p.id) return;  // moved on to another profile
   const n = st.copies.length;
-  box.className = "orca-status " + (!n ? "none" : st.up_to_date ? "ok" : "stale");
-  box.textContent = !n ? "· not installed"
-    : st.up_to_date ? "· ✓ installed, up to date"
-    : n > 1 ? `· in Orca ${n} times (Install will tidy it up)`
-    : "· installed, but changed since: update it";
+  box.className = "chip orca-status " + (!n ? "none" : st.up_to_date ? "ok" : "stale");
+  box.textContent = !n ? "Not in Orca yet"
+    : st.up_to_date ? "✓ In Orca, up to date"
+    : n > 1 ? `In Orca ${n} times (Install tidies it up)`
+    : "Changed since installed: update it";
   btn.textContent = !n ? "Install into Orca" : st.up_to_date ? "✓ In Orca" : "Update in Orca";
   rm.hidden = !n;
   if (st.orca_running && n && !st.up_to_date) box.textContent += " (Orca is open: restart it after)";
@@ -1324,27 +1423,35 @@ async function loadPrinters() { state.printers = await api("/api/printers"); }
 async function renderPrinters() {
   await loadPrinters();
   try { state.spoolNames = Object.fromEntries((await api("/api/spools?include_done=true")).map((s) => [s.id, s.label])); } catch {}
+  const val = (p, k) => (p.data[k] != null && p.data[k] !== "" ? esc(p.data[k]) : null);
   $("#printer-list").innerHTML = state.printers.map((p) => `
-    <div class="card">
-      <div class="title">${esc(p.name)} ${p.data.orca_link ? `<span class="tag live" title="Settings and loaded filaments follow Orca">Linked to Orca · live</span>` : ""}</div>
-      <dl class="kv" style="margin-top:8px">${PRINTER_FIELDS.map(([k, l]) =>
-        `<dt>${esc(l)}</dt><dd>${p.data[k] != null && p.data[k] !== "" ? esc(p.data[k]) : `<span class="muted">not set</span>`}</dd>`).join("")}
-        </dl>
-      ${p.data.notes ? `<p class="small muted">${esc(p.data.notes)}</p>` : ""}
-      ${(p.data.toolheads || 0) > 0 ? `<div class="small muted" style="margin-top:8px">Loaded now <span class="muted">(click a toolhead to change it)</span>:</div><div class="toolheads">${
+    <div class="card printer">
+      <div class="title">${esc(p.name)} ${p.data.orca_link ? `<span class="tag live" title="Settings and loaded filaments follow Orca">Linked to Orca</span>` : ""}</div>
+      <div class="stats compact">
+        <div><small>Toolheads</small><b>${val(p, "toolheads") ?? "1"}</b></div>
+        <div><small>Nozzle</small><b>${val(p, "nozzle_diameter") ?? "?"} mm</b></div>
+        <div><small>Max speed</small><b>${val(p, "max_velocity") ?? "?"}</b></div>
+        <div><small>Bed</small><b>${val(p, "bed_x") ?? "?"}×${val(p, "bed_y") ?? "?"}</b></div>
+      </div>
+      ${(p.data.toolheads || 0) > 0 ? `<h3>Loaded now <span class="small muted" style="text-transform:none;letter-spacing:0">· click a toolhead to change it</span></h3><div class="toolheads">${
         [...Array(Number(p.data.toolheads)).keys()].map((i) => { const v = (p.data.loaded || {})[String(i + 1)];
-          return `<div class="toolhead static pickable" data-pick-th="${p.id}:${i + 1}" title="Choose what's in T${i + 1}"><b>T${i + 1}</b><span class="small">${v ? esc(v.name.split(" @")[0]) : "empty"}</span>
+          return `<div class="toolhead static pickable" data-pick-th="${p.id}:${i + 1}" title="Choose what's in T${i + 1}">
+            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}T${i + 1}</b>
+            <span class="small">${v ? esc(v.name.split(" @")[0]) : `<span class="muted">empty</span>`}</span>
             ${v?.spool_id ? `<span class="small muted">${esc(state.spoolNames?.[v.spool_id] || "")}</span>` : ""}
-            ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in the app"}</span>` : ""}
-            ${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}
+            ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in Orbit"}</span>` : ""}
             ${v ? `<button type="button" class="link small" data-unload="${p.id}:${i + 1}">unload</button>` : ""}</div>`; }).join("")}</div>` : ""}
+      <details class="quiet"><summary>All printer details</summary>
+        <dl class="kv">${PRINTER_FIELDS.map(([k, l]) => `<dt>${esc(l)}</dt><dd>${val(p, k) ?? `<span class="muted">not set</span>`}</dd>`).join("")}</dl>
+        ${p.data.notes ? `<p class="small muted">${esc(p.data.notes)}</p>` : ""}
+      </details>
       <div class="actions">
+        <button data-act="edit" data-id="${p.id}">Edit</button>
         ${p.data.orca_link ? `<button data-act="unlink" data-id="${p.id}">Unlink from Orca</button>`
           : `<button data-act="link" data-id="${p.id}">Link to Orca</button>`}
-        <button data-act="cfg" data-id="${p.id}">Import printer.cfg</button>
-        <button data-act="edit" data-id="${p.id}">Edit</button>
-        <button class="danger" data-act="del" data-id="${p.id}">Delete</button>
-      </div></div>`).join("") || `<div class="empty">No printers.</div>`;
+        <button data-act="cfg" data-id="${p.id}" title="Read temperature and speed limits from a Klipper printer.cfg">Import printer.cfg</button>
+        <button class="danger link" data-act="del" data-id="${p.id}">Delete</button>
+      </div></div>`).join("") || `<div class="empty"><b>No printers yet.</b> Link one from Orca, or add it by hand.</div>`;
 }
 $("#add-printer").onclick = () => printerForm({ name: "", data: {} });
 $("#printer-list").addEventListener("click", guard(async (ev) => {
@@ -1428,24 +1535,22 @@ async function toolheadDialog(pr, n) {
   form.elements.profile.onchange = guard(spoolBox);
   spoolBox();
 }
-$("#phone-btn").onclick = () => phoneDialog();
-$("#plugin-btn").onclick = () => pluginDialog();
 
 async function pluginDialog() {
   const st = await api("/api/orca/plugin");
-  openDialog(`<h2>Orca plugin: Filament Forge Link</h2>
+  openDialog(`<h2>Orca plugin: Orbit Link</h2>
     <p>${st.connected ? `<b style="color:var(--good)">● Connected</b> (plugin ${esc(st.version || "")}).`
       : `<b class="muted">○ Not connected.</b> Start it in Orca (step 3).`}</p>
     <p class="muted">With it running, choosing a toolhead here (after scanning a swatch, or from your phone) also puts that filament
       into the same filament slot in OrcaSlicer, with no restart. A filament Orca doesn't have yet is added to your VlottizFF
       bundle and reloaded live. Needs <b>OrcaSlicer 2.5.2 or newer</b> (Help → About).</p>
     <ol>
-      <li><a class="btn" href="/api/orca/plugin/file" download>Download the plugin</a> (<code>filament_forge_link.py</code>).</li>
-      <li>In Orca, open the <b>Plugins</b> dialog and install it from that file (<b>Install plugin</b>). Already have it? Remove
-        the old one first: version 0.2.0 asks for its permission properly.</li>
+      <li><a class="btn" href="/api/orca/plugin/file" download>Download the plugin</a> (<code>orbit_link.py</code>).</li>
+      <li>In Orca, open the <b>Plugins</b> dialog and install it from that file (<b>Install plugin</b>). Already have it (it was called
+        <b>Filament Forge Link</b> before)? Remove the old one first.</li>
       <li>When Orca loads it, it asks whether the plugin may connect to <code>http://127.0.0.1</code>: <b>allow</b> it. (That's
         this app, on this computer only.)</li>
-      <li><b>Start it:</b> in the Plugins dialog, expand <b>Filament Forge Link</b> and click <b>Run</b> (or run it from Speed Dial).
+      <li><b>Start it:</b> in the Plugins dialog, expand <b>Orbit Link</b> and click <b>Run</b> (or run it from Speed Dial).
         "Activated" only means it's loaded: <b>Orca doesn't start plugins by itself</b>, so do this each time you open Orca.
         It keeps running in the background until you close Orca.</li>
     </ol>
@@ -1479,7 +1584,7 @@ async function phoneDialog() {
             <b>New filament? Send it to my PC</b>.</li>
           <li>New filaments show a banner here: click <b>Review</b> to add it, install it into Orca and load it.</li>
         </ol>
-        <p class="small muted">The first time, Windows may ask whether to allow Filament Forge on private networks: choose
+        <p class="small muted">The first time, Windows may ask whether to allow Orbit on private networks: choose
           <b>Allow</b> (private networks only).</p>
         <p class="small muted">Phone page: <a href="${esc(s.phone_url)}" target="_blank" rel="noopener">${esc(s.phone_url)}</a></p>
       </div></div>
@@ -1490,7 +1595,7 @@ async function phoneDialog() {
           <li><b>Different network:</b> the phone must be on the same Wi-Fi as this PC, not mobile data or a <b>guest</b> Wi-Fi
             (guest networks keep devices apart). Some mesh routers also have "AP/client isolation": turn it off.</li>
           <li><b>Windows firewall:</b> if you didn't click Allow the first time, open <b>Windows Security → Firewall → Allow an app through
-            firewall</b> and tick <b>Private</b> for FilamentForge. Your Wi-Fi should be set as a <b>Private</b> network in Windows.</li>
+            firewall</b> and tick <b>Private</b> for Orbit (or FilamentForge, if you had the old one). Your Wi-Fi should be set as a <b>Private</b> network in Windows.</li>
           <li><b>Test:</b> open the phone page link above on the phone's browser by typing it in. If that loads, scan the pairing code again.</li>
         </ul></details>
       <div class="actions"><button type="button" id="ph-new">Unpair all phones (new code)</button></div>` : ""}
@@ -1751,7 +1856,7 @@ async function renderSpools() {
 
     <h2>Count prints from Orca automatically</h2>
     <div class="card">
-      <p class="small" style="margin-top:0">Orca can run Filament Forge after every slice you <b>export or send to the printer</b>. It reads how many grams
+      <p class="small" style="margin-top:0">Orca can run Orbit after every slice you <b>export or send to the printer</b>. It reads how many grams
         each filament slot uses and takes them off the spool loaded in that toolhead. It only reads the G-code, never changes it.</p>
       <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="hook-auto" ${hook.auto ? "checked" : ""}>
         <b>Keep it in all my Orca process presets</b> <span class="small muted">(checks every 30 s, and adds it to new ones)</span></label>
@@ -1773,7 +1878,7 @@ async function renderSpools() {
       <ol class="small" start="3">
         <li>Save the process preset. Do it for each process preset you print with.</li>
       </ol></details>
-      <p class="small muted">If Filament Forge isn't open when you export, the print is counted the next time it starts.
+      <p class="small muted">If Orbit isn't open when you export, the print is counted the next time it starts.
         Slicing alone counts nothing; only export or send does. If a print fails, mark it above so the spool gets the rest back.</p>
     </div>`;
 
@@ -1944,11 +2049,52 @@ async function shareDialog(p) {
   });
 }
 
+/* A friend's filament: keep it in your spools (no printer needed). */
+function shareToSpoolsDialog(i) {
+  openDialog(`<h2>Save to my spools</h2>
+    <p class="muted"><b>${esc(i.name.split(" @")[0])}</b> goes into your <b>Filaments</b> log, with a spool on <b>Spools</b> so you
+      can track how much you have. No printer or profile needed; you can add a profile later.</p>
+    <div class="row"><div><label>Filament on the spool (g)</label><input name="g" type="text" inputmode="decimal" value="1000"></div></div>
+    <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const g = Number(String(fd.get("g") || "1000").replace(",", "."));
+    const r = await api(`/api/share/items/${i.id}/spool`, { json: { grams: g > 0 ? g : 1000 } });
+    toast(`Saved: ${r.spool.label}`); renderFriends();
+  });
+}
+
+/* A friend's filament as a profile on one of your printers (print settings belong to a printer). */
+function shareProfileDialog(i) {
+  const base = i.name.split(" @")[0];
+  if (!state.printers.length) {
+    const form = openDialog(`<h2>Add as a profile</h2>
+      <p>A profile holds print settings, and those belong to a printer, so you need a printer first.</p>
+      <p class="muted">Add yours on <b>Printers</b> (or link it from Orca), or keep this filament in your spools for now.</p>
+      <div class="actions"><button type="button" class="primary" data-go="printers">Add a printer</button>
+        ${i.imported_spool ? "" : `<button type="button" data-go="spools">Save to my spools instead</button>`}
+        <button value="cancel" formnovalidate>Cancel</button></div>`, () => {});
+    $$("[data-go]", form).forEach((b) => (b.onclick = () => {
+      $("#dlg").close();
+      if (b.dataset.go === "printers") show("printers"); else shareToSpoolsDialog(i);
+    }));
+    return;
+  }
+  openDialog(`<h2>Add as a profile</h2>
+    <p class="muted"><b>${esc(base)}</b> becomes its own profile, and never changes yours.
+      ${i.printer ? `${esc(i.friend)} made it on a <b>${esc(i.printer.split(" (")[0])}</b>.` : ""}</p>
+    <div><label>Which printer will you use it on?</label><select name="printer" required>
+      <option value="">Choose your printer…</option>
+      ${state.printers.map((pr) => `<option value="${pr.id}">${esc(pr.name)}</option>`).join("")}</select></div>
+    <div class="actions"><button class="primary" value="save">Add profile</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const r = await api(`/api/share/items/${i.id}/accept`, { json: { printer_id: Number(fd.get("printer")) } });
+    toast(`Added ${r.name.split(" @")[0]}`); renderFriends();
+  });
+}
+
 async function renderFriends() {
   const [st, friends, items] = await Promise.all([api("/api/share/settings"), api("/api/share/friends"), api("/api/share/items")]);
   await loadPrinters();
-  const printerPick = (id) => state.printers.length > 1 ? `<select data-accept-printer="${id}" title="Which of your printers it's for">${state.printers.map((pr) =>
-    `<option value="${pr.id}" ${pr.data.orca_link ? "selected" : ""}>${esc(pr.name.split(" (")[0])}</option>`).join("")}</select>` : "";
   const inbox = items.filter((i) => i.direction === "in"), sent = items.filter((i) => i.direction === "out");
   $("#friends-body").innerHTML = `
     <div class="cards wide">
@@ -1973,7 +2119,7 @@ async function renderFriends() {
       </div>
       <div class="card">
         <div class="title">Add a friend</div>
-        <p class="small muted">Make a link and send it to <b>one</b> friend (text, Discord…). When they open it with Filament Forge running,
+        <p class="small muted">Make a link and send it to <b>one</b> friend (text, Discord…). When they open it with Orbit running,
           you're linked, and stay linked.</p>
         <div class="actions"><button type="button" class="primary" id="sh-invite">Make a friend link</button></div>
         <div id="sh-link"></div>
@@ -1993,12 +2139,16 @@ async function renderFriends() {
       : `<p class="small muted" style="margin:0">No friends linked yet.</p>`}</div>
 
     <h2>Shared with you</h2>
-    <div class="card">${inbox.length ? `<table class="settings">${inbox.map((i) => `<tr>
-        <td><b>${esc((i.name || "").split(" @")[0])}</b><div class="small muted">from ${esc(i.friend)} · ${fmtDate(i.created)}${i.material ? ` · ${esc(i.material)}` : ""}</div></td>
-        <td class="small">${esc(SHARE_STATUS[i.status] || i.status)}</td>
-        <td class="nowrap">${i.status === "new" ? `${printerPick(i.id)} <button type="button" class="primary" data-accept="${i.id}">Add to my app</button>
-          <button type="button" data-decline="${i.id}">Decline</button>` : i.imported_profile ? `<button type="button" class="link" data-open-prof="${i.imported_profile}">open</button>` : ""}</td></tr>`).join("")}</table>`
-      : `<p class="small muted" style="margin:0">Nothing yet.</p>`}</div>
+    <div class="cards">${inbox.length ? inbox.map((i) => `<div class="card share-item">
+        <div class="title"><span class="swatch" style="background:${esc(i.colour || "#ccc")}"></span>${esc((i.name || "").split(" @")[0])}</div>
+        <div class="small muted">from ${esc(i.friend)} · ${fmtDate(i.created)}${i.material ? ` · ${esc(i.material)}` : ""}${i.printer ? ` · made on ${esc(i.printer.split(" (")[0])}` : ""}</div>
+        <div class="small" style="margin-top:4px">${esc(SHARE_STATUS[i.status] || i.status)}${i.imported_spool && !i.imported_profile ? " · in your spools" : ""}</div>
+        <div class="actions">
+          ${["new", "accepted"].includes(i.status) && !i.imported_spool && !i.imported_profile ? `<button type="button" data-to-spools="${i.id}">Save to my spools</button>` : ""}
+          ${["new", "accepted"].includes(i.status) && !i.imported_profile ? `<button type="button" class="primary" data-accept="${i.id}">Add as a profile</button>` : ""}
+          ${i.imported_profile ? `<button type="button" data-open-prof="${i.imported_profile}">Open profile</button>` : ""}
+          ${i.status === "new" ? `<button type="button" class="link" data-decline="${i.id}">Decline</button>` : ""}
+        </div></div>`).join("") : `<div class="card"><p class="small muted" style="margin:0">Nothing yet.</p></div>`}</div>
 
     <h2>You shared</h2>
     <div class="card">${sent.length ? `<table class="settings">${sent.map((i) => `<tr>
@@ -2024,7 +2174,7 @@ async function renderFriends() {
       <p class="small muted">One link per friend. It's private: whoever has it can link with you.</p>`;
     $("#sh-copy").onclick = async () => { try { await navigator.clipboard.writeText(r.link); toast("Copied"); }
       catch { getSelection().selectAllChildren($("#sh-link-text")); toast("Press Ctrl+C to copy"); } };
-    if ($("#sh-send")) $("#sh-send").onclick = () => navigator.share({ title: "Filament Forge friend link", url: r.link }).catch(() => {});
+    if ($("#sh-send")) $("#sh-send").onclick = () => navigator.share({ title: "Orbit friend link", url: r.link }).catch(() => {});
   });
   $("#sh-join").onclick = guard(async () => {
     const link = $("#sh-join-link").value.trim();
@@ -2039,11 +2189,8 @@ async function renderFriends() {
     if (!confirm("Remove this friend? You'd need a new link to share again.")) return;
     await api(`/api/share/friends/${b.dataset.unfriend}`, { method: "DELETE" }); renderFriends();
   })));
-  $$("[data-accept]").forEach((b) => (b.onclick = guard(async () => {
-    const sel = $(`[data-accept-printer="${b.dataset.accept}"]`);
-    const r = await api(`/api/share/items/${b.dataset.accept}/accept`, { json: { printer_id: sel ? Number(sel.value) : null } });
-    toast(`Added ${r.name.split(" @")[0]}`); renderFriends();
-  })));
+  $$("[data-to-spools]").forEach((b) => (b.onclick = () => shareToSpoolsDialog(inbox.find((x) => x.id == b.dataset.toSpools))));
+  $$("[data-accept]").forEach((b) => (b.onclick = () => shareProfileDialog(inbox.find((x) => x.id == b.dataset.accept))));
   $$("[data-decline]").forEach((b) => (b.onclick = guard(async () => {
     await api(`/api/share/items/${b.dataset.decline}/decline`, { json: {} }); renderFriends();
   })));
@@ -2075,10 +2222,10 @@ async function renderBackup() {
           <p class="small muted">The real brand stays in this app and in the preset name. Friends' filaments keep their name
           ("Vlottiz's …"), not yours.</p>
           <div class="actions"><button type="submit">Save</button>
-            <a class="btn primary" href="/api/export-bundle">Download ${esc(group.name || "Filament Forge")} bundle</a></div>
+            <a class="btn primary" href="/api/export-bundle">Download ${esc(group.name || "Orbit")} bundle</a></div>
           <p class="small muted" style="margin-top:8px"><b>To add it to Orca:</b> File → Import → Import Configs…, pick the
           <code>.orca_filament</code> file. Your filaments then appear in the filament dropdown under <b>Bundle presets →
-          ${esc(group.name || "Filament Forge")}</b>, like OrcaGen. Import a newer bundle the same way to update it.</p>
+          ${esc(group.name || "Orbit")}</b>, like OrcaGen. Import a newer bundle the same way to update it.</p>
         </form>
       </div>
       <div class="card">
@@ -2171,7 +2318,7 @@ async function pollAI() {
   const st = await api("/api/ai/status").catch(() => null);
   if (!st) return;
   aiDot(st);
-  if ($("#view-ai").classList.contains("active")) drawAIStatus(st);
+  if (!$("#ai-body").hidden && $("#view-settings").classList.contains("active")) drawAIStatus(st);
   if (BUSY.has(st.state) || st.busy) pollAI._t = setTimeout(pollAI, 1000);
 }
 
@@ -2277,11 +2424,11 @@ window.addEventListener("hashchange", guard(async () => {
   }
 }));
 
-/* Your Filament Forge username: also your group name in Orca, and what friends see. */
+/* Your Orbit username: also your group name in Orca, and what friends see. */
 async function usernameDialog(first, after) {
   const u = await api("/api/settings/username");
   const start = u.username || u.suggestion || "";
-  const form = openDialog(`<h2>${first ? "Welcome to Filament Forge" : "Your username"}</h2>
+  const form = openDialog(`<h2>${first ? "Welcome to Orbit" : "Your username"}</h2>
     <p>${first ? "Pick a username. " : ""}It's the name your filaments get in OrcaSlicer, and the name friends see when you share.</p>
     <div><label>Username</label><input name="username" value="${esc(start)}" maxlength="40" required placeholder="e.g. Vlottiz" autofocus></div>
     <p class="small" style="margin-top:8px">In Orca: <b id="un-example"></b><br>Friends see: <b id="un-friend"></b></p>

@@ -4,7 +4,7 @@ Orca writes how much filament a print uses into its G-code, one number per filam
     ; filament used [g] = 12.34, 0, 3.21
     ; filament used [mm] = 4100.2, 0, 1066.5
     ; filament_settings_id = "VlottizFF Giantarm PLA";"Generic PETG"
-Filament Forge reads those lines (Orca's post-processing option runs it after every slice
+Orbit reads those lines (Orca's post-processing option runs it after every slice
 you export or send) and takes the grams off the spool loaded in that slot.
 """
 

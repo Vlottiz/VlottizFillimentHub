@@ -1,4 +1,4 @@
-"""Filament Forge web app (runs locally; open http://127.0.0.1:8765)."""
+"""Orbit web app (runs locally; open http://127.0.0.1:8765)."""
 
 
 import io
@@ -80,7 +80,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 phone_srv.stop()
                 share_stop.set()
 
-    app = FastAPI(title="Filament Forge", lifespan=lifespan)
+    app = FastAPI(title="Orbit", lifespan=lifespan)
     app.state.db = db
     app.state.ai = ai
     phone_srv = phone.PhoneServer(app)
@@ -753,7 +753,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         profiles = db.all("SELECT * FROM profiles ORDER BY name")
         if not profiles:
             raise HTTPException(400, "There are no profiles to export yet")
-        name = orca_group().get("name", "").strip() or "Filament Forge"
+        name = orca_group().get("name", "").strip() or "Orbit"
         data = orca.make_bundle([preset_for(p, in_bundle=True) for p in profiles], name)
         for p in profiles:
             db.insert("exports", {"profile_id": p["id"], "preset_name": p["name"],
@@ -1335,8 +1335,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             return {"how": "plugin", "command": cmd, "message": f"Putting it in Orca's filament slot {n}…"}
         return {"how": "waiting", "command": cmd,
                 "message": (file_error or "") + f"Pick it for filament {n} on Orca's Prepare tab." if file_error else
-                f"Waiting for Orca: the Filament Forge Link plugin is installed but not started. Orca doesn't "
-                f"start plugins by itself: in Orca, open Plugins, expand Filament Forge Link and click Run (once "
+                f"Waiting for Orca: the Orbit Link plugin is installed but not started. Orca doesn't "
+                f"start plugins by itself: in Orca, open Plugins, expand Orbit Link and click Run (once "
                 f"each time you open Orca). It loads this into filament {n} as soon as it starts."
                 if orca.orca_running() else
                 f"This printer isn't linked to an Orca printer (Printers → Link to Orca), so the app can't tell "
@@ -1344,7 +1344,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     # --------------------------------------------- Orca plugin (live loading)
     plugin = {"last_seen": 0.0, "version": None, "commands": []}
-    PLUGIN_FILE = ROOT / "orca_plugin" / "filament_forge_link.py"
+    PLUGIN_FILE = ROOT / "orca_plugin" / "orbit_link.py"
 
     def plugin_connected() -> bool:
         return time.time() - plugin["last_seen"] < 8
@@ -1356,7 +1356,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not target:
             raise HTTPException(409, "Orca's settings folder wasn't found on this computer")
         group = orca_group()
-        bundle_name = group.get("name", "").strip() or "Filament Forge"
+        bundle_name = group.get("name", "").strip() or "Orbit"
         preset = preset_for(p, in_bundle=True)
         bid, local_names = orca.write_local_bundle([preset], bundle_name, target.parent)
         cmd = {"id": secrets.token_hex(4), "slot": int(slot), "profile_id": p["id"], "bundle_id": bid,
@@ -1566,7 +1566,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 db.update("alerts", a["id"], {"seen": 1})  # an older question for this slot is out of date
         nice = display_name(orca_name)
         alert("new_filament", f"New filament detected on {pr['name'].split(' (')[0]} T{slot}: {nice}. "
-                              f"Would you like to make {nice} in Filament Forge?",
+                              f"Would you like to make {nice} in Orbit?",
               {"printer_id": pr["id"], "slot": slot, "orca_name": orca_name, "colour": colour, "generic": generic})
 
     def find_orca_preset(orca_name: str) -> dict | None:
@@ -2103,7 +2103,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         except RuntimeError as e:
             raise HTTPException(500, str(e))
         if not link:
-            raise HTTPException(422, "No Filament Forge QR code found. Hold the swatch flat, closer, in good light.")
+            raise HTTPException(422, "No Orbit QR code found. Hold the swatch flat, closer, in good light.")
         if not import_now:
             return {"link": link}
         return {**import_swatch_link(SwatchLinkIn(link=link)), "link": link}
@@ -2151,7 +2151,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     @app.get("/api/settings/username")
     def get_username():
-        """Your Filament Forge username. It's also your group name in Orca ("Vlottiz Giantarm PLA ...")
+        """Your Orbit username. It's also your group name in Orca ("Vlottiz Giantarm PLA ...")
         and the name friends see."""
         g = orca_group()
         saved = db.get_setting("orca_group") or {}
@@ -2201,7 +2201,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     z.write(ph, f"photos/{ph.name}")
         stamp = time.strftime("%Y%m%d-%H%M")
         return Response(buf.getvalue(), media_type="application/zip",
-                        headers={"Content-Disposition": f'attachment; filename="filament-forge-backup-{stamp}.zip"'})
+                        headers={"Content-Disposition": f'attachment; filename="orbit-backup-{stamp}.zip"'})
 
     @app.post("/api/backup/restore")
     async def restore(file: UploadFile = File(...)):
@@ -2211,7 +2211,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             z = zipfile.ZipFile(io.BytesIO(raw))
             sql = z.read("forge.sql").decode("utf-8")
         except (zipfile.BadZipFile, KeyError, UnicodeDecodeError):
-            raise HTTPException(400, "That isn't a Filament Forge backup zip")
+            raise HTTPException(400, "That isn't an Orbit backup zip")
         src = sqlite3.connect(":memory:")
         try:
             src.executescript(sql)
@@ -2386,6 +2386,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     class LookupApplyIn(BaseModel):
         values: dict[str, float]
         confidence: dict[str, int] = {}
+        replace_mine: list[str] = []  # settings you calibrated yourself that you chose to replace anyway
 
     @app.post("/api/profiles/{pid}/lookup/apply")
     def apply_lookup(pid: int, body: LookupApplyIn):
@@ -2399,8 +2400,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             _, lo, hi, *_r = lookup.SETTINGS[key]
             if not lo <= val <= hi:
                 raise HTTPException(400, f"{key} = {val} is out of range")
-            if sources.get(key) in ("calibrated", "tested"):
-                continue  # never overwrite your own results
+            if sources.get(key) in ("calibrated", "tested") and key not in body.replace_mine:
+                continue  # your own results are kept unless you said to replace them (history keeps the old one)
             settings[key] = int(val) if float(val).is_integer() and key != "filament_flow_ratio" else val
             conf = max(10, min(lookup.MAX_CONFIDENCE, int(body.confidence.get(key, 60))))
             sources[key] = f"community:{conf}"
@@ -2482,7 +2483,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             raise HTTPException(400, "That photo is over 20 MB")
         link = swatch.read_qr(data)
         if not link:
-            raise HTTPException(422, "No Filament Forge QR code found. Hold the phone closer, straight on, in good light.")
+            raise HTTPException(422, "No Orbit QR code found. Hold the phone closer, straight on, in good light.")
         return {"link": link, **swatch_check(SwatchCheckIn(link=link))}
 
     class PhoneSendIn(BaseModel):
@@ -2518,7 +2519,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         d = _decode_link(body.link)
         p = _find_profile_for(d)
         if not p:
-            raise HTTPException(409, "This filament isn't a profile in Filament Forge yet. Send it to your PC to add it first.")
+            raise HTTPException(409, "This filament isn't a profile in Orbit yet. Send it to your PC to add it first.")
         spool_id = body.spool_id
         if body.new_spool:
             spool_id = add_spools(SpoolIn(profile_id=p["id"]))[0]["id"]
@@ -2682,7 +2683,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         """Make a friend link to send to one friend."""
         s = share_settings()
         if not s["my_name"]:
-            raise HTTPException(400, "Set your Filament Forge username first, so your friend knows who it's from")
+            raise HTTPException(400, "Set your Orbit username first, so your friend knows who it's from")
         fr = share.new_friendship()
         fid = db.insert("friends", {"name": "Waiting for your friend…", "topic": fr["topic"], "key": fr["key"],
                                     "relay": s["relay"], "status": "waiting", "data": {"invited": True}})
@@ -2730,7 +2731,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         fil = db.one("SELECT brand FROM filaments WHERE id = ?", (p["filament_id"],)) if p.get("filament_id") else None
         me = share_settings()
         if not me["my_name"]:
-            raise HTTPException(400, "Set your Filament Forge username first (Friends page)")
+            raise HTTPException(400, "Set your Orbit username first (Friends page)")
         preset = preset_for(p, in_bundle=True)  # no group prefix: that's yours, not theirs
         brand = (fil or {}).get("brand") or p["settings"].get("filament_vendor")
         if brand and brand.lower() != orca_group().get("name", "").strip().lower():
