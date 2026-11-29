@@ -12,6 +12,46 @@ from forge import paths
 from forge.app import DATA_DIR, create_app
 
 
+def _no_quick_edit() -> None:
+    """Windows: clicking inside this window ("QuickEdit") pauses the whole app until a key is pressed,
+    which looks like a freeze. Turn that off for this window."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        handle = k32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k32.GetConsoleMode(handle, ctypes.byref(mode)):
+            # drop ENABLE_QUICK_EDIT_MODE (0x40); ENABLE_EXTENDED_FLAGS (0x80) makes it stick
+            k32.SetConsoleMode(handle, (mode.value & ~0x40) | 0x80)
+    except Exception:  # noqa: BLE001 - never stop the app over this
+        pass
+
+
+def _crash_log():
+    """Keep a record of crashes, including hard ones that close the window, in the data folder."""
+    import faulthandler
+    import time
+    import traceback
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        log = open(DATA_DIR / "crash.log", "a", encoding="utf-8")  # noqa: SIM115 - open for the app's lifetime
+    except OSError:
+        return None
+    faulthandler.enable(file=log, all_threads=True)
+
+    def write(kind, exc_type, exc, tb):
+        log.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} {kind}\n")
+        log.write("".join(traceback.format_exception(exc_type, exc, tb)))
+        log.flush()
+
+    sys.excepthook = lambda t, e, tb: (write("error", t, e, tb), sys.__excepthook__(t, e, tb))
+    threading.excepthook = lambda a: write(f"error in thread {a.thread.name if a.thread else '?'}",
+                                           a.exc_type, a.exc_value, a.exc_traceback)
+    return log
+
+
 def _port_in_use(port: int) -> bool:
     with socket.socket() as s:
         return s.connect_ex(("127.0.0.1", port)) == 0
@@ -78,6 +118,8 @@ def main() -> None:
     if moved:
         print(f"Moved your data to {DATA_DIR} ({', '.join(moved)}).")
     print(f"Your data folder: {DATA_DIR}")
+    _no_quick_edit()
+    _crash_log()
 
     if not args.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
@@ -92,6 +134,7 @@ if __name__ == "__main__":
         main()
     except Exception as e:  # keep the window open on Windows so the error can be read
         print(f"\nFilament Forge stopped with an error: {e}")
+        print(f"(Details are in {DATA_DIR / 'crash.log'})")
         if getattr(sys, "frozen", False):
             input("Press Enter to close…")
         raise

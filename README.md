@@ -195,6 +195,26 @@ If you choose a toolhead in the app (after scanning a swatch), the app keeps you
 printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app needs Orca's plugin system
 (Orca 2.5.2 or newer); that's the next step.
 
+## What's in each toolhead
+
+On **Printers**, click a toolhead (T1–T4) to say what's in it: pick one of your filament profiles (the ones already in
+Orca are listed first), which spool it is (so prints come off the right one), and, with the Orca plugin running, tick
+**Also put it in Orca's filament slot**. With a printer linked to Orca, changing a slot in Orca also updates it here.
+
+**New filament in Orca:** when you put a filament in an Orca slot that the app doesn't have, a banner asks
+*"New filament detected on U1 T2: Panchroma PLA. Would you like to make Panchroma PLA in Filament Forge?"*
+
+- **Yes** opens a form filled in from Orca's preset (brand, name, material, colour). Save it and it goes into your
+  **Filaments** log. It can also become a profile with Orca's settings, and it's set as what's in that toolhead.
+  Type a **weight on the spool** (optional) and it's added on **Spools** too, so you can see how much is left.
+- **No** stops it asking about that filament again.
+- **Generic presets** (Generic PLA, Generic PETG…) ask every time, because they could be any filament. Say what it
+  really is (brand, name) when you answer Yes.
+
+**Cancelled or failed prints:** the app counts a print when Orca exports or sends it; it can't see the printer, so it
+doesn't know if you cancel. On **Spools → Recent prints**, click **failed part way** (and say how far it got) or
+**didn't print**, and the spool gets the filament back.
+
 ## Spools
 
 Each filament can have several spools, numbered **#1, #2, #3…**. Add them from **Spools → + Add spool** (or from the
@@ -256,10 +276,16 @@ Scan swatches with your phone and send them to the PC:
 1. **Printers → 📱 Phone → Let my phone connect.** (Windows may ask about the network the first time: allow it on
    **private** networks.) A pairing QR code appears.
 2. Scan it once with your phone's camera. The swatch page remembers your PC.
-3. From then on, scanning a swatch with your phone shows **Send to my PC**. Tap it, pick the toolhead
-   (T1–T4) on your phone, and send. You can also take a photo of a swatch on that page.
-4. A banner appears in Filament Forge on the PC: **Review** opens the swatch check (add it, install into Orca)
-   with your phone's toolhead highlighted. Click it to confirm.
+3. From then on, scanning a swatch with your phone shows two buttons:
+   - **Already a profile? Load it into a toolhead.** Pick the toolhead (T1–T4) and the spool (or **+ new spool**),
+     tap **Load in T2**, and it's done. Nothing to confirm on the PC: the toolhead and spool are set straight
+     away, and Orca's filament slot changes too if the Orca plugin is running.
+   - **New filament? Send it to my PC to add.** Pick the toolhead and send. A banner appears in Filament Forge on
+     the PC: **Review** opens the swatch check (add it, install into Orca), with your phone's toolhead
+     highlighted. Click it to confirm.
+
+   You can also take a photo of a swatch on the phone page. Scanning a swatch on the PC (**Scan swatch**) has the
+   same **Already a profile?** shortcut, which skips straight to picking the toolhead.
 
 Your phone and PC must be on the same Wi-Fi with Filament Forge open. Only the phone page is reachable from the
 network (port 8766), and only with your pairing code; **Unpair all phones** makes a new code.
@@ -295,6 +321,13 @@ encrypted (AES-GCM) using a key that only the two of you have, from the friend l
 data and a random mailbox name. If your friend's app is closed, the relay holds it for a while (12 hours on ntfy.sh)
 and your app re-sends every 4 hours until their app confirms it, for up to a week. You can point both apps at your
 own ntfy relay under **How it works / relay**. With sharing off, nothing is sent or fetched.
+
+## If it freezes or crashes
+
+- **Clicking inside Filament Forge's black window** used to pause the whole app until you pressed a key
+  (a Windows console setting called QuickEdit). The app now turns that off for its window.
+- **Crash details** go to `crash.log` in your data folder (`%LOCALAPPDATA%\FilamentForge` on Windows). That includes
+  crashes that close the window. Send that file in with a bug report.
 
 ## Backups
 

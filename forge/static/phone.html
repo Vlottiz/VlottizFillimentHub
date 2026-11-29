@@ -21,6 +21,10 @@
   .ths { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 8px; }
   .th { margin: 0; text-align: left; font-weight: 400; }
   .th b { display: block; font-size: 18px; }
+  .sps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .sp { width: auto; margin: 0; padding: 10px 14px; font-weight: 400; }
+  .sp.sel, .th.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+  button:disabled { opacity: .5; }
   .th.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
   .ok { color: var(--good); } .err { color: var(--bad); }
   .status div { margin: 3px 0; }
@@ -49,10 +53,59 @@
     return body;
   };
   const view = $("#view");
-  let link = null, check = null, pick = null;
+  let link = null, check = null, pick = null, spool = null;
+  const wantLoad = /[#&]load=1/.test(location.hash);
+  const printerCards = (c, q) => c.printers.map((pr) => `<div class="card"><b>${esc(pr.name)}</b>${pr.matches ? "" : " <span class='small muted'>(swatch made for another printer)</span>"}
+      <div class="small muted">${q}</div>
+      <div class="ths">${Object.entries(pr.loaded).map(([n, v]) => `<button class="th" data-p="${pr.id}" data-n="${n}">
+        <b>T${n}</b><span class="small muted">${v ? esc(v.name.split(" @")[0]) : "empty"}</span></button>`).join("")}</div></div>`).join("");
 
-  function show(c) {
+  /* Already a profile: pick the toolhead (and spool), and it's loaded. Nothing to confirm on the PC. */
+  function showLoad(c) {
+    const sw = c.swatch, sps = c.spools || [];
+    spool = sps.length === 1 ? String(sps[0].id) : null;
+    pick = null;
+    view.innerHTML = `<div class="card">
+        <h1><span class="sw" style="background:${esc(sw.colour || "#ccc")}"></span>${esc(sw.name.split(" @")[0])}</h1>
+        <div class="small muted">${esc(sw.material || "")}${sw.printer ? ` · for ${esc(sw.printer)}` : ""}</div>
+        <div class="small ok" style="margin-top:6px">Already a profile in Filament Forge ✓</div></div>
+      ${printerCards(c, "Which toolhead did you load it in?")}
+      <div class="card"><b>Which spool?</b>
+        <div class="sps">${sps.map((x) => `<button class="sp ${spool === String(x.id) ? "sel" : ""}" data-s="${x.id}">#${x.number} · ${Math.round(x.remaining_g)} g left</button>`).join("")}
+          <button class="sp" data-s="new">+ new spool</button>
+          ${sps.length ? "" : `<button class="sp sel" data-s="">don't track a spool</button>`}</div></div>
+      <button class="primary" id="go" disabled>Pick a toolhead</button>
+      <div class="small muted" style="margin-top:6px">${c.orca.plugin ? "Orca's filament slot changes too (the Orca plugin is running)."
+        : "Then pick it for that filament slot in Orca, or run the Filament Forge Link plugin in Orca to do it by itself."}</div>
+      <button id="review">Review on my PC instead</button>
+      <div id="msg" class="small" style="margin-top:10px"></div>`;
+    const label = () => { if (pick) $("#go").textContent = `Load in T${pick.toolhead}`; };
+    view.querySelectorAll(".th").forEach((b) => (b.onclick = () => {
+      view.querySelectorAll(".th").forEach((x) => x.classList.toggle("sel", x === b));
+      pick = { printer_id: Number(b.dataset.p), toolhead: Number(b.dataset.n) };
+      $("#go").disabled = false; label();
+    }));
+    view.querySelectorAll(".sp").forEach((b) => (b.onclick = () => {
+      view.querySelectorAll(".sp").forEach((x) => x.classList.toggle("sel", x === b));
+      spool = b.dataset.s;
+    }));
+    $("#review").onclick = () => show(c, true);
+    $("#go").onclick = async () => {
+      $("#go").disabled = true;
+      try {
+        const r = await api("/api/phone/load", { json: { link, ...pick,
+          spool_id: spool && spool !== "new" ? Number(spool) : null, new_spool: spool === "new" } });
+        view.innerHTML = `<div class="card"><h1>✓ Loaded</h1>
+          <p><b>${esc(r.name)}</b>${r.spool ? ` (spool ${esc(r.spool.label.split(" ").pop())}, ${Math.round(r.spool.remaining_g)} g left)` : ""} is in <b>${esc(r.where)}</b>.</p>
+          <p class="small muted">${r.orca === "loading" ? "Orca is switching that filament slot now."
+            : "In Orca, pick it for that filament slot on the Prepare tab."} Prints from Orca are taken off this spool.</p></div>`;
+      } catch (e) { $("#msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; $("#go").disabled = false; }
+    };
+  }
+
+  function show(c, review = false) {
     check = c;
+    if (c.app.profile_id && !review) return showLoad(c);
     const sw = c.swatch, app = c.app, orca = c.orca;
     const state = app.status === "missing" ? (app.can_add === false ? "<span class='err'>Not in the app on your PC</span>" : "Not in the app yet (your PC can add it)")
       : app.status === "different" ? "In the app, some values differ from the swatch" : "<span class='ok'>In the app ✓</span>";
@@ -62,10 +115,9 @@
         <div class="status small" style="margin-top:8px"><div>${state}</div>
           <div>${orca.installed ? (orca.up_to_date ? "<span class='ok'>In Orca ✓</span>" : "In Orca (older version)") : "Not in Orca yet"}</div></div>
       </div>
-      ${c.printers.map((pr) => `<div class="card"><b>${esc(pr.name)}</b>${pr.matches ? "" : " <span class='small muted'>(swatch made for another printer)</span>"}
-        <div class="small muted">Which toolhead are you loading it into?</div>
-        <div class="ths">${Object.entries(pr.loaded).map(([n, v]) => `<button class="th" data-p="${pr.id}" data-n="${n}">
-          <b>T${n}</b><span class="small muted">${v ? esc(v.name.split(" @")[0]) : "empty"}</span></button>`).join("")}</div></div>`).join("")}
+      ${wantLoad && !c.app.profile_id ? `<div class="card small">This filament isn't a profile in Filament Forge yet, so it can't be loaded
+        straight away. Pick the toolhead and send it to your PC: you'll add it there and it's loaded in that toolhead.</div>` : ""}
+      ${printerCards(c, "Which toolhead are you loading it into?")}
       <button class="primary" id="send" disabled>Pick a toolhead</button>
       <button id="add">Just adding it, not loading it</button>
       <div id="msg" class="small" style="margin-top:10px"></div>`;

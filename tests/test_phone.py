@@ -97,3 +97,54 @@ def test_allowed_rules():
     assert phone.allowed("/phone.html", "10.0.0.2", "tok", "tok")
     assert not phone.allowed("/phone", "10.0.0.2", "", "tok")
     assert not phone.allowed("/phone", "10.0.0.2", "tok", None)
+
+
+def test_phone_loads_a_profile_you_already_have_into_a_toolhead(app):
+    local = TestClient(app)
+    local.get("/api/settings/phone")
+    token = app.state.db.get_setting("phone")["token"]
+    remote = TestClient(app, client=("192.168.1.50", 50000), headers={"X-FF-Token": token})
+    p, link = _link(local)
+    spools = local.post("/api/spools", json={"profile_id": p["id"], "count": 2}).json()
+    c = remote.post("/api/phone/check", json={"link": link}).json()
+    assert c["app"]["profile_id"] == p["id"] and [s["number"] for s in c["spools"]] == [1, 2]
+    assert c["orca"]["plugin"] is False
+
+    r = remote.post("/api/phone/load", json={"link": link, "printer_id": 1, "toolhead": 3, "spool_id": spools[1]["id"]}).json()
+    assert r["where"].endswith("T3") and r["spool"]["number"] == 2 and r["orca"] == "manual"
+    t3 = local.get("/api/printers").json()[0]["data"]["loaded"]["3"]
+    assert t3["profile_id"] == p["id"] and t3["spool_id"] == spools[1]["id"]
+    # no confirming on the PC, just a note that it happened
+    kinds = [a["kind"] for a in local.get("/api/alerts").json()]
+    assert "phone_loaded" in kinds and "phone" not in kinds
+
+    # a brand-new spool
+    r = remote.post("/api/phone/load", json={"link": link, "printer_id": 1, "toolhead": 1, "new_spool": True}).json()
+    assert r["spool"]["number"] == 3
+    # someone else's spool, a missing toolhead
+    other = local.post("/api/filaments", json={"brand": "eSUN", "name": "PETG", "material": "PETG", "spec": {}}).json()
+    op = local.post("/api/profiles", json={"filament_id": other["id"], "printer_id": 1}).json()
+    osp = local.post("/api/spools", json={"profile_id": op["id"]}).json()[0]
+    assert remote.post("/api/phone/load", json={"link": link, "printer_id": 1, "toolhead": 2, "spool_id": osp["id"]}).status_code == 400
+    assert remote.post("/api/phone/load", json={"link": link, "printer_id": 1, "toolhead": 9}).status_code == 400
+
+
+def test_phone_load_needs_the_profile_in_the_app(app, tmp_path):
+    local = TestClient(app)
+    p, link = _link(local)
+    local.delete(f"/api/profiles/{p['id']}")
+    r = local.post("/api/phone/load", json={"link": link, "printer_id": 1, "toolhead": 1})
+    assert r.status_code == 409 and "isn't a profile" in r.json()["error"]
+
+
+def test_unexpected_errors_are_logged_not_fatal(app, tmp_path, monkeypatch):
+    from forge import app as app_mod
+    local = TestClient(app, raise_server_exceptions=False)
+    p, _ = _link(local)
+    monkeypatch.setattr(app_mod.orca, "find_copies", lambda *a, **k: 1 / 0)
+    r = local.get(f"/api/profiles/{p['id']}/orca-status")
+    assert r.status_code == 500 and "ZeroDivisionError" in r.json()["error"]
+    assert "ZeroDivisionError" in (tmp_path / "crash.log").read_text()
+    # deleting still works, and the app keeps going
+    assert local.delete(f"/api/profiles/{p['id']}").json() == {"ok": True}
+    assert local.get("/api/profiles").json() == []
