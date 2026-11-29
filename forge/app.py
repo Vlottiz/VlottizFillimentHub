@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backgrounds, cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
+from . import backgrounds, cal_photo, printer_setup, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -213,6 +213,51 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             texts.append(raw.decode("utf-8", errors="replace"))
         summary = klipper.summarize(texts)
         return {"summary": summary, "fields": klipper.to_printer_fields(summary)}
+
+    # ------------------------------------------------ printer setup (first start)
+    @app.get("/api/printer-catalog")
+    def printer_catalog(q: str = ""):
+        """Search OrcaSlicer's own printer presets (offline): 'centauri', 'bambu x1c', 'snapmaker u1'."""
+        found = printer_setup.search(q)
+        return {"results": found, "orca_found": bool(lookup.resource_dirs())}
+
+    @app.get("/api/printer-catalog/details")
+    def printer_catalog_details(name: str):
+        fields = printer_setup.details(name)
+        if not fields:
+            raise HTTPException(404, "That printer isn't in Orca's list")
+        return {"name": printer_setup.guess_model_name(name), "fields": fields}
+
+    class PrinterLookupIn(BaseModel):
+        model: str
+
+    @app.post("/api/printers/ai-lookup")
+    def printer_ai_lookup(body: PrinterLookupIn):
+        """Look the printer's specs up on the web; the AI reads the pages (only numbers written there count)."""
+        model = body.model.strip()
+        if len(model) < 3:
+            raise HTTPException(400, "Type the printer's make and model")
+        if not ai.ready():
+            raise HTTPException(409, "The web search needs the AI helper (Settings → AI helper). You can also type the specs in.")
+        key = (db.get_setting("lookup") or {}).get("brave_key")
+        return printer_setup.ai_lookup(ai.chat, model, lambda q, n: lookup.search(q, key, limit=n), ai_extract.fetch_url)
+
+    @app.get("/api/settings/printer-setup")
+    def get_printer_setup():
+        prs = db.all("SELECT id, name, data FROM printers ORDER BY id")
+        example = next((pr for pr in prs if pr["name"] == SNAPMAKER_U1["name"] and not pr["data"].get("cfg_imported")
+                        and not pr["data"].get("orca_link")), None)
+        used = bool(example) and bool(db.one("SELECT id FROM profiles WHERE printer_id = ? LIMIT 1", (example["id"],)))
+        return {"done": bool(db.get_setting("printer_setup_done")), "printers": len(prs),
+                "example_id": example["id"] if example and not used else None}
+
+    class PrinterSetupIn(BaseModel):
+        done: bool
+
+    @app.put("/api/settings/printer-setup")
+    def set_printer_setup(body: PrinterSetupIn):
+        db.set_setting("printer_setup_done", body.done)
+        return get_printer_setup()
 
     # -------------------------------------------------------------- filaments
     class FilamentIn(BaseModel):

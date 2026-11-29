@@ -414,3 +414,12 @@ body.has-photo .card, body.has-photo .detail { background: rgba(16, 17, 40, .55)
 .backup-row { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; align-items: center; padding: 6px 10px; border-radius: 10px; color: var(--text); }
 .backup-row:hover { background: var(--glass-2); }
 .backup-row span:nth-child(2) { color: var(--faint); font-size: 12px; }
+
+/* printer setup */
+.ps-steps { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.ps-steps span { font-size: 12px; padding: 3px 11px; border-radius: 999px; background: var(--glass); color: var(--faint); border: 1px solid var(--line); }
+.ps-steps span.on { color: var(--accent-ink); background: var(--grad); border-color: transparent; }
+#ps .picks { max-height: 300px; overflow: auto; margin-top: 10px; }
+.empty-field input, .empty-field select { border-color: rgba(255, 209, 102, .35); }
+.chip.tiny { font-size: 10.5px; padding: 0 7px; margin-left: 4px; }
+.ai-card { margin-top: 14px; padding: 14px 16px; box-shadow: none; }

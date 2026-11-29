@@ -196,6 +196,22 @@ Other ways to run it (AI tab → Settings):
 
 Tips: big stores like Amazon often block apps. The maker's own page, the technical data sheet PDF, or a screenshot work best. **Remove AI files** frees the disk space again.
 
+## Setting up your printer
+
+The first time you open Orbit (after your username), and whenever you click **Printers → Add printer**:
+
+1. **Find it:** start typing your printer's name, like *Centauri*, *X1 Carbon* or *U1*. Orbit searches OrcaSlicer's own
+   list of printers (hundreds of them, offline) and fills in the bed size, speeds, nozzle and toolheads.
+   Not listed? Choose **My printer isn't listed** and type its name.
+2. **Klipper (optional):** printers running Klipper (Snapmaker U1, Voron, Sovol SV08, Qidi…) keep their exact
+   limits in `printer.cfg`. The wizard explains how to download it from the printer's web page (Mainsail or Fluidd)
+   and reads it. Bambu Lab, Prusa and Elegoo Centauri printers don't have one: skip this step.
+3. **Check the details:** empty boxes are highlighted. **Find missing details** has the AI read spec pages on the web
+   for your printer. It only uses numbers that are written on those pages, and lists the pages it used. Each box shows
+   where its value came from (Orca, printer.cfg, web, or you).
+
+If you set up your own printer, Orbit offers to remove the example Snapmaker U1 it starts with.
+
 ## Printers from Orca (live)
 
 **Printers → Link from Orca** lists the printers you've set up in OrcaSlicer (the one selected in Orca now is first).

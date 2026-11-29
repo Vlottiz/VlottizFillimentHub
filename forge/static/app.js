@@ -48,6 +48,7 @@ const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toas
 /* ---------- dialog ---------- */
 function openDialog(html, onSubmit) {
   const dlg = $("#dlg"), form = $("#dlg-form");
+  form.oninput = form.onchange = null;  // every dialog starts clean: the previous one's handlers don't carry over
   form.innerHTML = html;
   form.onsubmit = async (ev) => {
     const btn = ev.submitter;
@@ -1529,7 +1530,7 @@ async function renderPrinters() {
         <button class="danger link" data-act="del" data-id="${p.id}">Delete</button>
       </div></div>`).join("") || `<div class="empty"><b>No printers yet.</b> Link one from Orca, or add it by hand.</div>`;
 }
-$("#add-printer").onclick = () => printerForm({ name: "", data: {} });
+$("#add-printer").onclick = () => printerSetupDialog(false);
 $("#printer-list").addEventListener("click", guard(async (ev) => {
   const pick = !ev.target.closest("[data-unload]") && ev.target.closest("[data-pick-th]");
   if (pick) {
@@ -1713,6 +1714,156 @@ async function linkOrcaDialog(target) {
     toast(`${pr.name} linked to Orca`);
     renderPrinters();
   });
+}
+
+/* ======================= PRINTER SETUP (first start, or Printers → Add printer) =======================
+   1. Find it in Orca's own printer list (instant, offline).  2. Klipper? Add printer.cfg for the real limits.
+   3. Check the details; the AI can look up anything still missing on the web.  */
+const SETUP_FIELDS = PRINTER_FIELDS.filter(([k]) => !["orca_printer", "square_corner_velocity", "max_extrude_cross_section"].includes(k));
+const SRC_NAME = { orca: "Orca", cfg: "printer.cfg", web: "web", you: "you" };
+
+async function printerSetupDialog(first = false) {
+  const status = await api("/api/settings/printer-setup").catch(() => ({ example_id: null }));
+  const st = { stage: "find", pick: null, name: "", fields: {}, src: {}, pages: [], cfgNote: "", results: [] };
+  const form = openDialog(`<div id="ps"></div>`, () => false);
+  const box = $("#ps", form);
+  const finish = async () => { await api("/api/settings/printer-setup", { method: "PUT", json: { done: true } }); };
+  const merge = (fields, src, onlyEmpty = false) => {
+    for (const [k, v] of Object.entries(fields || {})) {
+      if (v == null || v === "") continue;
+      if (onlyEmpty && st.fields[k] != null && st.fields[k] !== "") continue;
+      st.fields[k] = v; st.src[k] = src;
+    }
+  };
+  const draw = () => {
+    const steps = `<div class="ps-steps">${[["find", "Printer"], ["klipper", "Klipper"], ["details", "Details"]].map(([k, l], i) =>
+      `<span class="${st.stage === k ? "on" : ""}">${i + 1}. ${l}</span>`).join("")}</div>`;
+    if (st.stage === "find") {
+      box.innerHTML = `${steps}<h2>${first ? "Which printer do you have?" : "Add a printer"}</h2>
+        <p class="lead">Orbit fills in your printer's details for you. Start typing its name, like <i>Centauri</i>, <i>X1 Carbon</i> or <i>U1</i>.</p>
+        <input id="ps-q" type="search" placeholder="Printer make or model…" autocomplete="off" value="${esc(st.q || "")}">
+        <div id="ps-results" class="picks"></div>
+        <div class="actions">
+          <button type="button" class="primary" id="ps-next" ${st.pick ? "" : "disabled"}>Next</button>
+          <button type="button" id="ps-manual">My printer isn't listed</button>
+          ${first ? `<button type="button" class="link" id="ps-skip">Skip for now</button>` : `<button value="cancel" formnovalidate>Cancel</button>`}
+        </div>`;
+      const list = () => {
+        $("#ps-results", box).innerHTML = st.results.length ? st.results.map((r) => `<label class="pick">
+            <input type="radio" name="ps-pick" value="${esc(r.name)}" ${st.pick === r.name ? "checked" : ""}>
+            <span><b>${esc(r.name)}</b><span class="small muted" style="display:block">${r.user ? "your own preset in Orca" : `${esc(r.vendor)} · from Orca's printer list`}</span></span></label>`).join("")
+          : st.q ? `<p class="small muted">Nothing in Orca's list matches “${esc(st.q)}”.${st.orcaFound === false ? " (OrcaSlicer wasn't found on this computer.)" : ""} Try fewer words, or use <b>My printer isn't listed</b>.</p>` : "";
+        $$("[name=ps-pick]", box).forEach((r) => (r.onchange = () => { st.pick = r.value; $("#ps-next", box).disabled = false; }));
+      };
+      let t = null;
+      $("#ps-q", box).oninput = (ev) => {
+        clearTimeout(t);
+        t = setTimeout(guard(async () => {
+          st.q = ev.target.value.trim();
+          const r = st.q ? await api(`/api/printer-catalog?q=${encodeURIComponent(st.q)}`) : { results: [] };
+          st.results = r.results; st.orcaFound = r.orca_found; list();
+        }), 200);
+      };
+      list();
+      $("#ps-q", box).focus();
+      $("#ps-next", box).onclick = guard(async () => {
+        const d = await api(`/api/printer-catalog/details?name=${encodeURIComponent(st.pick)}`);
+        st.fields = {}; st.src = {};
+        merge(d.fields, "orca");
+        st.name = d.name; st.fields.orca_printer = st.pick;
+        st.stage = "klipper"; draw();
+      });
+      $("#ps-manual", box).onclick = () => { st.pick = null; st.fields = {}; st.src = {}; st.name = st.q || ""; st.stage = "klipper"; draw(); };
+      if ($("#ps-skip", box)) $("#ps-skip", box).onclick = guard(async () => { await finish(); $("#dlg").close(); toast("You can add your printer any time on Printers"); });
+    } else if (st.stage === "klipper") {
+      box.innerHTML = `${steps}<h2>Does it run Klipper?</h2>
+        <p class="lead">Klipper printers keep their exact limits (speeds, temperatures, toolheads) in a file called <code>printer.cfg</code>.
+          Adding it makes your profiles match your printer exactly. Not sure? Skip this, it's optional.</p>
+        <details class="quiet" open><summary>How to get printer.cfg</summary>
+          <ol class="small">
+            <li>Find your printer's IP address on its screen (usually <b>Settings → Network</b> or <b>Wi-Fi</b>).</li>
+            <li>On this computer, type that address into a web browser. Your printer's web page opens (<b>Mainsail</b> or <b>Fluidd</b>).</li>
+            <li>Mainsail: click <b>Machine</b> in the left menu. Fluidd: click <b>{…} Configuration</b>.</li>
+            <li>Find <b>printer.cfg</b> and download it, plus any files it includes (they're listed at its top as
+              <code>[include …]</code>).</li>
+          </ol>
+          <p class="small muted">Snapmaker U1, Voron, Sovol SV08 and Qidi printers run Klipper with Mainsail or Fluidd. Bambu Lab and Prusa
+            printers, and the Elegoo Centauri Carbon, don't give you a printer.cfg: skip this step.</p></details>
+        <div class="drop"><input type="file" id="ps-cfg" multiple accept=".cfg,.conf,.txt"></div>
+        <p id="ps-cfg-msg" class="small">${st.cfgNote}</p>
+        <div class="actions"><button type="button" class="primary" id="ps-next">${st.cfgNote ? "Next" : "Skip, it's not Klipper"}</button>
+          <button type="button" class="link" id="ps-back">Back</button></div>`;
+      $("#ps-cfg", box).onchange = guard(async (ev) => {
+        const fd = new FormData();
+        for (const f of ev.target.files) fd.append("files", f);
+        const r = await api("/api/klipper/parse", { method: "POST", body: fd });
+        const n = Object.keys(r.fields).length;
+        merge(r.fields, "cfg");
+        st.cfgNote = n ? `✓ Read ${n} setting${n > 1 ? "s" : ""} from your config.` : "No [printer] or [extruder] sections in those files.";
+        draw();
+      });
+      $("#ps-next", box).onclick = () => { st.stage = "details"; draw(); };
+      $("#ps-back", box).onclick = () => { st.stage = "find"; draw(); };
+    } else {
+      const missing = SETUP_FIELDS.filter(([k]) => st.fields[k] == null || st.fields[k] === "");
+      box.innerHTML = `${steps}<h2>Check the details</h2>
+        <p class="lead">${missing.length ? `${missing.length} detail${missing.length > 1 ? "s are" : " is"} still empty. Fill in what you know, or let the AI look it up.`
+          : "Everything's filled in. Check it looks right, then save."}</p>
+        <div><label>Name</label><input id="ps-name" value="${esc(st.name)}" placeholder="e.g. Elegoo Centauri Carbon" required></div>
+        <div class="row" style="margin-top:12px">${SETUP_FIELDS.map(([k, l, t]) => `<div class="${st.fields[k] == null || st.fields[k] === "" ? "empty-field" : ""}">
+          <label>${esc(l)} ${st.src[k] ? `<span class="chip tiny">${SRC_NAME[st.src[k]]}</span>` : ""}</label>
+          ${k === "kinematics" ? `<select data-f="${k}"><option value="">—</option>${["corexy", "cartesian", "delta", "hbot"].map((v) =>
+            `<option ${st.fields[k] === v ? "selected" : ""}>${v}</option>`).join("")}</select>`
+            : `<input data-f="${k}" type="text" inputmode="decimal" value="${esc(st.fields[k] ?? "")}">`}</div>`).join("")}</div>
+        <div class="card ai-card">
+          <b>Look it up on the web</b>
+          <p class="small muted">The AI reads spec pages for your printer and fills the empty boxes. It only uses numbers written on those pages,
+            and shows where each came from.</p>
+          <div class="actions" style="margin-top:6px"><button type="button" id="ps-ai">Find missing details</button></div>
+          <div id="ps-ai-out" class="small">${st.pages.length ? `From: ${st.pages.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>`).join(" · ")}` : ""}</div>
+        </div>
+        ${status.example_id ? `<label class="toggle" style="margin-top:12px"><input type="checkbox" id="ps-rm-example" ${(st.fields.orca_printer || "").startsWith("Snapmaker U1") ? "" : "checked"}>
+          Remove the example Snapmaker U1 that Orbit starts with</label>` : ""}
+        <div class="actions"><button type="button" class="primary" id="ps-save">Save printer</button>
+          <button type="button" class="link" id="ps-back">Back</button></div>`;
+      const read = () => {
+        st.name = $("#ps-name", box).value.trim();
+        $$("[data-f]", box).forEach((el) => {
+          const v = el.value.trim(), k = el.dataset.f;
+          const val = v === "" ? null : k === "kinematics" ? v : Number(v.replace(",", "."));
+          if (val !== st.fields[k] && !(val == null && st.fields[k] == null)) { st.fields[k] = val; st.src[k] = val == null ? undefined : "you"; }
+        });
+      };
+      $("#ps-back", box).onclick = () => { read(); st.stage = "klipper"; draw(); };
+      $("#ps-ai", box).onclick = guard(async () => {
+        read();
+        if (!st.name) return toast("Type the printer's name first", true);
+        const b = $("#ps-ai", box); b.disabled = true; b.textContent = "Searching… (about a minute)";
+        try {
+          const r = await api("/api/printers/ai-lookup", { json: { model: st.name } });
+          const vals = Object.fromEntries(Object.entries(r.specs).map(([k, v]) => [k, v.value]));
+          const before = Object.keys(st.fields).filter((k) => st.fields[k] != null).length;
+          merge(vals, "web", true);
+          st.pages = r.pages;
+          const added = Object.keys(st.fields).filter((k) => st.fields[k] != null).length - before;
+          toast(r.pages.length ? `Filled ${added} detail${added === 1 ? "" : "s"} from ${r.pages.length} page${r.pages.length > 1 ? "s" : ""}` : "No spec pages found for that name", !r.pages.length);
+          draw();
+        } catch (e) { b.disabled = false; b.textContent = "Find missing details"; $("#ps-ai-out", box).innerHTML = `<span class="warn-text">${esc(e.message)}</span>`; }
+      });
+      $("#ps-save", box).onclick = guard(async () => {
+        read();
+        if (!st.name) return toast("Give the printer a name", true);
+        const data = { ...st.fields, toolheads: st.fields.toolheads || 1 };
+        const pr = await api("/api/printers", { json: { name: st.name, data } });
+        if ($("#ps-rm-example", box)?.checked && status.example_id) await api(`/api/printers/${status.example_id}`, { method: "DELETE" });
+        await finish();
+        $("#dlg").close();
+        toast(`${pr.name} added`);
+        await loadPrinters(); show("printers");
+      });
+    }
+  };
+  draw();
 }
 
 function printerForm(p) {
@@ -2628,6 +2779,16 @@ async function usernameDialog(first, after) {
     pollAI();
     loadBackground();
     setInterval(loadBackground, 30 * 60 * 1000);  // a new day's picture without reloading
-    if (!me.confirmed && !$("#dlg").open) usernameDialog(true, () => show(localStorage.getItem("ff-view") || "filaments"));
+    const askPrinter = async () => {
+      const ps = await api("/api/settings/printer-setup").catch(() => ({ done: true }));
+      if (ps.done) return;
+      if (!ps.example_id) {  // already using Orbit with your own printer: nothing to ask
+        await api("/api/settings/printer-setup", { method: "PUT", json: { done: true } }).catch(() => {});
+        return;
+      }
+      if (!$("#dlg").open) printerSetupDialog(true);
+    };
+    if (!me.confirmed && !$("#dlg").open) usernameDialog(true, () => { show(localStorage.getItem("ff-view") || "filaments"); askPrinter(); });
+    else askPrinter();
   } catch (e) { toast("Couldn't reach the app server: " + e.message, true); }
 })();
