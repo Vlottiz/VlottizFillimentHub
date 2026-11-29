@@ -12,6 +12,7 @@ codes, which this module never touches.
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -218,3 +219,57 @@ def printers(root: Path | None = None) -> list[dict]:
         out.append({"name": n, "current": n == current, "user": files[n][1],
                     "fields": printer_fields(cfg), "modified": files[n][0].stat().st_mtime})
     return out
+
+
+# ------------------------------------------------------------ writing a slot
+def conf_text(conf: dict) -> str:
+    """OrcaSlicer.conf as Orca writes it: tab-indented JSON, then an MD5 checksum line of that JSON."""
+    import hashlib
+    body = json.dumps(conf, indent="\t", ensure_ascii=False)
+    return body + "\n# MD5 checksum " + hashlib.md5(body.encode("utf-8")).hexdigest().upper() + "\n"
+
+
+def set_slot(printer: str, slot: int, preset: str, colour: str | None = None, root: Path | None = None) -> None:
+    """Put a filament preset in one of a printer's slots, for Orca to load next time it starts.
+
+    Only while Orca is closed: an open Orca keeps its own copy and writes it back over this.
+    The previous file is kept as OrcaSlicer.conf.ff-backup.
+    """
+    root = root or orca.config_dir()
+    path = (root / "OrcaSlicer.conf") if root else None
+    if not path or not path.is_file():
+        raise FileNotFoundError("Orca's settings file (OrcaSlicer.conf) wasn't found")
+    conf = read_conf(root)
+    if not conf:
+        raise ValueError("Orca's settings file couldn't be read")
+    entries = conf.setdefault("orca_presets", [])
+    entry = next((e for e in entries if isinstance(e, dict) and e.get("machine") == printer), None)
+    if entry is None:
+        entry = {"machine": printer}
+        entries.append(entry)
+    slots = _slots_from(entry)
+    if not slots:
+        presets = conf.get("presets") or {}
+        if presets.get("machine") == printer and isinstance(presets.get("filaments"), list):
+            slots = [str(x) for x in presets["filaments"]]
+    colours = _split_colours(entry.get("filament_colors"))
+    while len(slots) < slot:
+        slots.append(slots[-1] if slots else preset)
+    slots[slot - 1] = preset
+    while len(colours) < len(slots):
+        colours.append(colours[-1] if colours else "#FFFFFF")
+    if colour:
+        colours[slot - 1] = colour.upper()
+    for i, name in enumerate(slots):
+        entry["filament" if i == 0 else f"filament_{i:02d}"] = name
+    as_list = isinstance(entry.get("filament_colors"), list)
+    entry["filament_colors"] = list(colours) if as_list else ",".join(colours)
+    presets = conf.setdefault("presets", {})
+    if presets.get("machine") == printer:  # the printer Orca opens with: its current slots too
+        presets["filaments"] = slots
+        presets["filament_colors"] = list(colours) if isinstance(presets.get("filament_colors"), list) else ",".join(colours)
+    backup = path.with_name("OrcaSlicer.conf.ff-backup")
+    backup.write_bytes(path.read_bytes())
+    tmp = path.with_name("OrcaSlicer.conf.ff-tmp")
+    tmp.write_bytes(conf_text(conf).encode("utf-8"))
+    os.replace(tmp, path)

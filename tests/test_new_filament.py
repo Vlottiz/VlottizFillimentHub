@@ -82,3 +82,75 @@ def test_no_remembers_except_generic(client):
     prof = client.get(f"/api/profiles/{r['profile_id']}").json()
     assert prof["name"].startswith("Sunlu PLA Matte") and r["spool"] is None
     assert client.post("/api/orca/adopt", json={"orca_name": "Generic PLA", "filament": {"name": ""}}).status_code == 400
+
+
+def test_known_filaments_dont_ask_even_from_a_project_or_old_username(client):
+    f = client.post("/api/filaments", json={"brand": "Polymaker", "name": "PLA Panchroma Matte Charcoal Black",
+                                            "material": "PLA", "spec": {}}).json()
+    p = client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+    plain = p["name"]  # "Polymaker PLA Panchroma Matte Charcoal Black @Snapmaker U1"
+    names = [f"Vlottiz {plain}(Giantarm PLA Silk Silver @Snapmaker U1 QR swatch (3).3mf)",  # opened from a project
+             f"VlottizFF {plain}",  # made before the username changed
+             f"_local/vlottiz/Vlottiz {plain}"]  # loaded by the plugin
+    write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", names, "#000000,#000000,#000000")
+    client.post("/api/printers/link-orca", json={"orca_printer": "Snapmaker U1 (0.4 nozzle)", "printer_id": 1})
+    assert _questions(client) == []
+    loaded = client.get("/api/printers").json()[0]["data"]["loaded"]
+    assert [loaded[str(i)]["profile_id"] for i in (1, 2, 3)] == [p["id"]] * 3
+
+
+def test_restarting_orca_doesnt_ask_again(client):
+    write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", ["Mystery PLA", "Generic PLA"], "#111111,#FFFFFF")
+    client.post("/api/printers/link-orca", json={"orca_printer": "Snapmaker U1 (0.4 nozzle)", "printer_id": 1})
+    assert len(_questions(client)) == 2
+    for q in _questions(client):  # dismissed without answering
+        client.post(f"/api/alerts/{q['id']}/seen")
+    # Orca closes and reopens: it rewrites its settings, then the same filaments come back
+    write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", ["Mystery PLA(project.3mf)", "Generic PLA"], "#111111,#FFFFFF")
+    client.get("/api/orca/live")
+    write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", ["Mystery PLA", "Generic PLA"], "#111111,#FFFFFF")
+    client.get("/api/orca/live")
+    assert _questions(client) == []
+    # but loading something else in that slot does ask
+    write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", ["Other PETG", "Generic PLA"], "#111111,#FFFFFF")
+    client.get("/api/orca/live")
+    assert [q["data"]["orca_name"] for q in _questions(client)] == ["Other PETG"]
+
+
+def test_choosing_a_toolhead_sets_orcas_slot_while_orca_is_closed(client, monkeypatch):
+    import hashlib
+    from forge import orca as orca_mod, orca_link
+    monkeypatch.setattr(orca_mod, "orca_running", lambda: False)
+    write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", ["Generic PLA", "Generic PETG"], "#FFFFFF,#000000")
+    client.post("/api/printers/link-orca", json={"orca_printer": "Snapmaker U1 (0.4 nozzle)", "printer_id": 1})
+    f = client.post("/api/filaments", json={"brand": "Giantarm", "name": "PLA Silk Silver", "material": "PLA",
+                                            "colour_hex": "#C0C0C0", "spec": {}}).json()
+    p = client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+
+    r = client.put("/api/printers/1/toolheads/2", json={"profile_id": p["id"], "push_to_orca": True}).json()
+    assert r["orca"]["how"] == "file" and "when you open Orca" in r["orca"]["message"]
+    text = (client.root / "OrcaSlicer.conf").read_text(encoding="utf-8")
+    body, check = text.rsplit("\n# MD5 checksum ", 1)
+    assert check.strip() == hashlib.md5(body.encode()).hexdigest().upper()  # Orca's own checksum
+    slots = orca_link.printer_slots(orca_link.read_conf(client.root))["Snapmaker U1 (0.4 nozzle)"]
+    assert slots["filaments"] == ["Generic PLA", "Vlottiz Giantarm PLA Silk Silver @Snapmaker U1"]
+    assert (client.root / "user/default/filament/Vlottiz Giantarm PLA Silk Silver @Snapmaker U1.json").is_file()
+    assert (client.root / "OrcaSlicer.conf.ff-backup").is_file()
+    # the app reads it straight back as that profile: no "new filament" question about it
+    client.get("/api/orca/live")
+    assert client.get("/api/printers").json()[0]["data"]["loaded"]["2"]["profile_id"] == p["id"]
+    assert not any("Giantarm" in q["message"] for q in _questions(client))
+    assert [q["data"]["slot"] for q in _questions(client)] == [1]  # T2's "Generic PETG?" question was answered
+
+
+def test_orca_open_without_the_plugin_says_what_to_do(client, monkeypatch):
+    from forge import orca as orca_mod
+    monkeypatch.setattr(orca_mod, "orca_running", lambda: True)
+    write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", ["Generic PLA"], "#FFFFFF")
+    client.post("/api/printers/link-orca", json={"orca_printer": "Snapmaker U1 (0.4 nozzle)", "printer_id": 1})
+    f = client.post("/api/filaments", json={"brand": "eSUN", "name": "PETG", "material": "PETG", "spec": {}}).json()
+    p = client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+    before = (client.root / "OrcaSlicer.conf").read_text()
+    r = client.put("/api/printers/1/toolheads/1", json={"profile_id": p["id"], "push_to_orca": True}).json()
+    assert r["orca"]["how"] == "waiting" and "Prepare tab" in r["orca"]["message"]
+    assert (client.root / "OrcaSlicer.conf").read_text() == before  # an open Orca would overwrite it anyway

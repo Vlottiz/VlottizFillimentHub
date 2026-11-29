@@ -1296,10 +1296,45 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                               "colour": p["settings"].get("default_filament_colour"), "at": time.time()}
         pr["data"]["loaded"] = loaded
         db.update("printers", prid, {"data": pr["data"]})
+        for a in db.all("SELECT * FROM alerts WHERE kind = 'new_filament' AND seen = 0"):
+            if a["data"].get("printer_id") == prid and a["data"].get("slot") == n:
+                db.update("alerts", a["id"], {"seen": 1})  # you've said what's in it: the question is answered
         out = db.one("SELECT * FROM printers WHERE id = ?", (prid,))
         if body.push_to_orca and body.profile_id is not None:
-            out["orca_command"] = queue_orca_load(get_profile(body.profile_id), n)
+            out["orca"] = put_in_orca_slot(out, n, get_profile(body.profile_id))
+            if out["orca"].get("command"):
+                out["orca_command"] = out["orca"]["command"]
         return out
+
+    def put_in_orca_slot(pr: dict, n: int, p: dict) -> dict:
+        """Make Orca's filament slot n match: live with the plugin, or in Orca's settings while it's closed."""
+        machine = pr["data"].get("orca_printer") if pr["data"].get("orca_link") else None
+        file_error = None
+        if not plugin_connected() and machine and not orca.orca_running():
+            try:
+                target = orca.active_user_dir()
+                if target and not orca_status(p["id"])["installed"]:
+                    install_profile(p["id"], InstallIn(target_dir=str(target)))
+                preset = preset_for(p)
+                orca_link.set_slot(machine, n, preset["name"], p["settings"].get("default_filament_colour"))
+                return {"how": "file", "message": f"Set in Orca: filament {n} on {machine.split(' (')[0]} will be "
+                                                  f"{preset['name']} when you open Orca."}
+            except (OSError, ValueError, HTTPException) as e:
+                file_error = f"Couldn't change Orca's settings: {getattr(e, 'detail', e)}. "
+        try:
+            cmd = queue_orca_load(p, n)  # the plugin picks it up (now, or when it next starts)
+        except HTTPException as e:
+            return {"how": "none", "message": str(e.detail)}
+        if plugin_connected():
+            return {"how": "plugin", "command": cmd, "message": f"Putting it in Orca's filament slot {n}…"}
+        return {"how": "waiting", "command": cmd,
+                "message": (file_error or "") + f"Pick it for filament {n} on Orca's Prepare tab." if file_error else
+                f"Orca is open but the Filament Forge Link plugin isn't running, so Orca can't be changed "
+                           f"from here. Pick it for filament {n} on Orca's Prepare tab, or close Orca and save this "
+                           f"again (or start the plugin: Printers → Orca plugin)."
+                if orca.orca_running() else
+                f"This printer isn't linked to an Orca printer (Printers → Link to Orca), so the app can't tell "
+                f"which Orca printer to change. Pick it for filament {n} on Orca's Prepare tab."}
 
     # --------------------------------------------- Orca plugin (live loading)
     plugin = {"last_seen": 0.0, "version": None, "commands": []}
@@ -1357,10 +1392,28 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return FileResponse(PLUGIN_FILE, media_type="text/x-python", filename=PLUGIN_FILE.name)
 
     # ------------------------------------------------ printers linked to Orca
+    def clean_orca_name(name: str | None) -> str:
+        """The preset's own name, as Orca shows it in a slot:
+        '_local/vlottizff/Giantarm PLA'               -> 'Giantarm PLA'
+        'Giantarm PLA @U1(my project (3).3mf)'        -> 'Giantarm PLA @U1'  (loaded from a project file)"""
+        n = re.sub(r"^_(local|subscribed)/[^/]+/", "", name or "")
+        n = re.sub(r"\s*\((?:[^()]|\([^()]*\))*\.3mf\)\s*$", "", n, flags=re.I)
+        return n.strip()
+
     def profile_for_preset(name: str | None) -> dict | None:
         if not name:
             return None
-        return _find_profile_for({"name": re.sub(r"^_(local|subscribed)/[^/]+/", "", name)})
+        n = clean_orca_name(name)
+        p = _find_profile_for({"name": n})
+        if p:
+            return p
+        # made under an older username: 'VlottizFF Giantarm PLA @U1' is still your 'Giantarm PLA @U1'
+        low = n.lower()
+        for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL AND shared_from IS NULL ORDER BY id"):
+            plain = orca.strip_group(p["name"], orca_group()).lower()
+            if len(plain) > 8 and low.endswith(" " + plain) and " " not in low[: -len(plain) - 1].strip():
+                return p
+        return None
 
     machine_cache: dict = {"files": None, "at": 0.0}
 
@@ -1452,8 +1505,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     loaded = {}
                     for i, name in enumerate(slots["filaments"][: int(d.get("toolheads") or len(slots["filaments"]))]):
                         prof = profile_for_preset(name)
-                        prev_name = (old.get(str(i + 1)) or {}).get("orca_name")
-                        if not prof and name != prev_name:
+                        if not prof:
                             new_filament_alert(pr, i + 1, name,
                                                slots["colours"][i] if i < len(slots["colours"]) else None)
                         prev = old.get(str(i + 1)) or {}
@@ -1482,8 +1534,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     # --------------------------------------- new filament loaded in Orca
     def display_name(orca_name: str) -> str:
-        """'_local/vlottizff/Giantarm PLA' -> 'Giantarm PLA'"""
-        return re.sub(r"^_(local|subscribed)/[^/]+/", "", orca_name or "").strip()
+        return clean_orca_name(orca_name)
 
     def is_generic(orca_name: str) -> bool:
         n = display_name(orca_name).lower()
@@ -1491,8 +1542,16 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             n.split("@")[0].strip() in {m.lower() for m in materials.MATERIALS}
 
     def new_filament_alert(pr: dict, slot: int, orca_name: str, colour: str | None) -> None:
-        """Ask once per filament (or every time for generic presets, which could be anything)."""
+        """Ask once per filament (or every time for generic presets, which could be anything).
+
+        Only when that slot really changed to it: restarting Orca, or reopening a project, doesn't ask again."""
         generic = is_generic(orca_name)
+        asked = db.get_setting("orca_asked") or {}
+        key, nice_l = f"{pr['id']}:{slot}", display_name(orca_name).lower()
+        if asked.get(key) == nice_l:
+            return
+        asked[key] = nice_l
+        db.set_setting("orca_asked", asked)
         if not generic and display_name(orca_name).lower() in {x.lower() for x in (db.get_setting("orca_ignored") or [])}:
             return
         for a in db.all("SELECT * FROM alerts WHERE kind = 'new_filament' AND seen = 0"):
@@ -2315,21 +2374,27 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     @app.get("/api/settings/phone")
     def get_phone_settings():
         s = phone_settings()
-        ip = phone.lan_ip()
+        ips = phone.lan_ips()
+        ip = s.get("host") if s.get("host") in {x["ip"] for x in ips} else (ips[0]["ip"] if ips else None)
         addr = f"{ip}:{phone.PORT}" if ip else None
         pair = swatch.link(qr_settings()["base_url"], f"pair*{addr}*{s['token']}") if addr else None
         return {"enabled": bool(s.get("enabled")), "running": phone_srv.running, "error": phone_srv.error,
-                "ip": ip, "port": phone.PORT,
+                "ip": ip, "ips": ips, "chosen": bool(s.get("host")), "port": phone.PORT,
                 "phone_url": f"http://{addr}/phone?t={s['token']}" if addr else None,
                 "pair_link": pair, "pair_svg": swatch.qr_svg(pair) if pair else None}
 
     class PhoneIn(BaseModel):
         enabled: bool
+        host: str | None = None  # which of this PC's addresses the phone should use
 
     @app.put("/api/settings/phone")
     def set_phone(body: PhoneIn):
         s = phone_settings()
         s["enabled"] = body.enabled
+        if body.host is not None:
+            if body.host and body.host not in {x["ip"] for x in phone.lan_ips()}:
+                raise HTTPException(400, "That isn't one of this computer's addresses")
+            s["host"] = body.host or None
         db.set_setting("phone", s)
         if body.enabled:
             phone_srv.start()
@@ -2412,14 +2477,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             spool_id = add_spools(SpoolIn(profile_id=p["id"]))[0]["id"]
         elif spool_id is not None and not db.one("SELECT id FROM spools WHERE id = ? AND profile_id = ?", (spool_id, p["id"])):
             raise HTTPException(400, "That spool isn't one of this filament's")
-        push = plugin_connected()
-        try:
-            pr = set_toolhead(body.printer_id, body.toolhead, ToolheadIn(profile_id=p["id"], spool_id=spool_id, push_to_orca=push))
-        except HTTPException as e:
-            if not push or e.status_code != 409:
-                raise
-            push = False  # Orca's folder isn't here: still record the toolhead
-            pr = set_toolhead(body.printer_id, body.toolhead, ToolheadIn(profile_id=p["id"], spool_id=spool_id))
+        pr = set_toolhead(body.printer_id, body.toolhead, ToolheadIn(profile_id=p["id"], spool_id=spool_id, push_to_orca=True))
+        orca_res = pr.get("orca") or {}
         cur = pr["data"]["loaded"][str(body.toolhead)]
         sp = db.one("SELECT * FROM spools WHERE id = ?", (cur["spool_id"],)) if cur.get("spool_id") else None
         where = f"{pr['name'].split(' (')[0]} T{body.toolhead}"
@@ -2427,7 +2486,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         alert("phone_loaded", f"From your phone: {p['name'].split(' @')[0]}{spool_txt} is now in {where}.",
               {"printer_id": pr["id"], "toolhead": body.toolhead, "profile_id": p["id"]})
         return {"ok": True, "where": where, "name": p["name"].split(" @")[0], "spool": spool_view(sp) if sp else None,
-                "orca": "loading" if push else "manual"}
+                "orca": {"plugin": "loading", "file": "file"}.get(orca_res.get("how"), "manual"),
+                "orca_message": orca_res.get("message")}
 
     # ------------------------------------------------------ sharing with friends
     import threading as _threading

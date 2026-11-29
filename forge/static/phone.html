@@ -98,7 +98,7 @@
         view.innerHTML = `<div class="card"><h1>✓ Loaded</h1>
           <p><b>${esc(r.name)}</b>${r.spool ? ` (spool ${esc(r.spool.label.split(" ").pop())}, ${Math.round(r.spool.remaining_g)} g left)` : ""} is in <b>${esc(r.where)}</b>.</p>
           <p class="small muted">${r.orca === "loading" ? "Orca is switching that filament slot now."
-            : "In Orca, pick it for that filament slot on the Prepare tab."} Prints from Orca are taken off this spool.</p></div>`;
+            : esc(r.orca_message || "In Orca, pick it for that filament slot on the Prepare tab.")} Prints from Orca are taken off this spool.</p></div>`;
       } catch (e) { $("#msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; $("#go").disabled = false; }
     };
   }

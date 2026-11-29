@@ -32,6 +32,39 @@ def lan_ip() -> str | None:
     return ip if ip and not ip.startswith("127.") else None
 
 
+def lan_ips() -> list[dict]:
+    """Every IPv4 address this computer has, the one it would route through first.
+
+    A PC with a VPN, WSL, Hyper-V or VirtualBox has extra network adapters, and the "main" one
+    isn't always the Wi-Fi/Ethernet the phone is on, so the app lets you pick."""
+    found: list[str] = []
+    first = lan_ip()
+    if first:
+        found.append(first)
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in found and not ip.startswith(("127.", "169.254.")):
+                found.append(ip)
+    except OSError:
+        pass
+    return [{"ip": ip, "hint": address_hint(ip)} for ip in found]
+
+
+def address_hint(ip: str) -> str:
+    """A best guess at what kind of network an address is on."""
+    parts = [int(x) for x in ip.split(".")]
+    if parts[0] == 192 and parts[1] == 168:
+        return "virtual machine adapter (VirtualBox)" if parts[2] == 56 else "home network"
+    if parts[0] == 172 and 16 <= parts[1] <= 31:
+        return "often WSL, Hyper-V or Docker; rarely Wi-Fi"
+    if parts[0] == 10:
+        return "home/office network or a VPN"
+    if parts[0] == 100 and 64 <= parts[1] <= 127:
+        return "VPN (e.g. Tailscale)"
+    return "network"
+
+
 def new_token() -> str:
     return secrets.token_urlsafe(12)
 
