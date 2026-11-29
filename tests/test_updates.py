@@ -65,6 +65,7 @@ def test_offline_and_source_runs(tmp_path, monkeypatch):
     c = TestClient(app_mod.create_app(tmp_path / "t.db", manage_ai=False))
     c.app.state.updater = updates.Updater("1.0.0", exe=None, get=fake_github())
     r = c.get("/api/updates").json()
-    assert r["available"] and r["can_install"] is False and r["build"] == "source"
+    from forge.version import BUILD
+    assert r["available"] and r["can_install"] is False and r["build"] == BUILD  # "source", or what the build stamped
     assert c.post("/api/updates/install").status_code == 409  # running from source: download it instead
     assert c.get("/api/meta").json()["version"]
