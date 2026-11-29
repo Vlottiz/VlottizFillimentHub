@@ -148,3 +148,14 @@ def test_unexpected_errors_are_logged_not_fatal(app, tmp_path, monkeypatch):
     # deleting still works, and the app keeps going
     assert local.delete(f"/api/profiles/{p['id']}").json() == {"ok": True}
     assert local.get("/api/profiles").json() == []
+
+
+def test_pick_which_address_the_phone_uses(app, monkeypatch):
+    monkeypatch.setattr(phone, "lan_ips", lambda: [{"ip": "172.20.0.5", "hint": "wsl"}, {"ip": "192.168.50.126", "hint": "home"}])
+    local = TestClient(app)
+    s = local.get("/api/settings/phone").json()
+    assert s["ip"] == "172.20.0.5" and "172.20.0.5:8766" in s["pair_link"]
+    s = local.put("/api/settings/phone", json={"enabled": False, "host": "192.168.50.126"}).json()
+    assert s["ip"] == "192.168.50.126" and "192.168.50.126:8766" in s["pair_link"] and s["chosen"]
+    assert local.put("/api/settings/phone", json={"enabled": False, "host": "8.8.8.8"}).status_code == 400
+    assert phone.address_hint("172.20.0.5").startswith("often WSL") and phone.address_hint("192.168.50.2") == "home network"

@@ -198,8 +198,15 @@ printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app
 ## What's in each toolhead
 
 On **Printers**, click a toolhead (T1–T4) to say what's in it: pick one of your filament profiles (the ones already in
-Orca are listed first), which spool it is (so prints come off the right one), and, with the Orca plugin running, tick
-**Also put it in Orca's filament slot**. With a printer linked to Orca, changing a slot in Orca also updates it here.
+Orca are listed first) and which spool it is (so prints come off the right one). With a printer linked to Orca,
+changing a slot in Orca also updates it here.
+
+**Also put it in Orca's filament slot** (ticked by default) changes Orca too:
+- **Orca plugin running:** right away, no restart.
+- **Orca closed:** the app sets that slot in Orca's settings, so it's loaded when you open Orca. It installs the preset
+  into Orca first if it isn't there. The previous settings file is kept as `OrcaSlicer.conf.ff-backup`.
+- **Orca open without the plugin:** Orca can't be changed from outside while it's running (it saves its own settings
+  over any change). The app says so: pick it on Orca's Prepare tab, close Orca and save again, or start the plugin.
 
 **New filament in Orca:** when you put a filament in an Orca slot that the app doesn't have, a banner asks
 *"New filament detected on U1 T2: Panchroma PLA. Would you like to make Panchroma PLA in Filament Forge?"*
@@ -208,8 +215,12 @@ Orca are listed first), which spool it is (so prints come off the right one), an
   **Filaments** log. It can also become a profile with Orca's settings, and it's set as what's in that toolhead.
   Type a **weight on the spool** (optional) and it's added on **Spools** too, so you can see how much is left.
 - **No** stops it asking about that filament again.
-- **Generic presets** (Generic PLA, Generic PETG…) ask every time, because they could be any filament. Say what it
-  really is (brand, name) when you answer Yes.
+- **Generic presets** (Generic PLA, Generic PETG…) ask each time one is loaded into a slot, because they could be
+  any filament. Say what it really is (brand, name) when you answer Yes.
+- It only asks when a slot **changes** to that filament. Restarting Orca or opening a project doesn't ask again.
+- Filaments you already have are recognised even when Orca adds the project file to the name
+  (`…@Snapmaker U1(my print.3mf)`), or when they were made under an older username.
+- Choosing what's in that toolhead yourself (on Printers) also answers the question.
 
 **Cancelled or failed prints:** the app counts a print when Orca exports or sends it; it can't see the printer, so it
 doesn't know if you cancel. On **Spools → Recent prints**, click **failed part way** (and say how far it got) or
@@ -289,6 +300,14 @@ Scan swatches with your phone and send them to the PC:
 
 Your phone and PC must be on the same Wi-Fi with Filament Forge open. Only the phone page is reachable from the
 network (port 8766), and only with your pairing code; **Unpair all phones** makes a new code.
+
+**Phone says "Webpage not available" / `ERR_ADDRESS_UNREACHABLE`:** the phone can't find the PC at that address.
+- **Wrong address:** a PC with a VPN, WSL, Hyper-V or VirtualBox has several addresses. In **Printers → 📱 Phone**, pick
+  the one that starts like your phone's Wi-Fi address (e.g. both `192.168.50.x`), then scan the new pairing code.
+- **Different network:** the phone must be on the same Wi-Fi, not mobile data or a guest network. Turn off "AP/client
+  isolation" on mesh routers.
+- **Firewall:** in Windows Security → Firewall → *Allow an app through firewall*, tick **Private** for FilamentForge,
+  and make sure your Wi-Fi is a Private network in Windows.
 
 ## Orca plugin: load filaments into Orca's slots, no restart
 

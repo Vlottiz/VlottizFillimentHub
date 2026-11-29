@@ -367,15 +367,11 @@ async function swatchCheck(link, fromPhone = null) {
     })));
     box.querySelectorAll("[data-th]").forEach((b) => (b.onclick = guard(async () => {
       const [prid, n] = b.dataset.th.split(":");
-      const plug = await api("/api/orca/plugin").catch(() => ({ connected: false }));
       const r = await api(`/api/printers/${prid}/toolheads/${n}`, { method: "PUT",
-        json: { profile_id: c.app.profile_id, push_to_orca: plug.connected } });
-      st.done = plug.connected ? `Loaded in toolhead ${n}. Putting it in Orca's filament slot ${n}…`
-        : `Loaded in toolhead ${n}. In Orca, choose it for filament ${n} on the Prepare tab` +
-          (c.orca.orca_running ? " (restart Orca first if it was just installed)." : ".") +
-          " (With the Filament Forge Link plugin running in Orca, this happens by itself: Printers → Orca plugin.)";
+        json: { profile_id: c.app.profile_id, push_to_orca: true } });
+      st.done = `Loaded in toolhead ${n}. ${r.orca?.message || ""}`;
       await refresh();
-      if (r.orca_command) followOrcaCommand(r.orca_command.id, (msg) => { st.done = msg; draw(); });
+      if (r.orca?.how === "plugin") followOrcaCommand(r.orca.command.id, (msg) => { st.done = msg; draw(); });
       await spoolPick(box, c.app.profile_id, prid, n);
     })));
   };
@@ -1397,8 +1393,10 @@ async function toolheadDialog(pr, n) {
     </select></div>
     <div id="th-spool" style="margin-top:10px"></div>
     <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:10px">
-      <input type="checkbox" name="push" ${plug.connected ? "checked" : "disabled"}>
-      Also put it in Orca's filament slot ${n} ${plug.connected ? "(the Orca plugin is connected)" : "(needs the Filament Forge Link plugin running in Orca: Printers → Orca plugin)"}</label>
+      <input type="checkbox" name="push" checked>
+      Also put it in Orca's filament slot ${n} <span class="small muted">${plug.connected ? "(right away: the Orca plugin is connected)"
+        : pr.data.orca_link ? "(if Orca is closed, it's set for when you open it; if Orca is open, it needs the Orca plugin)"
+        : "(link this printer to Orca first: Link to Orca)"}</span></label>
     ${cur?.source === "orca" ? `<p class="small muted">Right now this comes from Orca${cur.profile_id ? "" : ` ("${esc(cur.name)}", which isn't in this app)`}.
       What you pick here stays until you change that slot in Orca again.</p>` : ""}
     <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`}`,
@@ -1411,9 +1409,11 @@ async function toolheadDialog(pr, n) {
       const made = await api("/api/spools", { json: { profile_id: pid } });
       await api(`/api/printers/${pr.id}/toolheads/${n}`, { method: "PUT", json: { profile_id: pid, spool_id: made[0].id } });
     }
-    toast(pid ? `T${n} set` : `T${n} emptied`);
     renderPrinters();
-    if (r.orca_command) followOrcaCommand(r.orca_command.id, (msg) => toast(msg, msg.startsWith("Orca couldn't") || msg.startsWith("Orca hasn't")));
+    const o = r.orca;
+    if (!o) toast(pid ? `T${n} set` : `T${n} emptied`);
+    else if (o.how === "plugin") followOrcaCommand(o.command.id, (msg) => toast(msg, msg.startsWith("Orca couldn't") || msg.startsWith("Orca hasn't")));
+    else toast(`T${n} set. ${o.message}`, o.how !== "file");
   });
   if (!profs.length) return;
   const spoolBox = async () => {
@@ -1464,21 +1464,40 @@ async function phoneDialog() {
     ${s.enabled ? (s.running ? `<p class="small" style="color:var(--good)">On, at ${esc(s.ip)}:${s.port}.</p>`
       : `<p class="small" style="color:var(--bad)">Couldn't open port ${s.port}${s.error ? `: ${esc(s.error)}` : ""}.</p>`) : ""}
     ${s.enabled && !s.ip ? `<p class="small" style="color:var(--bad)">This PC doesn't seem to be on a network.</p>` : ""}
+    ${s.enabled && s.ips.length > 1 ? `<div style="margin:8px 0"><label>This PC's address on your Wi-Fi</label>
+      <select name="host">${s.ips.map((x) => `<option value="${esc(x.ip)}" ${x.ip === s.ip ? "selected" : ""}>${esc(x.ip)} · ${esc(x.hint)}</option>`).join("")}</select>
+      <div class="small muted">This PC has ${s.ips.length} network addresses. Pick the one on the same network as your phone: it usually
+        starts like your phone's Wi-Fi address (phone: Settings → Wi-Fi → your network → IP address). Scan the new code after changing it.</div></div>` : ""}
     ${s.enabled && s.pair_svg ? `<div class="qr-wrap"><div class="qr-img">${s.pair_svg}</div><div style="flex:1;min-width:220px">
         <ol class="small">
           <li>Scan this code with your phone's camera. It opens the swatch page and remembers this PC.</li>
-          <li>From now on, scanning a swatch with your phone shows <b>Send to my PC</b>. Tap it, pick the toolhead, send.</li>
-          <li>A banner appears here: click <b>Review</b> to add it, install it into Orca and load it.</li>
+          <li>From now on, scanning a swatch with your phone shows <b>Already a profile? Load it into a toolhead</b> and
+            <b>New filament? Send it to my PC</b>.</li>
+          <li>New filaments show a banner here: click <b>Review</b> to add it, install it into Orca and load it.</li>
         </ol>
         <p class="small muted">The first time, Windows may ask whether to allow Filament Forge on private networks: choose
           <b>Allow</b> (private networks only).</p>
         <p class="small muted">Phone page: <a href="${esc(s.phone_url)}" target="_blank" rel="noopener">${esc(s.phone_url)}</a></p>
       </div></div>
+      <details class="small" style="margin-top:6px"><summary><b>Phone says "Webpage not available" or "unreachable"?</b></summary>
+        <ul>
+          <li><b>Wrong address:</b> ${s.ips.length > 1 ? "try another address above, then scan the new code" : "the phone can't find this PC at " + esc(s.ip)}.
+            The phone's own Wi-Fi address should start with the same first three numbers (e.g. 192.168.50.x).</li>
+          <li><b>Different network:</b> the phone must be on the same Wi-Fi as this PC, not mobile data or a <b>guest</b> Wi-Fi
+            (guest networks keep devices apart). Some mesh routers also have "AP/client isolation": turn it off.</li>
+          <li><b>Windows firewall:</b> if you didn't click Allow the first time, open <b>Windows Security → Firewall → Allow an app through
+            firewall</b> and tick <b>Private</b> for FilamentForge. Your Wi-Fi should be set as a <b>Private</b> network in Windows.</li>
+          <li><b>Test:</b> open the phone page link above on the phone's browser by typing it in. If that loads, scan the pairing code again.</li>
+        </ul></details>
       <div class="actions"><button type="button" id="ph-new">Unpair all phones (new code)</button></div>` : ""}
     <div class="actions"><button value="cancel" formnovalidate>Close</button></div>`, () => {});
   form.elements.on.onchange = guard(async () => {
     await api("/api/settings/phone", { method: "PUT", json: { enabled: form.elements.on.checked } });
     phoneDialog();
+  });
+  if (form.elements.host) form.elements.host.onchange = guard(async () => {
+    await api("/api/settings/phone", { method: "PUT", json: { enabled: true, host: form.elements.host.value } });
+    toast("Address changed: scan the new code with your phone"); phoneDialog();
   });
   if ($("#ph-new", form)) $("#ph-new", form).onclick = guard(async () => {
     if (!confirm("Every paired phone will need to scan the new code. Continue?")) return;
