@@ -67,6 +67,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if (db.get_setting("phone") or {}).get("enabled"):
                 phone_srv.start()
             share_worker.start()
+            try:
+                keep_hook(force=True)
+            except Exception:  # noqa: BLE001 - never stop the app starting over this
+                pass
         count_pending_usage()
         try:
             yield
@@ -1479,6 +1483,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         Orca saves its slots to OrcaSlicer.conf within a second or so of a change, so this
         is cheap to call every few seconds: it only reads the file when it has changed.
         """
+        keep_hook()
         mtime = orca_link.conf_mtime()
         refresh_fields = force or time.time() - sync_state["fields_at"] > 60
         if not force and mtime == sync_state["mtime"] and not refresh_fields and sync_state["result"]:
@@ -2036,14 +2041,54 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             except (ValueError, TypeError, HTTPException):
                 continue
 
+    def hook_command() -> str:
+        if getattr(sys, "frozen", False):
+            return f'"{sys.executable}" --report'
+        return f'"{sys.executable}" "{Path(__file__).resolve().parent.parent / "run.py"}" --report'
+
+    hook_state = {"at": 0.0, "added": []}
+
+    def keep_hook(force: bool = False) -> list[str]:
+        """Keep the usage hook in every process preset of yours, so new ones get it too (every 30 s)."""
+        if not force and (time.time() - hook_state["at"] < 30 or db.get_setting("hook_auto") is False):
+            return []
+        hook_state["at"] = time.time()
+        try:
+            added = orca.ensure_hook(hook_command())
+        except OSError:
+            return []
+        if added:
+            hook_state["added"] = (added + hook_state["added"])[:20]
+        return added
+
+    def current_process() -> str | None:
+        conf = orca_link.read_conf()
+        printer = (conf.get("presets") or {}).get("machine")
+        for e in conf.get("orca_presets") or []:
+            if isinstance(e, dict) and e.get("machine") == printer and e.get("process"):
+                return str(e["process"])
+        return (conf.get("presets") or {}).get("process")
+
     @app.get("/api/usage/hook")
     def usage_hook():
-        """What to paste into Orca's post-processing scripts box."""
-        if getattr(sys, "frozen", False):
-            cmd = f'"{sys.executable}" --report'
-        else:
-            cmd = f'"{sys.executable}" "{Path(__file__).resolve().parent.parent / "run.py"}" --report'
-        return {"command": cmd}
+        """The post-processing line, and which of your Orca process presets have it."""
+        cmd = hook_command()
+        presets = orca.hook_status(cmd)
+        cur = current_process()
+        mine = {x["name"] for x in presets}
+        return {"command": cmd, "auto": db.get_setting("hook_auto") is not False, "presets": presets,
+                "recently_added": hook_state["added"], "current_process": cur,
+                "current_is_system": bool(cur) and cur not in mine}
+
+    class HookIn(BaseModel):
+        auto: bool
+
+    @app.put("/api/settings/hook")
+    def set_usage_hook(body: HookIn):
+        db.set_setting("hook_auto", body.auto)
+        if body.auto:
+            keep_hook(force=True)
+        return usage_hook()
 
     @app.post("/api/scan-swatch")
     def scan_swatch(file: UploadFile = File(...), import_now: bool = Form(True)):
@@ -2595,10 +2640,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     def _share_loop():
         while not share_stop.wait(30):
-            try:
-                sync_all()
-            except Exception:  # noqa: BLE001
-                pass
+            for job in (sync_all, keep_hook):  # also with no browser tab open
+                try:
+                    job()
+                except Exception:  # noqa: BLE001
+                    pass
 
     share_worker = _threading.Thread(target=_share_loop, name="share-sync", daemon=True)
 

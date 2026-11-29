@@ -516,3 +516,60 @@ def orca_running() -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return "orca-slicer" in out.lower() or "orcaslicer" in out.lower()
+
+
+# ------------------------------------------------- the usage hook in process presets
+def is_hook_line(line: str) -> bool:
+    """A Filament Forge usage hook, wherever the app was when it was added."""
+    low = str(line).lower()
+    return "--report" in low and ("filamentforge" in low.replace(" ", "") or "run.py" in low)
+
+
+def process_presets(root: Path | None = None) -> list[Path]:
+    """Your own process (print settings) presets, in every Orca account folder."""
+    root = root or config_dir()
+    user = (root / "user") if root else None
+    if not user or not user.is_dir():
+        return []
+    return sorted(f for acct in user.iterdir() if (acct / "process").is_dir() for f in (acct / "process").glob("*.json"))
+
+
+def hook_status(cmd: str, root: Path | None = None) -> list[dict]:
+    out = []
+    for f in process_presets(root):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        lines = data.get("post_process") or []
+        lines = [lines] if isinstance(lines, str) else [str(x) for x in lines]
+        out.append({"name": str(data.get("name") or f.stem), "path": str(f),
+                    "has_hook": cmd in lines, "old_hook": any(is_hook_line(x) and x != cmd for x in lines)})
+    return out
+
+
+def ensure_hook(cmd: str, root: Path | None = None) -> list[str]:
+    """Add the usage hook to every process preset that's missing it, and update old ones
+    (e.g. after the app moved). Other post-processing scripts are kept. Returns the names changed."""
+    changed = []
+    for f in process_presets(root):
+        try:
+            raw = f.read_text(encoding="utf-8")
+            data = json.loads(raw)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        lines = data.get("post_process") or []
+        lines = [lines] if isinstance(lines, str) else [str(x) for x in lines]
+        new = [x for x in lines if x.strip() and not is_hook_line(x)] + [cmd]
+        if new == lines:
+            continue
+        data["post_process"] = new
+        tmp = f.with_name(f.name + ".ff-tmp")
+        tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, f)
+        changed.append(str(data.get("name") or f.stem))
+    return changed
