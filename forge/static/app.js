@@ -1441,12 +1441,16 @@ async function pluginDialog() {
       bundle and reloaded live. Needs <b>OrcaSlicer 2.5.2 or newer</b> (Help → About).</p>
     <ol>
       <li><a class="btn" href="/api/orca/plugin/file" download>Download the plugin</a> (<code>filament_forge_link.py</code>).</li>
-      <li>In Orca, open the <b>Plugins</b> dialog and install it from that file.</li>
-      <li>Run <b>Filament Forge Link</b> from the Plugins dialog. It keeps running in the background until you close Orca, so do
-        this each time you open Orca.</li>
-      <li>The first time, Orca asks whether the plugin may connect to <code>http://127.0.0.1</code>: allow it. (That's this app,
-        on this computer only.)</li>
+      <li>In Orca, open the <b>Plugins</b> dialog and install it from that file (<b>Install plugin</b>). Already have it? Remove
+        the old one first: version 0.2.0 asks for its permission properly.</li>
+      <li>When Orca loads it, it asks whether the plugin may connect to <code>http://127.0.0.1</code>: <b>allow</b> it. (That's
+        this app, on this computer only.)</li>
+      <li><b>Start it:</b> in the Plugins dialog, expand <b>Filament Forge Link</b> and click <b>Run</b> (or run it from Speed Dial).
+        "Activated" only means it's loaded: <b>Orca doesn't start plugins by itself</b>, so do this each time you open Orca.
+        It keeps running in the background until you close Orca.</li>
     </ol>
+    <p class="small muted">Filaments you pick here while it isn't running wait, and go into Orca as soon as you start it.
+      With Orca closed, the app sets the slot in Orca's settings instead, so you don't need the plugin for that.</p>
     <p class="small muted">If the filament preset in that slot has unsaved changes, Orca asks what to do with them first; that's
       normal. Slot changes you make in Orca still show up here by themselves (Printers → Link from Orca).</p>
     ${st.commands.length ? `<h3>Recent</h3><ul class="small">${st.commands.slice().reverse().map((c) =>
