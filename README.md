@@ -286,6 +286,15 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
 
+### Will it fit?
+
+As soon as you **slice** a plate in Orca (before exporting or sending), the **Printers** and **Spools** pages show
+**Will it fit?**: for each toolhead the plate uses, how many grams it needs, how much the loaded spool has, and
+whether it fits, is tight (less than 10% or 15 g to spare), or is short. It also says if Orca's filament for a
+toolhead isn't the one Orbit has loaded there. If it won't fit, you get a Windows notification too.
+
+Orbit reads the sliced G-code Orca keeps in its temporary folder, so there's nothing to set up.
+
 ### Spool tags
 
 Each spool has a permanent **tag ID** (8 letters and numbers, e.g. `GGB64MSR`). On **Spools**, click **Tag** on a spool:

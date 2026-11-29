@@ -72,6 +72,7 @@ function show(view) {
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
   ({ filaments: renderFilaments, profiles: loadProfiles, calibrate: renderCalibrate, printers: renderPrinters,
     spools: renderSpools, friends: renderFriends, settings: renderSettings })[view]?.();
+  if (view === "printers" || view === "spools") drawFit();
   try { localStorage.setItem("ff-view", view); } catch {}
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -113,6 +114,35 @@ async function loadBackground() {
   if (bg.mode !== "stars" && !bg.items.length) bg = await api("/api/backgrounds/refresh", { json: {} }).catch(() => bg);
   applyBackground(bg);
   return bg;
+}
+
+/* Will it fit? The plate just sliced in Orca against the spool in each toolhead. */
+const FIT_LABEL = { ok: "Fits", tight: "Tight", short: "Not enough", unknown: "No spool tracked" };
+const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+
+async function drawFit() {
+  const slots = $$(".view.active .fit-slot");
+  if (!slots.length) return;
+  const r = await api("/api/fit").catch(() => null);
+  if (!r) return;
+  const html = !r.found ? `<div class="fit-card empty"><b>Will it fit?</b> <span class="small muted">${esc(r.message)}</span></div>` :
+    `<div class="fit-card ${r.verdict}">
+      <div class="fit-head"><b>Will it fit?</b><span class="pill ${{ ok: "high", tight: "medium", short: "low", unknown: "" }[r.verdict]}">${
+        { ok: "Yes, everything fits", tight: "Yes, but it's tight", short: "No: not enough filament", unknown: "Some toolheads have no spool tracked" }[r.verdict]}</span>
+        <span class="small muted">Sliced ${ago(r.sliced_at)}${r.printer ? ` · ${esc(r.printer.split(" (")[0])}` : ""}${r.print_time ? ` · ${esc(r.print_time)}` : ""} · ${Math.round(r.total_g)} g in total</span></div>
+      <div class="fit-rows">${r.slots.map((s) => {
+        const pct = s.left_g ? Math.min(100, Math.round(100 * s.needs_g / Math.max(s.left_g, 0.1))) : 0;
+        return `<div class="fit-row ${s.verdict}">
+          <span class="swatch" style="background:${esc(s.colour || "#ccc")}"></span>
+          <div class="fit-what"><b>T${s.slot}</b> ${esc(s.preset || "")}
+            <div class="small muted">${s.spool ? `${esc(s.spool)}: ${Math.round(s.left_g)} g left` : "No spool picked for this toolhead"}${s.mismatch ? ` · <span class="warn-text" style="display:inline">Orbit has ${esc(s.loaded)} loaded here</span>` : ""}</div></div>
+          <div class="fit-bar">${s.left_g != null ? `<div class="bar-meter ${s.verdict === "ok" ? "" : "low"}"><span style="width:${pct}%"></span></div>
+            <div class="small"><b>${Math.round(s.needs_g)} g</b> needed${s.after_g != null ? ` · ${s.after_g >= 0 ? `${Math.round(s.after_g)} g left after` : `${Math.round(-s.after_g)} g short`}` : ""}</div>`
+            : `<div class="small"><b>${Math.round(s.needs_g)} g</b> needed</div>`}</div>
+          <span class="pill ${{ ok: "high", tight: "medium", short: "low", unknown: "" }[s.verdict]}">${FIT_LABEL[s.verdict]}</span>
+        </div>`; }).join("")}</div>
+    </div>`;
+  slots.forEach((el) => { if (el.innerHTML !== html) el.innerHTML = html; });
 }
 
 /* Settings → Health check: everything Orbit needs, and a button to fix each. */
@@ -2286,6 +2316,7 @@ $("#count-gcode-file").onchange = guard(async (ev) => {
 async function followOrca() {
   if (document.visibilityState !== "visible") return;
   try {
+    drawFit();
     const r = await api("/api/orca/live");
     if (r.alerts !== state.alertCount) { state.alertCount = r.alerts; showAlerts(); }
     if (!r.changed?.length) return;

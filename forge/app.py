@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backgrounds, cal_photo, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
+from . import backgrounds, cal_photo, fit, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -2048,7 +2048,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     # ---------------------------------------------------------------- alerts
     app.state.notify = None  # set by the desktop app: shows a Windows notification from the tray icon
-    NOTIFY_KINDS = {"low": "Not enough filament", "new_filament": "New filament in Orca", "share": "From a friend"}
+    NOTIFY_KINDS = {"fit": "Won't fit", "low": "Not enough filament", "new_filament": "New filament in Orca", "share": "From a friend"}
 
     def alert(kind: str, message: str, data: dict | None = None) -> None:
         db.insert("alerts", {"kind": kind, "message": message, "data": data or {}})
@@ -2239,6 +2239,59 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if isinstance(e, dict) and e.get("machine") == printer and e.get("process"):
                 return str(e["process"])
         return (conf.get("presets") or {}).get("process")
+
+    # ------------------------------------------------ will it fit?
+    fit_state = {"key": None, "result": None, "at": 0.0}
+
+    def fit_check(path: Path | None = None) -> dict:
+        """The plate just sliced in Orca against the spools in each toolhead."""
+        path = path or fit.latest_slice()
+        if not path:
+            return {"found": False, "message": "Slice a plate in Orca and it shows up here (nothing sliced in the last 12 hours)."}
+        try:
+            key = (str(path), path.stat().st_mtime)
+        except OSError:
+            return {"found": False, "message": "The sliced plate went away (Orca cleans up when it closes)."}
+        if fit_state["key"] == key and time.time() - fit_state["at"] < 5:
+            return fit_state["result"]
+        u = fit.read_slice(path)
+        printers_ = db.all("SELECT * FROM printers ORDER BY id")
+        pr = next((x for x in printers_ if u.get("printer") and x["data"].get("orca_printer") == u["printer"]), None) \
+            or next((x for x in printers_ if x["data"].get("orca_link")), None) or (printers_[0] if printers_ else None)
+        loaded = (pr or {}).get("data", {}).get("loaded") or {}
+        rows = []
+        for sl in u["slots"]:
+            n = sl["slot"]
+            here = loaded.get(str(n)) or {}
+            prof = profile_for_preset(sl.get("preset"))
+            sid = here.get("spool_id") if not prof or here.get("profile_id") in (None, prof["id"]) else None
+            if sid is None and prof:
+                sid = pick_spool(prof["id"], None)
+            sp = db.one("SELECT * FROM spools WHERE id = ?", (sid,)) if sid else None
+            left = sp["remaining_g"] if sp else None
+            rows.append({"slot": n, "needs_g": round(sl["grams"], 1), "preset": clean_orca_name(sl.get("preset")),
+                         "colour": sl.get("colour"), "spool": spool_view(sp)["label"] if sp else None,
+                         "left_g": round(left, 1) if left is not None else None,
+                         "after_g": round(left - sl["grams"], 1) if left is not None else None,
+                         "verdict": fit.verdict(sl["grams"], left),
+                         "mismatch": bool(prof and here.get("profile_id") and here.get("profile_id") != prof["id"]),
+                         "loaded": (here.get("name") or "").split(" @")[0] or None})
+        order = ["short", "unknown", "tight", "ok"]
+        worst = min((r["verdict"] for r in rows), key=order.index, default="ok")
+        result = {"found": True, "printer": pr["name"] if pr else None, "sliced_at": u["sliced_at"], "print_time": u.get("print_time"),
+                  "total_g": u["total_g"], "slots": rows, "verdict": worst}
+        if worst == "short" and db.get_setting("fit_told") != f"{key[0]}|{key[1]}":
+            db.set_setting("fit_told", f"{key[0]}|{key[1]}")
+            short = [r for r in rows if r["verdict"] == "short"]
+            alert("fit", "Just sliced: " + "; ".join(
+                f"T{r['slot']} needs {r['needs_g']:.0f} g but {r['spool']} has {r['left_g']:.0f} g" for r in short)
+                + ". Swap in a fuller spool before printing.", {"slots": [r["slot"] for r in short]})
+        fit_state.update(key=key, result=result, at=time.time())
+        return result
+
+    @app.get("/api/fit")
+    def will_it_fit():
+        return fit_check()
 
     # ------------------------------------------------ health check
     @app.get("/api/health")
@@ -3069,7 +3122,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     def _share_loop():
         while not share_stop.wait(30):
-            for job in (sync_all, keep_hook, keep_backgrounds, keep_backups, keep_updates):  # also with no browser tab open
+            for job in (sync_all, keep_hook, keep_backgrounds, keep_backups, keep_updates, fit_check):  # also with no browser tab open
                 try:
                     job()
                 except Exception:  # noqa: BLE001
