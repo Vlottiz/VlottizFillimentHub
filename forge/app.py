@@ -2240,6 +2240,99 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 return str(e["process"])
         return (conf.get("presets") or {}).get("process")
 
+    # ------------------------------------------------ health check
+    @app.get("/api/health")
+    def health():
+        """Everything Orbit needs set up, with what to do about each. ok / warn / bad / info."""
+        out = []
+
+        def add(key, title, status, detail, fix=None, fix_label=None):
+            out.append({"key": key, "title": title, "status": status, "detail": detail, "fix": fix, "fix_label": fix_label})
+
+        u = get_username()
+        add("username", "Your username", "ok" if u["confirmed"] else "warn",
+            f"You're {u['username']}: your filaments appear in Orca under that name." if u["confirmed"]
+            else "Not chosen yet: it's the name your filaments get in Orca and what friends see.", None if u["confirmed"] else "username", "Choose")
+
+        root = orca.config_dir()
+        add("orca", "OrcaSlicer", "ok" if root and root.is_dir() else "bad",
+            f"Found Orca's settings at {root}." if root and root.is_dir()
+            else "Orca's settings folder wasn't found. Install OrcaSlicer and open it once, then check again.")
+
+        prs = db.all("SELECT * FROM printers ORDER BY id")
+        linked = [pr for pr in prs if pr["data"].get("orca_link")]
+        if not prs:
+            add("printer", "Your printer", "bad", "No printer set up yet.", "setup", "Set up a printer")
+        elif not linked:
+            add("printer", "Your printer", "warn", f"{len(prs)} printer{'s' if len(prs) > 1 else ''}, but none linked to Orca, "
+                "so Orca's filament slots don't show up here.", "link", "Link from Orca")
+        else:
+            add("printer", "Your printer", "ok", f"{', '.join(pr['name'] for pr in linked)} linked to Orca.")
+
+        hook = usage_hook()
+        have = sum(1 for x in hook["presets"] if x["has_hook"])
+        if not hook["auto"] and not have:
+            add("hook", "Counting prints from Orca", "bad", "Orca isn't set up to tell Orbit what each print uses.", "hook_on", "Turn it on")
+        elif hook["current_is_system"]:
+            add("hook", "Counting prints from Orca", "warn", f"Orca is using its own process preset ({hook['current_process']}), which "
+                "can't hold the hook. Save it as your own preset in Orca (the save icon next to the process).", "spools", "Details")
+        elif hook["presets"] and have < len(hook["presets"]):
+            add("hook", "Counting prints from Orca", "warn" if not hook["auto"] else "ok",
+                f"{have} of {len(hook['presets'])} process presets have the hook." + (" The rest get it within 30 s." if hook["auto"] else ""),
+                None if hook["auto"] else "hook_on", "Add it to all")
+        else:
+            add("hook", "Counting prints from Orca", "ok" if have else "warn",
+                f"All {have} of your process presets have the hook." if have else "You don't have process presets of your own yet: save one in Orca.")
+
+        st = plugin_status()
+        if st["connected"] and not st["outdated"]:
+            add("plugin", "Orbit Link (Orca plugin)", "ok", f"Connected (version {st['version']}): toolheads you pick go straight into Orca.")
+        elif st["outdated"]:
+            add("plugin", "Orbit Link (Orca plugin)", "warn", f"An older version ({st['version']}) is installed: update it so it starts with Orca.", "plugin", "Update")
+        else:
+            add("plugin", "Orbit Link (Orca plugin)", "info", "Not connected. Without it, Orca's slot is set when Orca is closed, or you pick it in Orca. "
+                "Is Orca open? Installed, it starts with Orca.", "plugin", "Set up")
+
+        ph = get_phone_settings()
+        add("phone", "Phone", "ok" if ph["enabled"] and ph["running"] else ("bad" if ph["enabled"] else "info"),
+            f"On at {ph['ip']}:{ph['port']}." if ph["enabled"] and ph["running"] else
+            (f"Couldn't start: {ph['error']}" if ph["enabled"] else "Off. Turn it on to scan swatches and spool tags with your phone."),
+            None if ph["enabled"] and ph["running"] else "phone", "Set up")
+
+        bk = auto_backups()
+        from datetime import date
+        last = bk[0]["date"] if bk else None
+        days = (date.today() - date.fromisoformat(max(b["date"] for b in bk))).days if bk else None
+        add("backups", "Backups", "ok" if days is not None and days <= 1 else "warn",
+            f"{len(bk)} automatic backups; the newest is from {last}." if bk else "No automatic backup yet.",
+            None if days is not None and days <= 1 else "backup_now", "Back up now")
+
+        up = app.state.updater.check()
+        add("updates", "Updates", "warn" if up["available"] else ("info" if up["error"] else "ok"),
+            f"Orbit {up['latest']} is available (you have {up['current']})." if up["available"] else
+            (up["error"] or f"Orbit {up['current']} is the latest."), "update" if up["available"] else None, "Update")
+
+        bg = get_backgrounds()
+        add("nasa", "NASA backgrounds", "ok" if bg["items"] or bg["mode"] == "stars" else "info",
+            "Plain stars (your choice)." if bg["mode"] == "stars" else
+            (f"{len(bg['items'])} Hubble pictures." if bg["items"] else (bg["error"] or "Not fetched yet.")),
+            None if bg["items"] or bg["mode"] == "stars" else "bg_refresh", "Get pictures")
+
+        add("ai", "AI helper", "ok" if ai.ready() else "info",
+            "Ready." if ai.ready() else "Off. It's optional: it reads store pages, photos and spec pages for you.",
+            None if ai.ready() else "ai", "Set up")
+
+        empty = [f"{pr['name'].split(' (')[0]} T{n}" for pr in linked for n, v in (pr["data"].get("loaded") or {}).items()
+                 if v and v.get("profile_id") and not v.get("spool_id")]
+        if empty:
+            add("spools", "Spools in toolheads", "info", f"No spool picked for {', '.join(empty)}, so prints there aren't taken off a spool.",
+                "printers", "Pick spools")
+
+        order = {"bad": 0, "warn": 1, "info": 2, "ok": 3}
+        out.sort(key=lambda x: order[x["status"]])
+        worst = out[0]["status"] if out else "ok"
+        return {"checks": out, "worst": worst, "problems": sum(1 for x in out if x["status"] in ("bad", "warn")), "version": VERSION}
+
     # ------------------------------------------------ updates
     app.state.updater = updates.Updater(VERSION)
     app.state.quit = None  # set by the desktop app: quits Orbit cleanly (used to restart after an update)

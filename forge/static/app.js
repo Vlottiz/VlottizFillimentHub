@@ -62,7 +62,7 @@ function openDialog(html, onSubmit) {
 }
 
 /* ---------- navigation ---------- */
-const SETTINGS_TABS = { backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI(),
+const SETTINGS_TABS = { health: () => renderHealth(), backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI(),
   look: () => renderLook(), updates: () => renderUpdates() };
 
 function show(view) {
@@ -79,7 +79,7 @@ $$("#tabs button").forEach((b) => (b.onclick = () => show(b.dataset.view)));
 $("#brand").onclick = (ev) => { ev.preventDefault(); show("filaments"); };
 
 function renderSettings() {
-  const tab = state.settingsTab || "backup";
+  const tab = state.settingsTab || "health";
   $$("[data-stab]").forEach((b) => b.classList.toggle("active", b.dataset.stab === tab));
   $$("[data-stab-pane]").forEach((x) => (x.hidden = x.dataset.stabPane !== tab));
   SETTINGS_TABS[tab]();
@@ -113,6 +113,60 @@ async function loadBackground() {
   if (bg.mode !== "stars" && !bg.items.length) bg = await api("/api/backgrounds/refresh", { json: {} }).catch(() => bg);
   applyBackground(bg);
   return bg;
+}
+
+/* Settings → Health check: everything Orbit needs, and a button to fix each. */
+const HEALTH_FIX = {
+  username: () => usernameDialog(false, () => renderHealth()),
+  setup: () => printerSetupDialog(false),
+  link: () => linkOrcaDialog(null),
+  hook_on: async () => { await api("/api/settings/hook", { method: "PUT", json: { auto: true } }); toast("The hook is added to your process presets"); },
+  spools: () => show("spools"),
+  printers: () => show("printers"),
+  plugin: () => pluginDialog(),
+  phone: () => phoneDialog(),
+  backup_now: async () => { await api("/api/backups/now", { json: {} }); toast("Backed up"); },
+  update: () => { state.settingsTab = "updates"; renderSettings(); },
+  bg_refresh: async () => { const r = await api("/api/backgrounds/refresh", { json: {} }); applyBackground(r); toast(r.error || `${r.items.length} pictures from NASA`, !!r.error); },
+  ai: () => { state.settingsTab = "ai"; renderSettings(); },
+};
+
+function healthBadge(h) {
+  const b = $("#health-badge");
+  if (!b) return;
+  b.hidden = !h.problems;
+  b.textContent = h.problems;
+  b.className = "badge " + h.worst;
+  b.title = h.problems ? `${h.problems} thing${h.problems > 1 ? "s" : ""} to fix: Settings → Health check` : "";
+}
+
+async function checkHealth() {
+  const h = await api("/api/health").catch(() => null);
+  if (h) healthBadge(h);
+  return h;
+}
+
+async function renderHealth() {
+  const box = $("#health-body");
+  const h = await checkHealth();
+  if (!h) return;
+  const icon = { ok: "✓", warn: "!", bad: "✕", info: "i" };
+  box.innerHTML = `<div class="health-head ${h.worst}">
+      <div class="health-orb">${h.problems ? h.problems : "✓"}</div>
+      <div><div class="title">${h.problems ? `${h.problems} thing${h.problems > 1 ? "s" : ""} to look at` : "All systems go"}</div>
+        <div class="small muted">Orbit ${esc(h.version)} · checked just now</div></div>
+      <button type="button" id="hc-again">Check again</button>
+    </div>
+    <div class="health-list">${h.checks.map((c) => `<div class="hc ${c.status}">
+      <span class="hc-icon">${icon[c.status]}</span>
+      <div class="hc-text"><b>${esc(c.title)}</b><div class="small muted">${esc(c.detail)}</div></div>
+      ${c.fix ? `<button type="button" class="${c.status === "bad" || c.status === "warn" ? "primary" : ""}" data-fix="${esc(c.fix)}">${esc(c.fix_label || "Fix")}</button>` : ""}
+    </div>`).join("")}</div>`;
+  $("#hc-again").onclick = guard(() => renderHealth());
+  $$("[data-fix]", box).forEach((b) => (b.onclick = guard(async () => {
+    await HEALTH_FIX[b.dataset.fix]?.();
+    if (["hook_on", "backup_now", "bg_refresh"].includes(b.dataset.fix)) renderHealth();
+  })));
 }
 
 /* Settings → Updates */
@@ -2816,6 +2870,8 @@ async function usernameDialog(first, after) {
     pollAI();
     loadBackground();
     setInterval(loadBackground, 30 * 60 * 1000);  // a new day's picture without reloading
+    setTimeout(checkHealth, 4000);
+    setInterval(checkHealth, 5 * 60 * 1000);
     const askPrinter = async () => {
       const ps = await api("/api/settings/printer-setup").catch(() => ({ done: true }));
       if (ps.done) return;

@@ -401,6 +401,13 @@ data and a random mailbox name. If your friend's app is closed, the relay holds 
 and your app re-sends every 4 hours until their app confirms it, for up to a week. You can point both apps at your
 own ntfy relay under **How it works / relay**. With sharing off, nothing is sent or fetched.
 
+## Health check
+
+**Settings → Health check** lists everything Orbit needs, worst first, each with a button that fixes it or takes you
+there: your username, OrcaSlicer, your printer and its Orca link, the print-counting hook, the Orbit Link plugin, your
+phone, backups, updates, NASA backgrounds, the AI helper, and toolheads with no spool picked. When something needs
+looking at, a small number shows next to **Settings** in the top bar.
+
 ## If it freezes or crashes
 
 - **Clicking inside Orbit's black window** used to pause the whole app until you pressed a key

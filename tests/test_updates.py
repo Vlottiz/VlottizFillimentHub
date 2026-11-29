@@ -55,6 +55,10 @@ def test_offline_and_source_runs(tmp_path, monkeypatch):
     u = updates.Updater("1.0.0", exe=None, get=offline)
     info = u.check()
     assert info["available"] is False and "Couldn't check" in info["error"] and info["can_install"] is False
+    import urllib.error
+    def no_releases(*a, **k):
+        raise urllib.error.HTTPError(updates.LATEST, 404, "Not Found", {}, None)
+    assert "No releases published yet" in updates.Updater("1.0.0", get=no_releases).check()["error"]
     from forge import app as app_mod
     monkeypatch.setattr(app_mod, "DATA_DIR", tmp_path)
     monkeypatch.setattr(app_mod, "PHOTO_DIR", tmp_path / "photos")

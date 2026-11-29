@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -57,8 +58,11 @@ class Updater:
         if force or time.time() - self.state["checked_at"] > CHECK_EVERY:
             try:
                 self.state.update(latest=latest_release(self.get), error=None)
-            except Exception as e:  # noqa: BLE001 - offline, or no releases yet
-                self.state["error"] = f"Couldn't check for updates ({type(e).__name__})"
+            except urllib.error.HTTPError as e:
+                self.state["error"] = ("No releases published yet: the first one appears after the next change is merged into main."
+                                       if e.code == 404 else f"GitHub said {e.code} when checking for updates; it tries again later.")
+            except Exception:  # noqa: BLE001 - offline
+                self.state["error"] = "Couldn't check for updates (no internet?); it tries again later."
             self.state["checked_at"] = time.time()
         latest = self.state["latest"] or {}
         return {"current": self.current, "latest": latest.get("version"), "available": newer(latest.get("version"), self.current),

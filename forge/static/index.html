@@ -28,7 +28,7 @@
     <button data-view="calibrate">Calibrate</button>
     <button data-view="printers">Printers</button>
     <button data-view="friends">Friends</button>
-    <button data-view="settings" title="Orca, backups, AI, phone">Settings <span id="ai-dot" class="dot" title="AI helper"></span></button>
+    <button data-view="settings" title="Health check, Orca, backups, phone, AI">Settings <span id="health-badge" class="badge" hidden></span><span id="ai-dot" class="dot" title="AI helper"></span></button>
   </nav>
 </header>
 
@@ -93,16 +93,18 @@
 
   <section id="view-settings" class="view">
     <div class="bar">
-      <div class="heading"><h1>Settings</h1><p>Orca, backups, the AI helper and your phone.</p></div>
+      <div class="heading"><h1>Settings</h1><p>Check everything works, and set up Orca, backups, your phone, the AI and the look.</p></div>
     </div>
     <div class="seg" role="tablist" id="settings-tabs">
-      <button type="button" data-stab="backup" class="active">Orca &amp; backup</button>
+      <button type="button" data-stab="health" class="active">Health check</button>
+      <button type="button" data-stab="backup">Orca &amp; backup</button>
       <button type="button" data-stab="connect">Phone &amp; plugin</button>
       <button type="button" data-stab="ai">AI helper</button>
       <button type="button" data-stab="look">Background</button>
       <button type="button" data-stab="updates">Updates</button>
     </div>
-    <div class="stab" data-stab-pane="backup" id="backup-body"></div>
+    <div class="stab" data-stab-pane="health" id="health-body"></div>
+    <div class="stab" data-stab-pane="backup" id="backup-body" hidden></div>
     <div class="stab" data-stab-pane="connect" id="connect-body" hidden></div>
     <div class="stab" data-stab-pane="ai" id="ai-body" hidden></div>
     <div class="stab" data-stab-pane="look" id="look-body" hidden></div>

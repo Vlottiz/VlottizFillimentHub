@@ -96,7 +96,7 @@ class Library:
             else:
                 idx = {**idx, "fetched_at": time.time(), "error": "NASA returned no Hubble galaxy images"}
         except Exception as e:  # noqa: BLE001 - offline, NASA down: keep what we have
-            idx = {**idx, "fetched_at": time.time(), "error": f"Couldn't reach NASA ({type(e).__name__})"}
+            idx = {**idx, "fetched_at": time.time(), "error": "Couldn't reach NASA right now (no internet?); it tries again later"}
         self.dir.mkdir(parents=True, exist_ok=True)
         self.index_file.write_text(json.dumps(idx, indent=1), encoding="utf-8")
         return idx
