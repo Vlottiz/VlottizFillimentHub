@@ -201,6 +201,16 @@ On **Printers**, click a toolhead (T1–T4) to say what's in it: pick one of you
 Orca are listed first), which spool it is (so prints come off the right one), and, with the Orca plugin running, tick
 **Also put it in Orca's filament slot**. With a printer linked to Orca, changing a slot in Orca also updates it here.
 
+**New filament in Orca:** when you put a filament in an Orca slot that the app doesn't have, a banner asks
+*"New filament detected on U1 T2: Panchroma PLA. Would you like to make Panchroma PLA in Filament Forge?"*
+
+- **Yes** opens a form filled in from Orca's preset (brand, name, material, colour). Save it and it goes into your
+  **Filaments** log. It can also become a profile with Orca's settings, and it's set as what's in that toolhead.
+  Type a **weight on the spool** (optional) and it's added on **Spools** too, so you can see how much is left.
+- **No** stops it asking about that filament again.
+- **Generic presets** (Generic PLA, Generic PETG…) ask every time, because they could be any filament. Say what it
+  really is (brand, name) when you answer Yes.
+
 **Cancelled or failed prints:** the app counts a print when Orca exports or sends it; it can't see the printer, so it
 doesn't know if you cancel. On **Spools → Recent prints**, click **failed part way** (and say how far it got) or
 **didn't print**, and the spool gets the filament back.

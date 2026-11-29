@@ -218,7 +218,7 @@ table.usage td { vertical-align: top; }
 table.usage select { max-width: 200px; margin-top: 2px; }
 
 #alerts { margin-bottom: 12px; display: grid; gap: 6px; }
-.alert.share, .alert.phone { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); border-color: var(--accent); }
+.alert.share, .alert.phone, .alert.new_filament { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); border-color: var(--accent); }
 .alert { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 14px;
   border-radius: 10px; background: color-mix(in srgb, var(--bad) 12%, var(--panel)); border: 1px solid var(--bad); }
 .dry-due { color: var(--bad); font-weight: 600; }

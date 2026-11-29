@@ -1357,7 +1357,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def profile_for_preset(name: str | None) -> dict | None:
         if not name:
             return None
-        return _find_profile_for({"name": name})
+        return _find_profile_for({"name": re.sub(r"^_(local|subscribed)/[^/]+/", "", name)})
 
     machine_cache: dict = {"files": None, "at": 0.0}
 
@@ -1449,6 +1449,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     loaded = {}
                     for i, name in enumerate(slots["filaments"][: int(d.get("toolheads") or len(slots["filaments"]))]):
                         prof = profile_for_preset(name)
+                        prev_name = (old.get(str(i + 1)) or {}).get("orca_name")
+                        if not prof and name != prev_name:
+                            new_filament_alert(pr, i + 1, name,
+                                               slots["colours"][i] if i < len(slots["colours"]) else None)
                         prev = old.get(str(i + 1)) or {}
                         colour = slots["colours"][i] if i < len(slots["colours"]) else None
                         loaded[str(i + 1)] = {
@@ -1472,6 +1476,132 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             {"slot": i + 1, "name": n, "colour": sel["colours"][i] if i < len(sel["colours"]) else None}
             for i, n in enumerate(sel["filaments"])], "changed": changed, "at": time.time()}
         return sync_state["result"]
+
+    # --------------------------------------- new filament loaded in Orca
+    def display_name(orca_name: str) -> str:
+        """'_local/vlottizff/Giantarm PLA' -> 'Giantarm PLA'"""
+        return re.sub(r"^_(local|subscribed)/[^/]+/", "", orca_name or "").strip()
+
+    def is_generic(orca_name: str) -> bool:
+        n = display_name(orca_name).lower()
+        return n.startswith(("generic", "default")) or " generic " in f" {n} " or n.endswith("@system") and \
+            n.split("@")[0].strip() in {m.lower() for m in materials.MATERIALS}
+
+    def new_filament_alert(pr: dict, slot: int, orca_name: str, colour: str | None) -> None:
+        """Ask once per filament (or every time for generic presets, which could be anything)."""
+        generic = is_generic(orca_name)
+        if not generic and display_name(orca_name).lower() in {x.lower() for x in (db.get_setting("orca_ignored") or [])}:
+            return
+        for a in db.all("SELECT * FROM alerts WHERE kind = 'new_filament' AND seen = 0"):
+            if a["data"].get("printer_id") == pr["id"] and a["data"].get("slot") == slot:
+                db.update("alerts", a["id"], {"seen": 1})  # an older question for this slot is out of date
+        nice = display_name(orca_name)
+        alert("new_filament", f"New filament detected on {pr['name'].split(' (')[0]} T{slot}: {nice}. "
+                              f"Would you like to make {nice} in Filament Forge?",
+              {"printer_id": pr["id"], "slot": slot, "orca_name": orca_name, "colour": colour, "generic": generic})
+
+    def find_orca_preset(orca_name: str) -> dict | None:
+        """An Orca filament preset by name, with what it inherits filled in."""
+        name = display_name(orca_name)
+        copies = orca.find_copies({orca_name.lower(), name.lower()})
+        if copies:
+            data = dict(copies[0]["content"])
+            parent = data.get("inherits")
+            if parent:
+                index = lookup.filament_index()
+                base = lookup.resolve(parent, index) if parent in index else {}
+                data = {**{k: v for k, v in base.items() if k not in ("name", "inherits", "instantiation")}, **data}
+            return data
+        index = lookup.filament_index()
+        if name in index:
+            data = lookup.resolve(name, index)
+            data["name"] = name
+            data.pop("instantiation", None)
+            return data
+        return None
+
+    @app.get("/api/orca/preset")
+    def orca_preset_info(name: str):
+        """What we can tell about a filament from its Orca preset, to fill in the new-filament form."""
+        data = find_orca_preset(name)
+        nice = display_name(name)
+        if not data:
+            return {"found": False, "name": nice, "generic": is_generic(name), "filament": {"name": nice}}
+        parsed = orca.from_preset({**data, "type": "filament"})
+        info = orca.filament_from_preset(parsed["name"] or nice, parsed["settings"], orca_group())
+        mat = ai_extract.guess_material(f"{info['name']} {parsed['material'] or ''}") or parsed["material"]
+        return {"found": True, "name": nice, "generic": is_generic(name),
+                "filament": {"brand": info.get("brand"), "name": info.get("name"), "colour_name": info.get("colour_name"),
+                             "colour_hex": parsed["settings"].get("default_filament_colour"),
+                             "material": mat if mat in materials.MATERIALS else None,
+                             "diameter": parsed["settings"].get("filament_diameter"), "spec": info.get("spec") or {}},
+                "settings_count": len(parsed["settings"])}
+
+    class AdoptIn(BaseModel):
+        orca_name: str
+        printer_id: int | None = None
+        slot: int | None = None
+        filament: dict
+        make_profile: bool = True
+        spool_g: float | None = None   # optional: filament on the spool now; adds a spool
+        alert_id: int | None = None
+
+    @app.post("/api/orca/adopt")
+    def adopt_orca_filament(body: AdoptIn):
+        """Make a filament (and profile, and spool) from a filament you loaded in Orca, and put it in that toolhead."""
+        f_in = dict(body.filament)
+        if not (f_in.get("name") or "").strip():
+            raise HTTPException(400, "Give the filament a name")
+        preset = find_orca_preset(body.orca_name) if body.make_profile else None
+        profile_id = None
+        if preset and not is_generic(body.orca_name):
+            # Orca's settings come along, and the profile name matches the slot so it's recognised next time
+            res = _import_preset({**preset, "type": "filament"}, body.printer_id,
+                                 name_override=display_name(body.orca_name))
+            profile_id, fid = res["profile_id"], res["filament_id"]
+            vals = {k: f_in[k] for k in ("brand", "name", "colour_name", "colour_hex", "material", "diameter",
+                                         "price", "currency", "url", "notes") if f_in.get(k) not in (None, "")}
+            if vals:
+                db.update("filaments", fid, vals)
+        else:
+            if f_in.get("material") not in materials.MATERIALS:
+                raise HTTPException(400, "Pick the material")
+            fid = add_filament(FilamentIn(**{k: v for k, v in f_in.items() if k in FilamentIn.model_fields}))["id"]
+            if body.make_profile:
+                profile_id = create_profile(ProfileCreate(
+                    filament_id=fid, printer_id=body.printer_id,
+                    name=None if is_generic(body.orca_name) else display_name(body.orca_name)))["id"]
+        spool = None
+        if body.spool_g and body.spool_g > 0:
+            # a new spool is usually 1 kg; if you weighed less, it's an opened one
+            spool = add_spools(SpoolIn(profile_id=profile_id, filament_id=fid, net_g=max(1000.0, body.spool_g),
+                                       remaining_g=body.spool_g))[0]
+        if profile_id and body.printer_id and body.slot:
+            set_toolhead(body.printer_id, body.slot, ToolheadIn(profile_id=profile_id, spool_id=spool["id"] if spool else None))
+            pr = db.one("SELECT * FROM printers WHERE id = ?", (body.printer_id,))
+            cur = (pr["data"].get("loaded") or {}).get(str(body.slot)) or {}
+            cur["orca_name"] = body.orca_name  # so the next sync sees it as the same filament
+            pr["data"]["loaded"][str(body.slot)] = cur
+            db.update("printers", pr["id"], {"data": pr["data"]})
+        if body.alert_id:
+            db.update("alerts", body.alert_id, {"seen": 1})
+        return {"filament_id": fid, "profile_id": profile_id, "spool": spool}
+
+    class IgnoreIn(BaseModel):
+        orca_name: str
+        alert_id: int | None = None
+
+    @app.post("/api/orca/ignore")
+    def ignore_orca_filament(body: IgnoreIn):
+        """'No' to the new-filament question: don't ask about this one again (generic presets still ask)."""
+        if not is_generic(body.orca_name):
+            ign = db.get_setting("orca_ignored") or []
+            name = display_name(body.orca_name)
+            if name.lower() not in {x.lower() for x in ign}:
+                db.set_setting("orca_ignored", ign + [name])
+        if body.alert_id:
+            db.update("alerts", body.alert_id, {"seen": 1})
+        return {"ok": True}
 
     @app.get("/api/orca/live")
     def orca_live():
