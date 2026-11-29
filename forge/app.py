@@ -1833,18 +1833,54 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         """What's on the spool's tag: its link (QR now; the same text can go on an RFID/NFC tag later)."""
         sp = spool_view(get_spool(sid))
         url = tag_link(sp)
-        n = len(swatch.qr_matrix(url))
+        printed = printed_tag_link(sp)
+        n = len(swatch.qr_matrix(printed))
+        write = swatch.link(qr_settings()["base_url"], f"w*{sp['uid']}*{sp['number']}")
         return {"uid": sp["uid"], "number": sp["number"], "label": sp["label"], "url": url, "svg": swatch.qr_svg(url),
-                "size_mm": swatch.plate_size(n, 0)}
+                "printed_url": printed, "printed_svg": swatch.qr_svg(printed), "printed_opens": "profile" if printed != url else "spool",
+                "size_mm": swatch.plate_size(n, 0), "nfc_bytes": len(swatch.ndef_tlv(url)),
+                "write_url": write, "write_svg": swatch.qr_svg(write)}
+
+    @app.get("/api/spools/{sid}/tag.ndef")
+    def spool_tag_ndef(sid: int, tlv: bool = False):
+        """The NFC tag's contents as a file, for encoder software: an NDEF message (or ?tlv=1: as laid out in tag memory)."""
+        sp = spool_view(get_spool(sid))
+        url = tag_link(sp)
+        data = swatch.ndef_tlv(url) if tlv else swatch.ndef_uri(url)
+        fname = orca.safe_filename(f"{sp['label']} NFC") + (".bin" if tlv else ".ndef")
+        return Response(data, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @app.get("/api/spools/tags.csv")
+    def spool_tags_csv(include_done: bool = False):
+        """Every spool's NFC link in one list, for encoders that write a batch of tags."""
+        import csv
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["number", "filament", "material", "tag_id", "url", "label"])
+        for sp in list_spools(include_done=include_done):
+            w.writerow([sp["number"], sp["name"], sp.get("material") or "", sp["uid"], tag_link(sp), sp["label"]])
+        return Response(buf.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="Orbit spool tags.csv"'})
+
+    def printed_tag_link(sp: dict) -> str:
+        """A 3D-printed tag opens the filament's profile (its quick-scan swatch code); the spool itself
+        is the NFC tag's job. A spool with no profile yet gets the spool link instead."""
+        if sp.get("profile_id"):
+            try:
+                return qr_link(get_profile(sp["profile_id"]), "short")
+            except HTTPException:
+                pass
+        return tag_link(sp)
 
     @app.get("/api/spools/{sid}/tag.3mf")
     def spool_tag_3mf(sid: int, thickness: float = 3, style: str = "two_colour"):
-        """A small printable tag: the QR code, with the spool's number and filament under it."""
+        """A small printable tag: a QR code that opens the profile, with the spool's number and filament under it."""
         if style not in ("two_colour", "hollow") or not 2 <= thickness <= 10:
             raise HTTPException(400, "style is two_colour or hollow, thickness 2-10 mm")
         sp = spool_view(get_spool(sid))
         name = sp["name"] if len(sp["name"]) <= 26 else sp["name"][:25].rstrip() + "…"
-        parts, _ = swatch.build_parts(swatch.qr_matrix(tag_link(sp)), 0, thickness, style, f"#{sp['number']}  {name}")
+        parts, _ = swatch.build_parts(swatch.qr_matrix(printed_tag_link(sp)), 0, thickness, style, f"#{sp['number']}  {name}")
         fname = orca.safe_filename(f"{sp['label']} tag") + ".3mf"
         return Response(swatch.to_3mf(parts, f"{sp['label']} spool tag"), media_type="model/3mf",
                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})

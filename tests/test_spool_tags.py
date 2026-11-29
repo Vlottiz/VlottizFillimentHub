@@ -63,3 +63,31 @@ def test_phone_scans_a_tag_weighs_and_loads_that_spool(client):
     assert r["where"].endswith("T3")
     t3 = client.get("/api/printers").json()[0]["data"]["loaded"]["3"]
     assert t3["spool_id"] == sps[1]["id"] and t3["profile_id"] == p["id"]
+
+
+def test_ndef_record_layout():
+    msg = swatch.ndef_uri("https://vlottiz.github.io/VlottizFillimentHub/#t*GGB64MSR*1")
+    rest = b"vlottiz.github.io/VlottizFillimentHub/#t*GGB64MSR*1"
+    # MB|ME|SR|TNF=1, type length 1, payload length, "U", prefix 0x04 = "https://", then the rest
+    assert msg == bytes([0xD1, 1, 1 + len(rest)]) + b"U" + b"\x04" + rest
+    tlv = swatch.ndef_tlv("https://x.io/#t*GGB64MSR*1")
+    assert tlv[0] == 0x03 and tlv[1] == len(tlv) - 3 and tlv[-1] == 0xFE
+    assert swatch.ndef_uri("ftp://x")[4] == 0x00  # no known prefix: written in full
+
+
+def test_nfc_exports_and_printed_tag_opens_the_profile(client):
+    p, sps = _spools(client)
+    sp = sps[0]
+    t = client.get(f"/api/spools/{sp['id']}/tag").json()
+    assert t["url"].endswith(f"#t*{sp['uid']}*1")                      # NFC: the spool
+    assert "#s*" in t["printed_url"] and t["printed_opens"] == "profile"  # 3D print: the profile (quick-scan code)
+    assert t["write_url"].endswith(f"#w*{sp['uid']}*1") and t["nfc_bytes"] < 137  # fits an NTAG213
+    nd = client.get(f"/api/spools/{sp['id']}/tag.ndef")
+    assert nd.content == swatch.ndef_uri(t["url"]) and nd.headers["content-disposition"].endswith('.ndef"')
+    assert client.get(f"/api/spools/{sp['id']}/tag.ndef", params={"tlv": True}).content[0] == 0x03
+    csv = client.get("/api/spools/tags.csv").text.splitlines()
+    assert csv[0].startswith("number,filament") and len(csv) == 3 and sp["uid"] in csv[1]
+    # a spool with no profile (saved from a friend to your spools): its printed tag opens the spool
+    f = client.post("/api/filaments", json={"brand": "eSUN", "name": "PETG", "material": "PETG", "spec": {}}).json()
+    lone = client.post("/api/spools", json={"filament_id": f["id"]}).json()[0]
+    assert client.get(f"/api/spools/{lone['id']}/tag").json()["printed_opens"] == "spool"

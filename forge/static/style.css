@@ -499,3 +499,11 @@ svg.chart .hit.on .bar { fill: #f0896b; }
 .rank-val { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #chart-tip { position: fixed; z-index: 60; pointer-events: none; padding: 6px 10px; border-radius: 10px; font-size: 12.5px;
   background: rgba(20, 21, 50, .96); border: 1px solid var(--line-2); color: var(--text); box-shadow: var(--shadow); }
+
+.tag-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.tag-col { padding: 16px; border-radius: 18px; background: var(--glass); border: 1px solid var(--line); min-width: 0; }
+.tag-kind { font: 600 16px var(--font-display); margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+.tag-col .tag-preview .qr-img { width: 120px; }
+.tag-col .qr-img.small-qr { width: 104px; flex: none; }
+.tag-col .tag-number { font-size: 34px; }
+@media (max-width: 760px) { .tag-cols { grid-template-columns: 1fr; } }

@@ -2243,25 +2243,48 @@ function dryDialog(sp) {
 
 const USE_STATUS = { counted: "Counted", not_printed: "Didn't print", failed: "Failed" };
 
-/* A spool's tag: its number and a QR code (a permanent id that an RFID/NFC tag can carry later). */
+/* A spool's tags. The 3D-printed tag opens the filament's profile; the NFC tag is this exact spool
+   (what's left, weigh it, load it into a toolhead, which also sets Orca's slot). */
 async function tagDialog(sp) {
   const t = await api(`/api/spools/${sp.id}/tag`);
-  openDialog(`<h2>Tag for ${esc(sp.label)}</h2>
-    <div class="tag-preview">
-      <div class="qr-img">${t.svg}</div>
-      <div><div class="tag-number">#${t.number}</div><div class="title">${esc(sp.name)}</div>
-        <p class="small muted">Scan it with your phone to open this exact spool: see what's left, weigh it, or load it into a
-          toolhead.</p>
-        <p class="small muted">Tag ID <code>${esc(t.uid)}</code>: it stays with this spool for good. Later the same ID can go on an
-          RFID/NFC sticker.</p></div>
+  const form = openDialog(`<h2>Tags for ${esc(sp.label)}</h2>
+    <div class="tag-cols">
+      <div class="tag-col">
+        <div class="tag-kind">3D-printed tag</div>
+        <p class="small muted">${t.printed_opens === "profile" ? "Opens the filament's <b>profile</b> when scanned: its settings, ready for Orca."
+          : "This filament has no profile yet, so it opens the spool for now."}</p>
+        <div class="tag-preview"><div class="qr-img">${t.printed_svg}</div>
+          <div><div class="tag-number">#${t.number}</div><div class="small">${esc(sp.name)}</div></div></div>
+        <div class="actions"><a class="btn primary" href="/api/spools/${sp.id}/tag.3mf" download>Download .3mf</a></div>
+        <p class="small muted">About ${Math.ceil(t.size_mm)} mm wide, with the number and filament under the QR code. Two colours (a filament
+          per part in Orca), or one colour with hollow squares.</p>
+      </div>
+      <div class="tag-col">
+        <div class="tag-kind">NFC tag <span class="chip tiny">this spool</span></div>
+        <p class="small muted">Tap your phone on it to open <b>this exact spool</b>: what's left, weigh it, or load it into a toolhead
+          (which also puts it in Orca's slot). Works with NTAG213/215/216 stickers or cards: this link is ${t.nfc_bytes} bytes.</p>
+        <details class="quiet" open><summary>Write it with your Android phone</summary>
+          <div class="tag-preview"><div class="qr-img small-qr">${t.write_svg}</div>
+            <p class="small">Scan this with your phone's camera, tap <b>Write NFC tag</b>, then hold the tag to the back of the phone.
+              Needs Chrome on Android.</p></div></details>
+        <details class="quiet"><summary>With an NFC app (iPhone or Android)</summary>
+          <ol class="small"><li>Install <b>NFC Tools</b> (free).</li><li><b>Write → Add a record → URL/URI</b>, paste this link:</li></ol>
+          <div class="copyline"><code id="nfc-url">${esc(t.url)}</code><button type="button" id="nfc-copy">Copy</button></div>
+          <ol class="small" start="3"><li><b>Write</b>, and hold the tag to your phone.</li></ol></details>
+        <details class="quiet"><summary>With a USB encoder</summary>
+          <p class="small muted">Most encoder software can write a URL record (paste the link above), or load one of these:</p>
+          <div class="actions"><a class="btn" href="/api/spools/${sp.id}/tag.ndef" download>NDEF message (.ndef)</a>
+            <a class="btn" href="/api/spools/${sp.id}/tag.ndef?tlv=true" download>Tag memory (.bin)</a>
+            <a class="btn" href="/api/spools/tags.csv" download>All spools (.csv)</a></div></details>
+        <p class="small muted" style="margin-top:10px">No NFC yet? A <a href="/api/spools/${sp.id}/tag.svg" target="_blank" rel="noopener">paper label</a>
+          (62 × 29 mm) carries the same spool link as a QR code. Tag ID <code>${esc(t.uid)}</code> never changes.</p>
+      </div>
     </div>
-    <div class="actions">
-      <a class="btn primary" href="/api/spools/${sp.id}/tag.3mf" download>3D-print it (.3mf)</a>
-      <a class="btn" href="/api/spools/${sp.id}/tag.svg" target="_blank" rel="noopener">Paper label (62 × 29 mm)</a>
-      <button value="cancel" formnovalidate>Close</button>
-    </div>
-    <p class="small muted">The 3D tag is about ${Math.ceil(t.size_mm)} mm wide, with the number and filament under the QR code.
-      Print it in two colours (Orca lets you pick a filament per part), or one colour with "hollow" squares.</p>`, () => {});
+    <div class="actions"><button value="cancel" formnovalidate>Close</button></div>`, () => {});
+  $("#nfc-copy", form).onclick = async () => {
+    try { await navigator.clipboard.writeText(t.url); toast("Link copied"); }
+    catch { getSelection().selectAllChildren($("#nfc-url", form)); toast("Press Ctrl+C to copy"); }
+  };
 }
 
 /* Scanned a spool tag on this computer: show that spool. */

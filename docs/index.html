@@ -74,20 +74,57 @@
       <a class="button primary" href="http://${esc(pc.host)}/phone?t=${encodeURIComponent(pc.token)}">Open Orbit on my PC</a>`;
     return;
   }
-  const tag = /^#t\*([2-9A-HJ-NP-Z]{8})\*(\d{1,4})$/i.exec(location.hash);
-  if (tag) {
-    document.title = `Spool #${tag[2]}`;
-    card.innerHTML = `<h1>Spool #${esc(tag[2])}</h1>
+  // Write an NFC tag for a spool (opened from Orbit's Tag window): Chrome on Android can write it directly.
+  const wr = /^#w\*([2-9A-HJ-NP-Z]{8})\*(\d{1,4})$/i.exec(location.hash);
+  if (wr) {
+    const tagUrl = location.href.split("#")[0] + "#t*" + wr[1].toUpperCase() + "*" + wr[2];
+    document.title = `Write NFC: spool #${wr[2]}`;
+    const can = "NDEFReader" in window;
+    card.innerHTML = `<h1>NFC tag for spool #${esc(wr[2])}</h1>
+      <p class="muted">Tapping this tag later opens the spool in Orbit: what's left, weigh it, or load it into a toolhead.</p>
+      ${can ? `<button class="primary" id="nfc-write">Write NFC tag</button><p class="muted" id="nfc-msg"></p>`
+        : `<p class="muted">This browser can't write NFC tags (iPhone, or not Chrome). Use the free <b>NFC Tools</b> app:
+            <b>Write → Add a record → URL/URI</b>, paste the link below, then <b>Write</b>.</p>`}
+      <button id="nfc-copy">Copy the link</button>
+      <p class="muted" style="font-size:12px;word-break:break-all">${esc(tagUrl)}</p>`;
+    document.getElementById("nfc-copy").onclick = async () => {
+      try { await navigator.clipboard.writeText(tagUrl); document.getElementById("nfc-copy").textContent = "Copied ✓"; } catch (e) {}
+    };
+    if (can) document.getElementById("nfc-write").onclick = async () => {
+      const msg = document.getElementById("nfc-msg");
+      msg.textContent = "Hold the tag to the back of your phone…";
+      try {
+        await new NDEFReader().write({ records: [{ recordType: "url", data: tagUrl }] });
+        msg.innerHTML = "<b>✓ Written.</b> Tap it any time to open this spool.";
+      } catch (e) {
+        msg.textContent = e.name === "NotAllowedError" ? "NFC permission was refused: allow it and try again."
+          : `Couldn't write it (${e.message}). Is NFC on, and is the tag writable?`;
+      }
+    };
+    return;
+  }
+  const spoolTag = /^#t\*([2-9A-HJ-NP-Z]{8})\*(\d{1,4})$/i.exec(location.hash);
+  if (spoolTag) {
+    document.title = `Spool #${spoolTag[2]}`;
+    card.innerHTML = `<h1>Spool #${esc(spoolTag[2])}</h1>
       <p class="muted">An Orbit spool tag. Open it to see what's left, weigh the spool, or load it into a toolhead.</p>
       ${pc ? `<button class="primary" id="tag-pc">Open this spool on my PC</button>`
         : `<p class="muted"><b>Pair this phone first</b> to open it from here: in Orbit on your PC, go to <b>Settings → Phone &amp;
            plugin → Phone</b>, turn phone access on and scan the pairing code.</p>`}
       <button id="tag-here">Open in Orbit on this computer</button>
-      <p class="muted" style="font-size:13px">Tag ID ${esc(tag[1].toUpperCase())}</p>`;
-    if (pc) document.getElementById("tag-pc").onclick = () => {
-      location.href = `http://${pc.host}/phone?t=${encodeURIComponent(pc.token)}#spool=${tag[1].toUpperCase()}`;
-    };
-    document.getElementById("tag-here").onclick = () => { location.href = "http://127.0.0.1:8765/#spool=" + tag[1].toUpperCase(); };
+      <p class="muted" style="font-size:13px">Tag ID ${esc(spoolTag[1].toUpperCase())}</p>`;
+    const go = () => { location.href = `http://${pc.host}/phone?t=${encodeURIComponent(pc.token)}#spool=${spoolTag[1].toUpperCase()}`; };
+    if (pc) {
+      document.getElementById("tag-pc").onclick = go;
+      // straight to the spool, like tapping a card: a moment to cancel first
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.innerHTML = 'Opening it on your PC… <a href="#" id="tag-stay">stay here</a>';
+      document.getElementById("tag-pc").after(note);
+      const timer = setTimeout(go, 1200);
+      document.getElementById("tag-stay").onclick = (e) => { e.preventDefault(); clearTimeout(timer); note.remove(); };
+    }
+    document.getElementById("tag-here").onclick = () => { location.href = "http://127.0.0.1:8765/#spool=" + spoolTag[1].toUpperCase(); };
     return;
   }
   if (/^#friend\*/.test(location.hash)) {

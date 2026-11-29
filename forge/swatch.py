@@ -66,6 +66,31 @@ def encode_tag(uid: str, number: int) -> str:
 TAG_RE = re.compile(r"^t\*([2-9A-HJ-NP-Z]{8})\*(\d{1,4})$")
 
 
+# NDEF URI prefixes (NFC Forum URI RTD): the tag stores one byte instead of the common start
+URI_PREFIXES = {0x04: "https://", 0x03: "http://", 0x02: "https://www.", 0x01: "http://www."}
+
+
+def ndef_uri(url: str) -> bytes:
+    """One NDEF message with one URI record: what an NFC tag needs so a phone opens the link when tapped.
+    (Encoders and phone apps write this; NTAG213 holds up to ~130 characters of link, NTAG215 ~490.)"""
+    code, rest = 0x00, url
+    for c, prefix in sorted(URI_PREFIXES.items(), key=lambda kv: -len(kv[1])):
+        if url.startswith(prefix):
+            code, rest = c, url[len(prefix):]
+            break
+    payload = bytes([code]) + rest.encode("utf-8")
+    if len(payload) > 255:
+        raise ValueError("Link too long for a short NDEF record")
+    # header: MB | ME | SR | TNF=1 (well-known), type "U"
+    return bytes([0xD1, 0x01, len(payload)]) + b"U" + payload
+
+
+def ndef_tlv(url: str) -> bytes:
+    """The same message wrapped as it sits in an NTAG's memory (TLV 0x03 ... terminator 0xFE)."""
+    msg = ndef_uri(url)
+    return bytes([0x03, len(msg)]) + msg + b"\xfe"
+
+
 def decode_tag(fragment: str) -> dict | None:
     m = TAG_RE.match(unquote_plus(fragment.lstrip("#").split("#")[-1]))
     return {"uid": m.group(1), "number": int(m.group(2))} if m else None

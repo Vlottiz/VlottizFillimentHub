@@ -305,19 +305,29 @@ toolhead isn't the one Orbit has loaded there. If it won't fit, you get a Window
 
 Orbit reads the sliced G-code Orca keeps in its temporary folder, so there's nothing to set up.
 
-### Spool tags
+### Spool tags: 3D-printed and NFC
 
-Each spool has a permanent **tag ID** (8 letters and numbers, e.g. `GGB64MSR`). On **Spools**, click **Tag** on a spool:
+Each spool has a permanent **tag ID** (8 letters and numbers, e.g. `GGB64MSR`). On **Spools**, click **Tag** on a spool.
+There are two kinds of tag, for two jobs:
 
-- **3D-print it (.3mf):** a small plate, about 6 cm wide, with the QR code and the spool's number and filament
-  underneath. Print it in two colours (pick a filament per part in Orca), or one colour with hollow squares.
-- **Paper label:** 62 × 29 mm, a common label-printer size, with the QR code, a big **#number** and the filament.
+- **3D-printed tag → the profile.** A small plate with a QR code, the spool's **#number** and the filament. Scanning it
+  opens the filament's profile (its settings, ready for Orca). Download the `.3mf` and print it in two colours (a
+  filament per part in Orca), or one colour with hollow squares.
+- **NFC tag → this spool.** Tap your phone on it (once your phone is paired with Orbit) to open that exact spool:
+  - see what's left;
+  - **weigh it** (type the scale reading);
+  - **load it into a toolhead**, which also puts its filament in Orca's slot.
 
-Scan a tag with your phone's camera (once your phone is paired) to open that exact spool: what's left, **weigh it**
-(type the scale reading), or **load it into a toolhead**. That also puts its filament in Orca's slot. Scanning it on
-the PC (**Scan swatch**) jumps to the spool on the Spools page.
+  NTAG213, 215 or 216 stickers and cards all work; the link is about 60 bytes. Three ways to write one:
+  - **Android phone:** scan the QR code in the Tag window, tap **Write NFC tag**, and hold the tag to the phone
+    (Chrome on Android).
+  - **Any phone:** in the free **NFC Tools** app, choose **Write → Add a record → URL**, paste the link (Copy button),
+    then **Write**.
+  - **USB encoder:** paste the link, or load the `.ndef` file (or `.bin` tag memory). **All spools (.csv)** lists
+    every spool's link for writing a batch.
 
-The tag ID never changes, even if you renumber the spool, so the same ID can go on an RFID/NFC sticker later.
+No NFC yet? The **paper label** (62 × 29 mm) carries the same spool link as a QR code. The tag ID never changes, even
+if you renumber the spool.
 
 ## Running low, costs and drying
 
