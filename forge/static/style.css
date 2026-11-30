@@ -385,15 +385,35 @@ table.usage select { max-width: 210px; margin-top: 3px; padding: 6px 10px; }
 .sky-photo { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transform: scale(1.04);
   transition: opacity 1.6s ease, transform 12s ease-out; }
 .sky-photo.on { opacity: 1; transform: scale(1); }
-/* a dark veil over the photo so text stays easy to read; lighter at the top where there's less on screen */
-.sky-photo::after { content: ""; position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(5, 6, 15, .38) 0%, rgba(5, 6, 15, .66) 45%, rgba(5, 6, 15, .82) 100%),
-    radial-gradient(120% 80% at 50% 30%, transparent 40%, rgba(5, 6, 15, .5) 100%); }
+/* a dark veil over the photo so text stays easy to read, even on bright pictures */
+.sky-photo::after { content: ""; position: absolute; inset: 0; transition: opacity .6s ease;
+  background: linear-gradient(180deg, rgba(5, 6, 15, .55) 0%, rgba(5, 6, 15, .74) 45%, rgba(5, 6, 15, .86) 100%),
+    radial-gradient(120% 80% at 50% 30%, transparent 40%, rgba(5, 6, 15, .55) 100%); }
 body.has-photo .sky::before, body.has-photo .sky::after { opacity: .18; }
-body.has-photo .card, body.has-photo .detail { background: rgba(16, 17, 40, .55); }
+/* over a photo: deeper glass, brighter secondary text, and a soft shadow behind loose text */
+body.has-photo { --glass: rgba(14, 15, 36, .66); --glass-2: rgba(22, 23, 52, .74); --glass-3: rgba(30, 31, 64, .8);
+  --line: rgba(255, 255, 255, .14); --line-2: rgba(255, 255, 255, .22); --muted: #cdcae4; --faint: #a7a4c4; }
+body.has-photo .card, body.has-photo .detail { background: rgba(14, 15, 36, .72); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+body.has-photo header.top { background: rgba(12, 13, 32, .78); }
+body.has-photo .heading h1, body.has-photo .heading p, body.has-photo main > section > h2, body.has-photo .muted,
+body.has-photo .small { text-shadow: 0 1px 10px rgba(0, 0, 0, .65); }
+body.has-photo input, body.has-photo select, body.has-photo textarea { background-color: rgba(18, 19, 44, .8); }
 
-/* the credit: thin, grey, bottom left */
-.nasa-tag { position: fixed; left: 14px; bottom: 12px; z-index: 5; max-width: min(46vw, 420px); padding: 3px 10px;
+/* View picture: Orbit fades away, the whole photo shows (not cropped), no veil */
+body > header, body > main, #toast { transition: opacity .45s ease, visibility .45s; }
+body.viewing > header, body.viewing > main, body.viewing #toast, body.viewing #alerts { opacity: 0; visibility: hidden; }
+body.viewing .sky-photo::after, body.viewing .sky::before, body.viewing .sky::after { opacity: 0; }
+body.viewing .sky-photo { background-size: contain; background-color: #000; transform: none; }
+body.viewing { cursor: zoom-out; overflow: hidden; }
+
+/* the credit: thin, grey, bottom left, with View picture / Shuffle beside it */
+.nasa-bar { position: fixed; left: 14px; bottom: 12px; z-index: 50; display: flex; gap: 6px; align-items: center; max-width: calc(100vw - 28px); }
+.nasa-bar[hidden] { display: none; }
+.nasa-btn { padding: 3px 11px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 999px; background: rgba(5, 6, 15, .55);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); color: #c9c6de; font: 500 11px/1.6 var(--font);
+  letter-spacing: .02em; cursor: pointer; white-space: nowrap; transition: color .2s, border-color .2s, background .2s; }
+.nasa-btn:hover { color: #fff; border-color: rgba(255, 255, 255, .3); background: rgba(5, 6, 15, .75); }
+.nasa-tag { position: static; min-width: 0; max-width: min(46vw, 420px); padding: 3px 10px;
   border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: rgba(5, 6, 15, .45); backdrop-filter: blur(8px);
   color: #9b98b4; font: 400 11px/1.6 var(--font); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   text-decoration: none; transition: color .2s, border-color .2s; }
@@ -472,6 +492,16 @@ nav button.active .badge { box-shadow: 0 0 0 2px rgba(255, 255, 255, .5); }
 @media (max-width: 700px) { .fit-row { grid-template-columns: auto 1fr; } .fit-bar, .fit-row .pill { grid-column: 2; justify-self: start; } }
 
 button.link.danger { color: var(--bad); }
+.print-sync, .job-status { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; flex-wrap: wrap; }
+.print-sync > span:nth-child(2) { display: flex; flex-direction: column; flex: 1; min-width: 200px; }
+.sdot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--muted); }
+.sdot.ok { background: var(--good); box-shadow: 0 0 8px var(--good); }
+.sdot.bad { background: var(--bad); }
+.job-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; max-height: 46vh; overflow: auto; }
+.job-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px;
+  border-radius: 12px; background: var(--glass); }
+.job-row > span { display: flex; flex-direction: column; min-width: 0; }
+.job-row b { overflow-wrap: anywhere; }
 
 /* usage charts: one validated coral for bars (#e8714f on the dark surface), recessive grid and axes */
 .small-seg { margin-top: 0; }
