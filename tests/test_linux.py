@@ -1,5 +1,8 @@
 import os
+import sys
 import time
+
+import pytest
 
 from forge import fit, orca
 
@@ -19,6 +22,7 @@ def test_finds_flatpak_or_native_orca_whichever_was_used_last(tmp_path, monkeypa
     assert orca.linux_install(tmp_path)["config"] == native  # the AppImage was used more recently
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Flatpak is Linux only")
 def test_flatpak_slices_are_found(tmp_path, monkeypatch):
     run = tmp_path / "run"
     d = run / "app" / "io.github.softfever.OrcaSlicer" / "orcaslicer_model" / "Mon_Nov_30" / "10_00_00#7#1" / "Metadata"

@@ -72,6 +72,7 @@ def test_offline_and_source_runs(tmp_path, monkeypatch):
     assert c.get("/api/meta").json()["version"]
 
 
+@pytest.mark.skipif(updates.os.name == "nt", reason="needs Linux file permissions")
 def test_linux_appimage_update(tmp_path, monkeypatch):
     app = tmp_path / "Orbit-x86_64.AppImage"
     app.write_bytes(b"\x7fELF old")
