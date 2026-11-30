@@ -10,6 +10,7 @@ import os
 import secrets
 import sys
 import time
+import urllib.error as urllib_error
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ask, backgrounds, cal_photo, fit, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
+from . import ask, backgrounds, moonraker, cal_photo, fit, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -2138,6 +2139,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     class ReportIn(BaseModel):
         job: str | None = None
         usage: dict
+        printer_id: int | None = None  # set when the printer itself reported it
+        finished: bool = False         # already printed: no "swap the spool before printing" warning
 
     @app.post("/api/usage/report")
     def usage_report(body: ReportIn):
@@ -2153,7 +2156,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if recent and recent["data"].get("sig") == sig:
             return {"recorded": [], "message": "Already counted"}
         printers_ = db.all("SELECT * FROM printers ORDER BY id")
-        pr = next((x for x in printers_ if u.get("printer") and x["data"].get("orca_printer") == u["printer"]), None) \
+        pr = next((x for x in printers_ if body.printer_id and x["id"] == body.printer_id), None) \
+            or next((x for x in printers_ if u.get("printer") and x["data"].get("orca_printer") == u["printer"]), None) \
             or next((x for x in printers_ if x["data"].get("orca_link")), None) or (printers_[0] if printers_ else None)
         loaded_map = (pr or {}).get("data", {}).get("loaded") or {}
         out, short = [], []
@@ -2167,7 +2171,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             grams = float(s.get("grams") or 0)
             sid = pick_spool(pid, loaded)
             sp = db.one("SELECT * FROM spools WHERE id = ?", (sid,)) if sid else None
-            if sp and sp["remaining_g"] is not None and sp["remaining_g"] < grams:
+            if sp and sp["remaining_g"] is not None and sp["remaining_g"] < grams and not body.finished:
                 label = spool_view(sp)["label"]
                 short.append({"slot": n, "spool": label, "left_g": round(sp["remaining_g"]), "needs_g": round(grams)})
                 alert("low", f"T{n}: {label} has {sp['remaining_g']:.0f} g left, but {job} needs {grams:.0f} g. "
@@ -2297,6 +2301,179 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         data = {**(r["data"] or {}), "percent": pct, "taken_g": taken}
         db.update("usage", uid, {"status": status, "counted_g": counted, "spool_id": new_spool, "data": data})
         return usage_view(db.one("SELECT * FROM usage WHERE id = ?", (uid,)))
+
+    # ------------------------------------------------- usage from the printer (Moonraker)
+    app.state.printer_jobs = {}  # printer id → last check: ok / error, address, recent jobs
+    app.state.printer_get = None  # tests replace how Orbit talks to the printer
+
+    def printer_host(pr: dict) -> tuple[str | None, str | None]:
+        """The printer's network address: the one you typed, else the one saved in Orca."""
+        d = pr["data"] or {}
+        if d.get("host"):
+            return d["host"], "you"
+        if d.get("orca_printer"):
+            try:
+                h = moonraker.host_from_orca(d["orca_printer"])
+            except OSError:
+                h = None
+            if h:
+                return h, "orca"
+        return None, None
+
+    def _mk(kw_get):
+        return {"get": kw_get} if kw_get else {}
+
+    def match_hook_rows(pr: dict, job: dict, total: float) -> list[dict]:
+        """Rows the Orca hook already counted for this print: same grams, reported shortly before it started."""
+        start = float(job.get("start_time") or time.time())
+        end = float(job.get("end_time") or time.time())
+        rows = db.all("SELECT * FROM usage WHERE kind = 'print' AND created BETWEEN ? AND ? ORDER BY id",
+                      (start - 12 * 3600, end + 60))
+        groups: dict = {}
+        for r in rows:
+            d = r["data"] or {}
+            if d.get("printer_job") or (r["printer_id"] not in (None, pr["id"])):
+                continue
+            groups.setdefault((d.get("sig"), r["job"]), []).append(r)
+        best = None
+        for g in groups.values():
+            grams = sum(x["grams"] for x in g)
+            if abs(grams - total) <= max(0.5, total * 0.01) and (best is None or g[-1]["id"] > best[-1]["id"]):
+                best = g
+        return best or []
+
+    def count_printer_job(pr: dict, base: str, job: dict, get=None) -> dict:
+        """Count one job from the printer's history (or link it to what the Orca hook already counted)."""
+        jid = str(job.get("job_id"))
+        usage = moonraker.job_usage(base, job, **_mk(get))
+        share = moonraker.finished_share(job)
+        total = float(usage.get("total_g") or sum(float(s.get("grams") or 0) for s in usage.get("slots") or []))
+        rows = match_hook_rows(pr, job, total)
+        how = "hook"
+        if not rows:
+            if not usage.get("slots"):
+                return {"job_id": jid, "how": "nothing", "message": "No filament use found in its G-code"}
+            res = usage_report(ReportIn(job=moonraker.job_name(job), usage=usage, printer_id=pr["id"], finished=True))
+            rows = [db.one("SELECT * FROM usage WHERE id = ?", (uid,)) for uid in res["recorded"]]
+            how = "printer"
+        for r in rows:
+            db.update("usage", r["id"], {"data": {**(r["data"] or {}), "printer_job": jid, "printer_status": job.get("status")}})
+            if share < 1:  # cancelled or failed part way: count only what it used
+                edit_usage(r["id"], UsageEdit(status="failed" if share > 0 else "not_printed", percent=round(share * 100, 1)))
+        return {"job_id": jid, "how": how, "rows": [r["id"] for r in rows], "share": share}
+
+    def job_view(job: dict, counted: set) -> dict:
+        jid = str(job.get("job_id"))
+        return {"job_id": jid, "name": moonraker.job_name(job), "status": job.get("status"),
+                "start": job.get("start_time"), "end": job.get("end_time"),
+                "used_mm": job.get("filament_used"), "share": round(moonraker.finished_share(job) * 100),
+                "counted": jid in counted}
+
+    def sync_printer_jobs(pr: dict, get=None) -> dict:
+        """Count every job that finished since Orbit started watching this printer."""
+        get = get or app.state.printer_get
+        host, source = printer_host(pr)
+        st = {"printer_id": pr["id"], "host": host, "source": source, "ok": False, "error": None,
+              "checked_at": time.time(), "jobs": [], "counted_now": []}
+        app.state.printer_jobs[pr["id"]] = st
+        if not host:
+            st["error"] = "No network address for this printer yet."
+            return st
+        try:
+            base = moonraker.connect(host, **_mk(get))
+            jobs = moonraker.history(base, **_mk(get))
+        except moonraker.PrinterError as e:
+            st["error"] = str(e)
+            return st
+        except (OSError, ValueError) as e:
+            st["error"] = f"Couldn't read the printer's history ({e})"
+            return st
+        state = db.get_setting("printer_jobs") or {}
+        mine = state.get(str(pr["id"])) or {}
+        since = mine.get("since") or time.time()  # jobs before Orbit watched: listed, counted only if you ask
+        counted = set(mine.get("counted") or [])
+        for job in reversed(jobs):  # oldest first
+            jid = str(job.get("job_id"))
+            ended = float(job.get("end_time") or 0)
+            if jid in counted or job.get("status") == "in_progress" or not ended or ended < since:
+                continue
+            try:
+                r = count_printer_job(pr, base, job, get)
+            except urllib_error.HTTPError as e:
+                if e.code != 404:
+                    continue  # try again next time
+                r = {"job_id": jid, "how": "gone"}  # the file was deleted from the printer
+            except (OSError, ValueError):
+                continue
+            counted.add(jid)
+            st["counted_now"].append(r)
+        state[str(pr["id"])] = {"since": since, "counted": sorted(counted, key=lambda x: (len(x), x))[-400:]}
+        db.set_setting("printer_jobs", state)
+        st.update(ok=True, base=base, since=since, jobs=[job_view(j, counted) for j in jobs[:15]])
+        return st
+
+    printer_sync_at: dict = {}
+
+    def keep_printer_jobs(force: bool = False) -> None:
+        """Every minute: count prints that finished on each printer Orbit can reach."""
+        for pr in db.all("SELECT * FROM printers ORDER BY id"):
+            if not force and time.time() - printer_sync_at.get(pr["id"], 0) < 60:
+                continue
+            printer_sync_at[pr["id"]] = time.time()
+            if printer_host(pr)[0]:
+                sync_printer_jobs(pr)
+
+    @app.get("/api/printers/{pid}/jobs")
+    def printer_jobs(pid: int):
+        pr = db.one("SELECT * FROM printers WHERE id = ?", (pid,))
+        if not pr:
+            raise HTTPException(404, "Printer not found")
+        return sync_printer_jobs(pr)
+
+    class HostIn(BaseModel):
+        host: str | None = None
+
+    @app.put("/api/printers/{pid}/host")
+    def set_printer_host(pid: int, body: HostIn):
+        """The printer's address on your network, e.g. 192.168.1.50 (empty: use the one saved in Orca)."""
+        pr = db.one("SELECT * FROM printers WHERE id = ?", (pid,))
+        if not pr:
+            raise HTTPException(404, "Printer not found")
+        host = (body.host or "").strip()
+        db.update("printers", pid, {"data": {**pr["data"], "host": host or None}})
+        return sync_printer_jobs(db.one("SELECT * FROM printers WHERE id = ?", (pid,)))
+
+    @app.post("/api/printers/{pid}/jobs/{jid}/count")
+    def count_old_job(pid: int, jid: str):
+        """Count a print from before Orbit was watching the printer (you choose which)."""
+        pr = db.one("SELECT * FROM printers WHERE id = ?", (pid,))
+        if not pr:
+            raise HTTPException(404, "Printer not found")
+        host, _ = printer_host(pr)
+        if not host:
+            raise HTTPException(400, "Set the printer's network address first")
+        get = app.state.printer_get
+        try:
+            base = moonraker.connect(host, **_mk(get))
+            job = next((j for j in moonraker.history(base, limit=100, **_mk(get)) if str(j.get("job_id")) == jid), None)
+        except (moonraker.PrinterError, OSError, ValueError) as e:
+            raise HTTPException(502, f"Couldn't reach the printer: {e}") from e
+        if not job:
+            raise HTTPException(404, "That print isn't in the printer's history any more")
+        state = db.get_setting("printer_jobs") or {}
+        mine = state.get(str(pid)) or {}
+        if jid in (mine.get("counted") or []):
+            raise HTTPException(409, "Already counted")
+        try:
+            r = count_printer_job(pr, base, job, get)
+        except urllib_error.HTTPError as e:
+            raise HTTPException(404 if e.code == 404 else 502, "Its G-code isn't on the printer any more, so Orbit can't tell "
+                                "what it used" if e.code == 404 else f"The printer said {e.code}") from e
+        mine["counted"] = (mine.get("counted") or []) + [jid]
+        mine.setdefault("since", time.time())
+        state[str(pid)] = mine
+        db.set_setting("printer_jobs", state)
+        return r
 
     def count_pending_usage() -> None:
         """Prints Orca reported while the app was closed."""
@@ -2442,6 +2619,21 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         else:
             add("hook", "Counting prints from Orca", "ok" if have else "warn",
                 f"All {have} of your process presets have the hook." if have else "You don't have process presets of your own yet: save one in Orca.")
+
+        for pr in prs:
+            pj = app.state.printer_jobs.get(pr["id"]) or {}
+            host = pj.get("host") or printer_host(pr)[0]
+            if pj.get("ok"):
+                add(f"printer_jobs_{pr['id']}", f"Counting prints from {pr['name']}", "ok",
+                    f"Reading {pr['name']}'s print history at {host}: every print is counted, however it was sent.")
+            elif host and pj:
+                add(f"printer_jobs_{pr['id']}", f"Counting prints from {pr['name']}", "warn",
+                    f"Can't reach it at {host}: {pj.get('error')}. Prints are only counted through Orca's hook until it's back.",
+                    "printers", "Check")
+            elif not host:
+                add(f"printer_jobs_{pr['id']}", f"Counting prints from {pr['name']}", "warn" if pr["data"].get("orca_link") else "info",
+                    "No network address yet, so only prints that go through Orca's hook are counted (project files and "
+                    "calibration prints don't). Add the printer's IP so every print is counted.", "printers", "Set up")
 
         st = plugin_status()
         if st["connected"] and not st["outdated"]:
@@ -3258,7 +3450,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     def _share_loop():
         while not share_stop.wait(30):
-            for job in (sync_all, keep_hook, keep_backgrounds, keep_backups, keep_updates, fit_check):  # also with no browser tab open
+            for job in (sync_all, keep_hook, keep_printer_jobs, keep_backgrounds, keep_backups, keep_updates, fit_check):  # also with no browser tab open
                 try:
                     job()
                 except Exception:  # noqa: BLE001

@@ -317,6 +317,21 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
 
+### Counting prints from the printer (no Orca hook needed)
+Orca's usage hook only runs when the print settings in use carry it. A downloaded project (.3mf), Orca's calibration
+prints (temperature tower, flow, ...) and prints started from the printer's screen bring their own settings, so they
+weren't counted. For Klipper printers with Moonraker (the Snapmaker U1, Voron, Elegoo, ...) Orbit now reads the
+**printer's own print history** every minute instead:
+
+- Each finished print is taken off the loaded spools, per toolhead, from the G-code on the printer.
+- A cancelled or failed print counts only the share it really used.
+- If Orca's hook already counted it, the two are linked, never counted twice.
+- The printer's address comes from Orca's printer settings, or type it in **Printers → (your printer) → Set up**
+  (the IP on the U1's screen). **Recent prints** lists what the printer did; prints from before Orbit started
+  watching have a **Count it** button, in case you didn't already fix the spool by hand.
+
+It doesn't need Orca open or the Orbit Link plugin running.
+
 ### Usage charts
 
 **Spools → Usage**:

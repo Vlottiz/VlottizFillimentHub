@@ -1756,6 +1756,7 @@ async function renderPrinters() {
             ${v?.spool_id ? `<span class="small muted">${esc(state.spoolNames?.[v.spool_id] || "")}</span>` : ""}
             ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in Orbit"}</span>` : ""}
             ${v ? `<button type="button" class="link small" data-unload="${p.id}:${i + 1}">unload</button>` : ""}</div>`; }).join("")}</div>` : ""}
+      <div class="print-sync" data-sync="${p.id}"><span class="muted small">Checking the printer…</span></div>
       <details class="quiet"><summary>All printer details</summary>
         <dl class="kv">${PRINTER_FIELDS.map(([k, l]) => `<dt>${esc(l)}</dt><dd>${val(p, k) ?? `<span class="muted">not set</span>`}</dd>`).join("")}</dl>
         ${p.data.notes ? `<p class="small muted">${esc(p.data.notes)}</p>` : ""}
@@ -1767,6 +1768,70 @@ async function renderPrinters() {
         <button data-act="cfg" data-id="${p.id}" title="Read temperature and speed limits from a Klipper printer.cfg">Import printer.cfg</button>
         <button class="danger link" data-act="del" data-id="${p.id}">Delete</button>
       </div></div>`).join("") || `<div class="empty"><b>No printers yet.</b> Link one from Orca, or add it by hand.</div>`;
+  state.printers.forEach((p) => drawPrintSync(p));
+}
+
+/* Counting prints from the printer itself (Moonraker's job history): works however the print was sent. */
+async function drawPrintSync(p) {
+  const box = document.querySelector(`[data-sync="${p.id}"]`);
+  if (!box) return;
+  let st;
+  try { st = await api(`/api/printers/${p.id}/jobs`); } catch (e) { st = { ok: false, error: e.message }; }
+  const uncounted = (st.jobs || []).filter((j) => !j.counted && j.status !== "in_progress").length;
+  box.innerHTML = st.ok
+    ? `<span class="sdot ok"></span><span><b>Counting prints from the printer</b>
+         <span class="small muted">${esc(st.host)}${st.source === "orca" ? " (from Orca)" : ""} · every print, however it was sent</span></span>
+       <button type="button" class="link small" data-jobs="${p.id}">Recent prints${uncounted ? ` · ${uncounted} not counted` : ""}</button>`
+    : `<span class="sdot ${st.host ? "bad" : "off"}"></span><span><b>${st.host ? "Can't reach the printer" : "Not counting prints from the printer"}</b>
+         <span class="small muted">${esc(st.host ? st.error : "Add its network address so every print is counted, even ones Orca's hook misses.")}</span></span>
+       <button type="button" class="link small" data-jobs="${p.id}">${st.host ? "Fix" : "Set up"}</button>`;
+  box.querySelector("[data-jobs]").onclick = guard(() => printerJobsDialog(p, st));
+}
+
+const JOB_STATUS = { completed: "Finished", cancelled: "Cancelled", error: "Failed", klippy_shutdown: "Stopped",
+  klippy_disconnect: "Stopped", server_exit: "Stopped", in_progress: "Printing now" };
+
+async function printerJobsDialog(p, st) {
+  const draw = (st) => {
+    const jobs = st.jobs || [];
+    return `<h2>Prints on ${esc(p.name)}</h2>
+      <p class="muted">Orbit reads the printer's own print history every minute and takes what each print used off the
+        loaded spools, per toolhead. That covers prints Orca's hook misses: project files, Orca's calibration prints, and
+        prints started from the printer's screen. Cancelled or failed prints count only what they used.</p>
+      <label>Printer address on your network
+        <input name="host" value="${esc((p.data || {}).host || "")}" placeholder="${esc(st.source === "orca" && st.host ? `${st.host} (from Orca)` : "e.g. 192.168.1.50")}" autocomplete="off"></label>
+      <p class="small muted">The IP shown on the U1's screen (Settings → Network), or the one in Orca's printer settings.
+        Leave it blank to use the one saved in Orca.</p>
+      <div class="job-status">${st.ok ? `<span class="sdot ok"></span> Connected to ${esc(st.base || st.host)}`
+        : `<span class="sdot ${st.host ? "bad" : "off"}"></span> ${esc(st.error || "Not connected")}`}</div>
+      ${jobs.length ? `<div class="job-list">${jobs.map((j) => `
+        <div class="job-row">
+          <span><b>${esc(j.name)}</b><small class="muted">${esc(JOB_STATUS[j.status] || j.status)}${j.status !== "completed" && j.status !== "in_progress" ? ` · used ${j.share}%` : ""}
+            · ${esc(fmtDate(j.end || j.start))}</small></span>
+          ${j.counted ? `<span class="tag live">counted</span>` : j.status === "in_progress" ? `<span class="tag">counts when done</span>`
+            : `<button type="button" class="small" data-count="${esc(j.job_id)}" title="From before Orbit watched the printer: count it if you haven't adjusted the spool by hand">Count it</button>`}
+        </div>`).join("")}</div>
+        <p class="small muted">Prints from before Orbit started watching aren't counted by themselves, in case you already fixed
+          the spool by hand. Press <b>Count it</b> for any that weren't.</p>` : ""}
+      <div class="actions"><button class="primary" value="save">Save and check</button><button value="cancel" formnovalidate>Close</button></div>`;
+  };
+  const form = openDialog(draw(st), async (fd) => {
+    const next = await api(`/api/printers/${p.id}/host`, { method: "PUT", json: { host: fd.get("host") || null } });
+    await loadPrinters();
+    p = state.printers.find((x) => x.id === p.id) || p;
+    form.innerHTML = draw(next);
+    toast(next.ok ? "Connected: prints are counted from the printer" : next.error, !next.ok);
+    drawPrintSync(p);
+    return false;
+  });
+  form.onclick = guard(async (ev) => {
+    const b = ev.target.closest("[data-count]");
+    if (!b) return;
+    const r = await api(`/api/printers/${p.id}/jobs/${encodeURIComponent(b.dataset.count)}/count`, { method: "POST" });
+    toast(r.how === "hook" ? "It was already counted by Orca's hook: linked" : "Counted");
+    form.innerHTML = draw(await api(`/api/printers/${p.id}/jobs`));
+    drawPrintSync(p);
+  });
 }
 $("#add-printer").onclick = () => printerSetupDialog(false);
 $("#printer-list").addEventListener("click", guard(async (ev) => {
