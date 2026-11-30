@@ -156,6 +156,13 @@ def _locked(fn):
 JSON_COLS = {"data", "spec", "settings", "sources", "notes", "inputs", "photos", "diagnosis", "changes", "walls"}
 
 
+def new_spool_uid() -> str:
+    """8 characters, no look-alikes (0/O, 1/I/L): short enough for a small QR code or an RFID tag."""
+    import secrets
+    alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+    return "".join(secrets.choice(alphabet) for _ in range(8))
+
+
 class DB:
     def __init__(self, path: Path | str):
         self.path = str(path)
@@ -182,6 +189,10 @@ class DB:
             self.conn.execute("ALTER TABLE spools ADD COLUMN price REAL")
         if "opened" not in scols:
             self.conn.execute("ALTER TABLE spools ADD COLUMN opened REAL")
+        if "uid" not in scols:  # a permanent id for the spool's tag (QR now, RFID/NFC later)
+            self.conn.execute("ALTER TABLE spools ADD COLUMN uid TEXT")
+        for (sid,) in self.conn.execute("SELECT id FROM spools WHERE uid IS NULL").fetchall():
+            self.conn.execute("UPDATE spools SET uid = ? WHERE id = ?", (new_spool_uid(), sid))
         self.conn.commit()
 
     # -- generic helpers -------------------------------------------------

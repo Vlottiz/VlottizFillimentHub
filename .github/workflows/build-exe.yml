@@ -1,8 +1,9 @@
-# Builds FilamentForge.exe on Windows.
-# - Every push to main (and every pull request): the exe is attached to the workflow run
-#   (Actions tab → run → Artifacts).
-# - Push a tag like v1.2.0: also publishes a GitHub Release with the exe to download.
-name: Build Windows exe
+# Builds Orbit.exe (Windows) and Orbit-x86_64.AppImage (Linux).
+# - Every pull request: both are attached to the workflow run (Actions tab → run → Artifacts).
+# - Every push to main: also published together as a GitHub Release "Orbit 1.0.<build number>",
+#   which is what Orbit's in-app updater looks for.
+# - Push a tag like v1.2.0 to publish that exact version instead.
+name: Build Orbit
 
 on:
   push:
@@ -24,6 +25,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Version
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) { $v = "${{ github.ref_name }}".TrimStart("v") }
+          elseif ("${{ github.event_name }}" -eq "push") { $v = "1.0.${{ github.run_number }}" }
+          else { $v = "1.0.0" }
+          $build = if ("${{ github.event_name }}" -eq "push") { "release" } else { "test" }
+          Set-Content -Path forge/version.py -Value "VERSION = `"$v`"`nBUILD = `"$build`"`n"
+          "ORBIT_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Orbit $v ($build)"
+
       - name: Install
         run: |
           python -m pip install --upgrade pip
@@ -34,13 +46,13 @@ jobs:
         run: python -m pytest -q
 
       - name: Build exe
-        run: pyinstaller --noconfirm packaging/FilamentForge.spec
+        run: pyinstaller --noconfirm packaging/Orbit.spec
 
       - name: Smoke test the exe
         shell: pwsh
         run: |
           $env:FORGE_DATA_DIR = "$env:RUNNER_TEMP\ff-data"
-          $p = Start-Process -FilePath dist\FilamentForge.exe -ArgumentList "--no-browser" -PassThru
+          $p = Start-Process -FilePath dist\Orbit.exe -ArgumentList "--no-window","--no-tray" -PassThru
           Start-Sleep -Seconds 15
           $meta = Invoke-RestMethod http://127.0.0.1:8765/api/meta
           Write-Host "data dir: $($meta.data_dir)"
@@ -49,12 +61,78 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FilamentForge-windows
-          path: dist/FilamentForge.exe
+          name: Orbit-windows
+          path: dist/Orbit.exe
+
+  linux:
+    # Built on the oldest supported Ubuntu, so the AppImage runs on Linux from 2022 on
+    # (Ubuntu 22.04+, Mint 21+, Debian 12+, Fedora 36+, Arch, ...).
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"
+          elif [[ "${{ github.event_name }}" == "push" ]]; then v="1.0.${{ github.run_number }}"
+          else v="1.0.0"; fi
+          if [[ "${{ github.event_name }}" == "push" ]]; then b=release; else b=test; fi
+          printf 'VERSION = "%s"\nBUILD = "%s"\n' "$v" "$b" > forge/version.py
+          echo "Orbit $v ($b)"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.22.3 pytest httpx
+
+      - name: Tests
+        continue-on-error: true
+        run: python -m pytest -q
+
+      - name: Build AppImage
+        run: sh packaging/build-appimage.sh
+
+      - name: Smoke test the AppImage
+        run: |
+          export FORGE_DATA_DIR="$RUNNER_TEMP/orbit-data" APPIMAGE_EXTRACT_AND_RUN=1
+          ./dist/Orbit-x86_64.AppImage --no-window --no-tray &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:8765/api/meta > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8765/api/meta | head -c 200; echo
+          curl -sf -o /dev/null -w "page %{http_code}\n" http://127.0.0.1:8765/
+          curl -sf http://127.0.0.1:8765/api/usage/hook | head -c 300; echo
+          kill $!
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-linux
+          path: dist/Orbit-x86_64.AppImage
+
+  release:
+    if: github.event_name == 'push'
+    needs: [build, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="1.0.${{ github.run_number }}"; fi
+          echo "ORBIT_VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/FilamentForge.exe
+          tag_name: v${{ env.ORBIT_VERSION }}
+          name: Orbit ${{ env.ORBIT_VERSION }}
+          target_commitish: ${{ github.sha }}
+          files: |
+            dist/Orbit.exe
+            dist/Orbit-x86_64.AppImage
           generate_release_notes: true

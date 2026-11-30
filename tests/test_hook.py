@@ -61,5 +61,20 @@ def test_hook_can_be_turned_off(client):
 
 def test_is_hook_line():
     assert orca.is_hook_line('"C:\\FilamentForge\\FilamentForge.exe" --report')
+    assert orca.is_hook_line('"C:\\Orbit\\Orbit.exe" --report')
     assert orca.is_hook_line('"/usr/bin/python3" "/home/me/ff/run.py" --report')
     assert not orca.is_hook_line("C:\\tools\\other.exe --report")
+
+
+def test_old_data_folder_is_adopted(tmp_path):
+    from forge import paths
+    old, new = tmp_path / "FilamentForge", tmp_path / "Orbit"
+    (old / "photos").mkdir(parents=True)
+    (old / "forge.db").write_text("x")
+    assert paths.adopt_old_folder(old, new) == new
+    assert (new / "forge.db").read_text() == "x" and not old.exists()
+    # both exist (e.g. a fresh Orbit folder): the new one wins, the old one is left alone
+    old.mkdir()
+    assert paths.adopt_old_folder(old, new) == new and old.exists()
+    # nothing at all: the new one
+    assert paths.adopt_old_folder(tmp_path / "nope", tmp_path / "Orbit2") == tmp_path / "Orbit2"

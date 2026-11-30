@@ -1,15 +1,36 @@
-"""Start Filament Forge and open it in your browser."""
+"""Start Orbit: the server, its own app window, and the tray icon."""
 
 import argparse
+import os
 import socket
 import sys
 import threading
-import webbrowser
+import time
 
 import uvicorn
 
-from forge import paths
+from forge import desktop, paths
 from forge.app import DATA_DIR, create_app
+
+
+def _quiet_output() -> None:
+    """The packaged app has no console window: send messages to orbit.log in the data folder.
+    (Without a console, Python has no stdout at all, which some libraries trip over.)"""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        log = open(DATA_DIR / "orbit.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+    except OSError:
+        log = open(os.devnull, "w")  # noqa: SIM115
+    sys.stdout = sys.stdout or log
+    sys.stderr = sys.stderr or log
+
+
+def _message_box(text: str) -> None:
+    """Show an error when there's no console to print it to."""
+    from forge import ask
+    ask.message(text)
 
 
 def _no_quick_edit() -> None:
@@ -57,11 +78,19 @@ def _port_in_use(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def ask_print_anyway(job: str, short: list[dict]) -> bool:
+    """Yes/No box over Orca (Windows MessageBox; zenity or kdialog on Linux). If it can't be shown: carry on."""
+    from forge import ask
+    return ask.print_anyway(job, short)
+
+
 def report(gcode: str, port: int) -> int:
     """Orca's post-processing hook: tell the running app what this print uses.
 
-    Orca runs this after every slice you export or send, with the G-code file's path.
-    It only reads the file, never changes it, and never stops Orca from exporting.
+    Orca runs this after every slice you export or send, with the G-code file's path, and waits
+    for it. It only reads the file, never changes it. If a spool won't last the print, it asks
+    "Print anyway?": No returns an error, which stops Orca exporting or sending it, and gives the
+    grams back to the spool.
     """
     import json
     import os
@@ -73,7 +102,7 @@ def report(gcode: str, port: int) -> int:
     try:
         raw = Path(gcode).read_bytes()
     except OSError as e:
-        print(f"Filament Forge: couldn't read {gcode}: {e}")
+        print(f"Orbit: couldn't read {gcode}: {e}")
         return 0
     usage = spools.parse_usage(spools.read_gcode_bytes(raw))
     # Orca gives the real output name here; the path it passes may be a temp file.
@@ -83,7 +112,19 @@ def report(gcode: str, port: int) -> int:
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
-            print("Filament Forge:", json.loads(r.read()).get("message"))
+            res = json.loads(r.read())
+        print("Orbit:", res.get("message"))
+        if res.get("short") and res.get("ask", True) and not ask_print_anyway(job, res["short"]):
+            for uid in res.get("recorded") or []:  # it's not printing: nothing used
+                put = urllib.request.Request(f"http://127.0.0.1:{port}/api/usage/{uid}", method="PUT",
+                                             data=json.dumps({"status": "not_printed"}).encode(),
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    urllib.request.urlopen(put, timeout=5).close()
+                except OSError:
+                    pass
+            print("Orbit: stopped, not enough filament. Swap the spool and export again.")
+            return 1  # Orca stops exporting/sending when a post-processing script fails
     except OSError:
         # The app isn't open: keep the numbers so they're counted next time it starts.
         from forge.app import DATA_DIR
@@ -91,26 +132,42 @@ def report(gcode: str, port: int) -> int:
         pending.parent.mkdir(parents=True, exist_ok=True)
         with pending.open("a", encoding="utf-8") as f:
             f.write(body.decode() + "\n")
-        print("Filament Forge isn't running; this print will be counted when it starts.")
+        print("Orbit isn't running; this print will be counted when it starts.")
     return 0
 
 
 def main() -> None:
-    sys.stdout.reconfigure(line_buffering=True)  # show messages straight away in the window
-    ap = argparse.ArgumentParser(description="Filament Forge")
+    _quiet_output()
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(line_buffering=True)
+        except (OSError, ValueError):
+            pass
+    ap = argparse.ArgumentParser(description="Orbit")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    ap.add_argument("--no-browser", "--no-window", dest="no_window", action="store_true", help="don't open a window")
+    ap.add_argument("--background", action="store_true", help="start in the tray only (used when starting with Windows)")
+    ap.add_argument("--no-tray", action="store_true", help="no tray icon: run in the foreground (servers, tests)")
     ap.add_argument("--report", metavar="GCODE", help="(used by Orca) count the filament a G-code file uses")
+    ap.add_argument("--after-update", action="store_true", help=argparse.SUPPRESS)
     args, _extra = ap.parse_known_args()
     if args.report:
         sys.exit(report(args.report, args.port))
     url = f"http://127.0.0.1:{args.port}"
 
+    if args.after_update:  # the old Orbit is closing: wait for it to let go of the port
+        for _ in range(60):
+            if not _port_in_use(args.port):
+                break
+            time.sleep(0.5)
+    from forge.updates import Updater
+    Updater.clean_up()  # the previous exe, left behind by an update
+
     if _port_in_use(args.port):
-        # Already running (e.g. double-clicked twice): just open it.
-        print(f"Filament Forge is already running at {url}")
-        if not args.no_browser:
-            webbrowser.open(url)
+        # Already running (double-clicked again, or started with Windows): just show the window.
+        print(f"Orbit is already running at {url}")
+        if not args.no_window:
+            desktop.open_window(url, DATA_DIR)
         return
 
     # Older versions kept data inside the app folder; move it to the per-user folder once.
@@ -121,20 +178,60 @@ def main() -> None:
     _no_quick_edit()
     _crash_log()
 
-    if not args.no_browser:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    print(f"Filament Forge running at {url}")
-    print("Keep this window open while you use it. Close it (or press Ctrl+C) to quit; the AI stops too.")
-    # Bound to 127.0.0.1 so only this computer can reach it.
-    uvicorn.run(create_app(), host="127.0.0.1", port=args.port, log_level="warning")
+    desktop.install_menu_entry()  # Linux: add Orbit to the app menu (no-op elsewhere)
+
+    # Bound to 127.0.0.1 so only this computer can reach it (the phone has its own, separate listener).
+    app = create_app()
+    app.state.notify = desktop.notifier()  # Linux: notify-send; Windows: the tray sets it below
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port, log_level="warning"))
+    if args.no_tray:
+        if not args.no_window and not args.background:
+            threading.Timer(1.0, lambda: desktop.open_window(url, DATA_DIR)).start()
+        print(f"Orbit running at {url}. Press Ctrl+C to quit.")
+        server.run()
+        return
+
+    worker = threading.Thread(target=server.run, name="orbit-server", daemon=True)
+    worker.start()
+    for _ in range(100):  # wait for it to be ready before opening the window
+        if server.started or not worker.is_alive():
+            break
+        time.sleep(0.1)
+    if not worker.is_alive():
+        raise RuntimeError(f"Orbit couldn't start its server on port {args.port}")
+    if not args.no_window and not args.background:
+        desktop.open_window(url, DATA_DIR)
+    print(f"Orbit running at {url}")
+
+    def stop():
+        server.should_exit = True  # shuts down cleanly: the AI stops, data is saved
+        if tray_icon:
+            try:
+                tray_icon[0].stop()
+            except Exception:  # noqa: BLE001
+                pass
+
+    tray_icon: list = []
+    app.state.quit = stop  # used to restart after an update
+
+    def tray_ready(icon):  # Windows notifications from the tray: e.g. "not enough filament"
+        tray_icon.append(icon)
+        if os.name == "nt" or not app.state.notify:
+            app.state.notify = lambda title, text: icon.notify(text[:250], title)
+
+    if not desktop.run_tray(url, DATA_DIR, stop, on_ready=tray_ready):
+        print("No tray available: Orbit keeps running here. Quit it from Settings, or press Ctrl+C.")
+        try:
+            while worker.is_alive():
+                worker.join(0.5)
+        except KeyboardInterrupt:
+            stop()
+    worker.join(15)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Exception as e:  # keep the window open on Windows so the error can be read
-        print(f"\nFilament Forge stopped with an error: {e}")
-        print(f"(Details are in {DATA_DIR / 'crash.log'})")
-        if getattr(sys, "frozen", False):
-            input("Press Enter to close…")
+    except Exception as e:  # there's no console window: say so in a message box
+        _message_box(f"Orbit stopped with an error:\n\n{e}\n\nDetails are in {DATA_DIR / 'crash.log'}")
         raise

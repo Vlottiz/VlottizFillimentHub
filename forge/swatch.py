@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 import zipfile
 from urllib.parse import quote, unquote_plus
 
@@ -57,9 +58,49 @@ def encode_short(name: str, material: str | None, colour: str | None) -> str:
     return "*".join(_enc(p) for p in parts)
 
 
+def encode_tag(uid: str, number: int) -> str:
+    """Spool tag: the spool's permanent id (and its number, so a phone can show it offline)."""
+    return f"t*{uid}*{int(number)}"
+
+
+TAG_RE = re.compile(r"^t\*([2-9A-HJ-NP-Z]{8})\*(\d{1,4})$")
+
+
+# NDEF URI prefixes (NFC Forum URI RTD): the tag stores one byte instead of the common start
+URI_PREFIXES = {0x04: "https://", 0x03: "http://", 0x02: "https://www.", 0x01: "http://www."}
+
+
+def ndef_uri(url: str) -> bytes:
+    """One NDEF message with one URI record: what an NFC tag needs so a phone opens the link when tapped.
+    (Encoders and phone apps write this; NTAG213 holds up to ~130 characters of link, NTAG215 ~490.)"""
+    code, rest = 0x00, url
+    for c, prefix in sorted(URI_PREFIXES.items(), key=lambda kv: -len(kv[1])):
+        if url.startswith(prefix):
+            code, rest = c, url[len(prefix):]
+            break
+    payload = bytes([code]) + rest.encode("utf-8")
+    if len(payload) > 255:
+        raise ValueError("Link too long for a short NDEF record")
+    # header: MB | ME | SR | TNF=1 (well-known), type "U"
+    return bytes([0xD1, 0x01, len(payload)]) + b"U" + payload
+
+
+def ndef_tlv(url: str) -> bytes:
+    """The same message wrapped as it sits in an NTAG's memory (TLV 0x03 ... terminator 0xFE)."""
+    msg = ndef_uri(url)
+    return bytes([0x03, len(msg)]) + msg + b"\xfe"
+
+
+def decode_tag(fragment: str) -> dict | None:
+    m = TAG_RE.match(unquote_plus(fragment.lstrip("#").split("#")[-1]))
+    return {"uid": m.group(1), "number": int(m.group(2))} if m else None
+
+
 def decode(fragment: str) -> dict:
     """Python twin of docs/ff.js decode(); used by the importer and tests."""
     parts = [unquote_plus(p) for p in fragment.lstrip("#").split("*")]
+    if parts and parts[0] == "t":
+        raise ValueError("That's a spool tag, not a filament swatch: it opens the spool in Orbit")
     if parts and parts[0] == "s":
         if len(parts) < 2 or not parts[1].strip():
             raise ValueError("QR link is incomplete")
@@ -73,7 +114,7 @@ def decode(fragment: str) -> dict:
         return {"short": True, "name": parts[1], "group": "", "inherits": "", "printer": "",
                 "settings": settings, "sources": {}}
     if not parts or parts[0] != "1":
-        raise ValueError("Not a Filament Forge QR link (or a newer version)")
+        raise ValueError("Not an Orbit QR link (or a newer version)")
     n = len(orca.QR_FIELDS_V1)
     if len(parts) != 5 + n + 1:
         raise ValueError("QR link is incomplete")
@@ -283,7 +324,7 @@ def to_3mf(parts: list[tuple[str, _Mesh]], title: str) -> bytes:
     comps = "".join(f'<component objectid="{i}"/>' for i in range(1, len(parts) + 1))
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n'
              '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
-             f'<metadata name="Title">{esc(title)}</metadata><metadata name="Application">Filament Forge</metadata>'
+             f'<metadata name="Title">{esc(title)}</metadata><metadata name="Application">Orbit</metadata>'
              f'<resources>{"".join(objs)}<object id="{comp_id}" name="{esc(title)}" type="model">'
              f'<components>{comps}</components></object></resources>'
              f'<build><item objectid="{comp_id}"/></build></model>')
@@ -306,7 +347,7 @@ def to_3mf(parts: list[tuple[str, _Mesh]], title: str) -> bytes:
 
 # ------------------------------------------------------------- reading
 def read_qr(image_bytes: bytes) -> str | None:
-    """Find a Filament Forge swatch link in a photo (or webcam frame).
+    """Find an Orbit swatch link in a photo (or webcam frame).
 
     Tries the photo as-is, then with boosted contrast, then inverted (the
     hollow style can read light-on-dark in some lighting), at a couple of sizes.

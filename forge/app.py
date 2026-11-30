@@ -1,6 +1,7 @@
-"""Filament Forge web app (runs locally; open http://127.0.0.1:8765)."""
+"""Orbit web app (runs locally; open http://127.0.0.1:8765)."""
 
 
+import asyncio
 import io
 import re
 import sqlite3
@@ -13,18 +14,19 @@ import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import cal_photo, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
+from . import ask, backgrounds, cal_photo, fit, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
 from .ai.runtime import CONTEXT_CHOICES, OllamaManager
-from .db import DB, SCHEMA as SCHEMA_SQL
+from .db import DB, SCHEMA as SCHEMA_SQL, new_spool_uid
 from .fields import FIELDS
+from .version import BUILD, VERSION
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = paths.default_data_dir()
@@ -80,7 +82,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 phone_srv.stop()
                 share_stop.set()
 
-    app = FastAPI(title="Filament Forge", lifespan=lifespan)
+    app = FastAPI(title="Orbit", lifespan=lifespan)
     app.state.db = db
     app.state.ai = ai
     phone_srv = phone.PhoneServer(app)
@@ -160,6 +162,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def meta():
         root = orca.config_dir()
         return {
+            "version": VERSION,
             "materials": [{"name": m, "info": materials.material_info(m),
                            "orca_parent": orca.ORCA_PARENT.get(m, "")}
                           for m in materials.material_names()],
@@ -213,6 +216,51 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             texts.append(raw.decode("utf-8", errors="replace"))
         summary = klipper.summarize(texts)
         return {"summary": summary, "fields": klipper.to_printer_fields(summary)}
+
+    # ------------------------------------------------ printer setup (first start)
+    @app.get("/api/printer-catalog")
+    def printer_catalog(q: str = ""):
+        """Search OrcaSlicer's own printer presets (offline): 'centauri', 'bambu x1c', 'snapmaker u1'."""
+        found = printer_setup.search(q)
+        return {"results": found, "orca_found": bool(lookup.resource_dirs())}
+
+    @app.get("/api/printer-catalog/details")
+    def printer_catalog_details(name: str):
+        fields = printer_setup.details(name)
+        if not fields:
+            raise HTTPException(404, "That printer isn't in Orca's list")
+        return {"name": printer_setup.guess_model_name(name), "fields": fields}
+
+    class PrinterLookupIn(BaseModel):
+        model: str
+
+    @app.post("/api/printers/ai-lookup")
+    def printer_ai_lookup(body: PrinterLookupIn):
+        """Look the printer's specs up on the web; the AI reads the pages (only numbers written there count)."""
+        model = body.model.strip()
+        if len(model) < 3:
+            raise HTTPException(400, "Type the printer's make and model")
+        if not ai.ready():
+            raise HTTPException(409, "The web search needs the AI helper (Settings → AI helper). You can also type the specs in.")
+        key = (db.get_setting("lookup") or {}).get("brave_key")
+        return printer_setup.ai_lookup(ai.chat, model, lambda q, n: lookup.search(q, key, limit=n), ai_extract.fetch_url)
+
+    @app.get("/api/settings/printer-setup")
+    def get_printer_setup():
+        prs = db.all("SELECT id, name, data FROM printers ORDER BY id")
+        example = next((pr for pr in prs if pr["name"] == SNAPMAKER_U1["name"] and not pr["data"].get("cfg_imported")
+                        and not pr["data"].get("orca_link")), None)
+        used = bool(example) and bool(db.one("SELECT id FROM profiles WHERE printer_id = ? LIMIT 1", (example["id"],)))
+        return {"done": bool(db.get_setting("printer_setup_done")), "printers": len(prs),
+                "example_id": example["id"] if example and not used else None}
+
+    class PrinterSetupIn(BaseModel):
+        done: bool
+
+    @app.put("/api/settings/printer-setup")
+    def set_printer_setup(body: PrinterSetupIn):
+        db.set_setting("printer_setup_done", body.done)
+        return get_printer_setup()
 
     # -------------------------------------------------------------- filaments
     class FilamentIn(BaseModel):
@@ -753,7 +801,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         profiles = db.all("SELECT * FROM profiles ORDER BY name")
         if not profiles:
             raise HTTPException(400, "There are no profiles to export yet")
-        name = orca_group().get("name", "").strip() or "Filament Forge"
+        name = orca_group().get("name", "").strip() or "Orbit"
         data = orca.make_bundle([preset_for(p, in_bundle=True) for p in profiles], name)
         for p in profiles:
             db.insert("exports", {"profile_id": p["id"], "preset_name": p["name"],
@@ -1030,12 +1078,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return Response(s["content"], media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
-    def _import_preset(data: dict, printer_id: int | None, name_override: str | None = None) -> dict:
-        """Import an Orca filament preset as a filament (log entry) + profile.
-
-        Re-importing a preset whose profile already exists updates that profile
-        (with a new history version) instead of making a duplicate.
-        """
+    def _filament_for_preset(data: dict):
+        """The filament log entry for an Orca filament preset: an existing one with the same brand,
+        name and colour, or a new one. Returns (filament id, is new, parsed preset, info, material)."""
         if not isinstance(data, dict) or data.get("type", "filament") != "filament":
             raise HTTPException(400, "That file isn't an OrcaSlicer filament preset")
         group = orca_group()
@@ -1043,13 +1088,33 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not parsed["settings"]:
             raise HTTPException(400, "That preset has no settings in it")
         info = orca.filament_from_preset(parsed["name"], parsed["settings"], group)
-        profile_name = name_override or orca.strip_group(parsed["name"], group)
-
         # material: the name is often more specific than filament_type ("PLA Silk")
         ftype = parsed["material"]
         mat = ai_extract.guess_material(f"{info['name']} {ftype or ''}") or ftype
         if mat not in materials.MATERIALS:
             mat = next((m for m in materials.MATERIALS if mat and m.upper() == str(mat).upper()), mat)
+        f = db.one("SELECT * FROM filaments WHERE lower(coalesce(brand,'')) = ? AND lower(name) = ? "
+                   "AND lower(coalesce(colour_name,'')) = ?",
+                   ((info["brand"] or "").lower(), info["name"].lower(), (info["colour_name"] or "").lower()))
+        if f:
+            return f["id"], False, parsed, info, mat
+        fid = db.insert("filaments", {
+            "brand": info["brand"], "name": info["name"], "material": mat if mat in materials.MATERIALS else "PLA",
+            "colour_name": info["colour_name"], "colour_hex": info["colour_hex"],
+            "diameter": info["diameter"], "price": info["price"], "weight_g": info["weight_g"],
+            "spec": info["spec"], "notes": "Imported from an OrcaSlicer preset.",
+        })
+        return fid, True, parsed, info, mat
+
+    def _import_preset(data: dict, printer_id: int | None, name_override: str | None = None) -> dict:
+        """Import an Orca filament preset as a filament (log entry) + profile.
+
+        Re-importing a preset whose profile already exists updates that profile
+        (with a new history version) instead of making a duplicate.
+        """
+        fid, new_filament, parsed, info, mat = _filament_for_preset(data)
+        group = orca_group()
+        profile_name = name_override or orca.strip_group(parsed["name"], group)
 
         # printer: "@Snapmaker U1" in the name, or the preset's compatible printers
         if printer_id is None:
@@ -1060,21 +1125,6 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                                  for n in names if n) for h in hints):
                     printer_id = pr["id"]
                     break
-
-        # filament log entry: reuse one with the same brand + name
-        f = db.one("SELECT * FROM filaments WHERE lower(coalesce(brand,'')) = ? AND lower(name) = ? "
-                   "AND lower(coalesce(colour_name,'')) = ?",
-                   ((info["brand"] or "").lower(), info["name"].lower(), (info["colour_name"] or "").lower()))
-        new_filament = f is None
-        if new_filament:
-            fid = db.insert("filaments", {
-                "brand": info["brand"], "name": info["name"], "material": mat if mat in materials.MATERIALS else "PLA",
-                "colour_name": info["colour_name"], "colour_hex": info["colour_hex"],
-                "diameter": info["diameter"], "price": info["price"], "weight_g": info["weight_g"],
-                "spec": info["spec"], "notes": "Imported from an OrcaSlicer preset.",
-            })
-        else:
-            fid = f["id"]
 
         settings = parsed["settings"]
         if group.get("as_vendor") and settings.get("filament_vendor") == group.get("name") and info["brand"]:
@@ -1333,16 +1383,16 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             return {"how": "plugin", "command": cmd, "message": f"Putting it in Orca's filament slot {n}…"}
         return {"how": "waiting", "command": cmd,
                 "message": (file_error or "") + f"Pick it for filament {n} on Orca's Prepare tab." if file_error else
-                f"Waiting for Orca: the Filament Forge Link plugin is installed but not started. Orca doesn't "
-                f"start plugins by itself: in Orca, open Plugins, expand Filament Forge Link and click Run (once "
-                f"each time you open Orca). It loads this into filament {n} as soon as it starts."
+                f"Waiting for Orca: Orbit Link isn't connected. Orbit Link 0.3 starts with Orca by itself; with "
+                f"an older one (or if it was stopped), open Orca's Plugins, expand Orbit Link and click ▶ "
+                f"(Settings → Phone & plugin has the new version). It loads this into filament {n} as soon as it connects."
                 if orca.orca_running() else
                 f"This printer isn't linked to an Orca printer (Printers → Link to Orca), so the app can't tell "
                 f"which Orca printer to change. Pick it for filament {n} on Orca's Prepare tab."}
 
     # --------------------------------------------- Orca plugin (live loading)
     plugin = {"last_seen": 0.0, "version": None, "commands": []}
-    PLUGIN_FILE = ROOT / "orca_plugin" / "filament_forge_link.py"
+    PLUGIN_FILE = ROOT / "orca_plugin" / "orbit_link.py"
 
     def plugin_connected() -> bool:
         return time.time() - plugin["last_seen"] < 8
@@ -1354,7 +1404,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not target:
             raise HTTPException(409, "Orca's settings folder wasn't found on this computer")
         group = orca_group()
-        bundle_name = group.get("name", "").strip() or "Filament Forge"
+        bundle_name = group.get("name", "").strip() or "Orbit"
         preset = preset_for(p, in_bundle=True)
         bid, local_names = orca.write_local_bundle([preset], bundle_name, target.parent)
         cmd = {"id": secrets.token_hex(4), "slot": int(slot), "profile_id": p["id"], "bundle_id": bid,
@@ -1366,12 +1416,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     class PluginPollIn(BaseModel):
         version: str | None = None
         done: list[dict] = []
+        how: str | None = None  # "auto": started with Orca; "run": started by hand
+
+    def plugin_latest() -> str:
+        m = re.search(r'^VERSION = "([^"]+)"', PLUGIN_FILE.read_text(encoding="utf-8"), re.M)
+        return m.group(1) if m else "0"
+
+    def older(a: str | None, b: str) -> bool:
+        parse = lambda v: tuple(int(x) for x in re.findall(r"\d+", v or "0")[:3])
+        return parse(a) < parse(b)
 
     @app.post("/api/orca/plugin/poll")
     def plugin_poll(body: PluginPollIn):
         """The plugin running inside Orca checks in: report results, collect work."""
         plugin["last_seen"] = time.time()
         plugin["version"] = body.version or plugin["version"]
+        plugin["how"] = body.how or plugin.get("how")
         byid = {c["id"]: c for c in plugin["commands"]}
         for d in body.done:
             c = byid.get(d.get("id"))
@@ -1386,7 +1446,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     @app.get("/api/orca/plugin")
     def plugin_status():
-        return {"connected": plugin_connected(), "version": plugin["version"],
+        latest = plugin_latest()
+        return {"connected": plugin_connected(), "version": plugin["version"], "latest": latest,
+                "outdated": bool(plugin["version"]) and older(plugin["version"], latest), "how": plugin.get("how"),
                 "last_seen": plugin["last_seen"] or None,
                 "commands": [{k: c.get(k) for k in ("id", "slot", "label", "state", "error", "orca_name", "at")}
                              for c in plugin["commands"][-10:]]}
@@ -1564,7 +1626,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 db.update("alerts", a["id"], {"seen": 1})  # an older question for this slot is out of date
         nice = display_name(orca_name)
         alert("new_filament", f"New filament detected on {pr['name'].split(' (')[0]} T{slot}: {nice}. "
-                              f"Would you like to make {nice} in Filament Forge?",
+                              f"Would you like to make {nice} in Orbit?",
               {"printer_id": pr["id"], "slot": slot, "orca_name": orca_name, "colour": colour, "generic": generic})
 
     def find_orca_preset(orca_name: str) -> dict | None:
@@ -1745,13 +1807,143 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         made = []
         for i in range(max(1, min(body.count, 50))):
             made.append(db.insert("spools", {
-                "profile_id": body.profile_id, "filament_id": fid, "number": top + i + 1,
+                "profile_id": body.profile_id, "filament_id": fid, "number": top + i + 1, "uid": new_spool_uid(),
                 "net_g": body.net_g, "tare_g": body.tare_g,
                 "remaining_g": body.remaining_g if body.remaining_g is not None else body.net_g,
                 "price": body.price, "notes": body.notes,
                 # a spool that's already partly used has been opened
                 "opened": time.time() if body.remaining_g is not None and body.net_g and body.remaining_g < body.net_g else None}))
         return [spool_view(get_spool(i)) for i in made]
+
+    # ------------------------------------------------------------ spool tags
+    def spool_by_uid(uid: str) -> dict:
+        sp = db.one("SELECT * FROM spools WHERE uid = ?", (str(uid).upper(),))
+        if not sp:
+            raise HTTPException(404, "No spool with that tag in this Orbit")
+        return sp
+
+    def tag_link(sp: dict) -> str:
+        return swatch.link(qr_settings()["base_url"], swatch.encode_tag(sp["uid"], sp["number"]))
+
+    @app.get("/api/spools/by-tag/{uid}")
+    def spool_from_tag(uid: str):
+        return spool_view(spool_by_uid(uid))
+
+    @app.get("/api/spools/{sid}/tag")
+    def spool_tag(sid: int):
+        """What's on the spool's tag: its link (QR now; the same text can go on an RFID/NFC tag later)."""
+        sp = spool_view(get_spool(sid))
+        url = tag_link(sp)
+        printed = printed_tag_link(sp)
+        n = len(swatch.qr_matrix(printed))
+        write = swatch.link(qr_settings()["base_url"], f"w*{sp['uid']}*{sp['number']}")
+        return {"uid": sp["uid"], "number": sp["number"], "label": sp["label"], "url": url, "svg": swatch.qr_svg(url),
+                "printed_url": printed, "printed_svg": swatch.qr_svg(printed), "printed_opens": "profile" if printed != url else "spool",
+                "size_mm": swatch.plate_size(n, 0), "nfc_bytes": len(swatch.ndef_tlv(url)),
+                "write_url": write, "write_svg": swatch.qr_svg(write)}
+
+    @app.get("/api/spools/{sid}/tag.ndef")
+    def spool_tag_ndef(sid: int, tlv: bool = False):
+        """The NFC tag's contents as a file, for encoder software: an NDEF message (or ?tlv=1: as laid out in tag memory)."""
+        sp = spool_view(get_spool(sid))
+        url = tag_link(sp)
+        data = swatch.ndef_tlv(url) if tlv else swatch.ndef_uri(url)
+        fname = orca.safe_filename(f"{sp['label']} NFC") + (".bin" if tlv else ".ndef")
+        return Response(data, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @app.get("/api/spools/tags.csv")
+    def spool_tags_csv(include_done: bool = False):
+        """Every spool's NFC link in one list, for encoders that write a batch of tags."""
+        import csv
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["number", "filament", "material", "tag_id", "url", "label"])
+        for sp in list_spools(include_done=include_done):
+            w.writerow([sp["number"], sp["name"], sp.get("material") or "", sp["uid"], tag_link(sp), sp["label"]])
+        return Response(buf.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="Orbit spool tags.csv"'})
+
+    def printed_tag_link(sp: dict) -> str:
+        """A 3D-printed tag opens the filament's profile (its quick-scan swatch code); the spool itself
+        is the NFC tag's job. A spool with no profile yet gets the spool link instead."""
+        if sp.get("profile_id"):
+            try:
+                return qr_link(get_profile(sp["profile_id"]), "short")
+            except HTTPException:
+                pass
+        return tag_link(sp)
+
+    @app.get("/api/spools/{sid}/tag.3mf")
+    def spool_tag_3mf(sid: int, thickness: float = 3, style: str = "two_colour"):
+        """A small printable tag: a QR code that opens the profile, with the spool's number and filament under it."""
+        if style not in ("two_colour", "hollow") or not 2 <= thickness <= 10:
+            raise HTTPException(400, "style is two_colour or hollow, thickness 2-10 mm")
+        sp = spool_view(get_spool(sid))
+        name = sp["name"] if len(sp["name"]) <= 26 else sp["name"][:25].rstrip() + "…"
+        parts, _ = swatch.build_parts(swatch.qr_matrix(printed_tag_link(sp)), 0, thickness, style, f"#{sp['number']}  {name}")
+        fname = orca.safe_filename(f"{sp['label']} tag") + ".3mf"
+        return Response(swatch.to_3mf(parts, f"{sp['label']} spool tag"), media_type="model/3mf",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @app.get("/api/spools/{sid}/tag.svg")
+    def spool_tag_svg(sid: int):
+        """A paper label (about 62 x 29 mm, a common label-printer size): QR code, big number, filament."""
+        sp = spool_view(get_spool(sid))
+        qr = swatch.qr_matrix(tag_link(sp))
+        n = len(qr) + 2 * swatch.QUIET
+        cell = 25.0 / n
+        squares = "".join(f'<rect x="{2 + (c + swatch.QUIET) * cell:.3f}" y="{2 + (r + swatch.QUIET) * cell:.3f}" '
+                          f'width="{cell + .01:.3f}" height="{cell + .01:.3f}"/>'
+                          for r, row in enumerate(qr) for c, v in enumerate(row) if v)
+        esc = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
+        name = sp["name"] if len(sp["name"]) <= 30 else sp["name"][:29] + "…"
+        colour = sp.get("colour") or "#cccccc"
+        svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="62mm" height="29mm" viewBox="0 0 62 29">
+<rect width="62" height="29" rx="2" fill="#fff"/><g fill="#000">{squares}</g>
+<text x="30" y="13" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="700">#{sp['number']}</text>
+<circle cx="57" cy="9.5" r="2.6" fill="{esc(colour)}" stroke="#999" stroke-width=".25"/>
+<text x="30" y="19.5" font-family="Helvetica, Arial, sans-serif" font-size="3.1">{esc(name)}</text>
+<text x="30" y="24.5" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#666">{esc(sp.get('material') or '')} · Orbit · {esc(sp['uid'])}</text>
+</svg>"""
+        return Response(svg, media_type="image/svg+xml",
+                        headers={"Content-Disposition": f'inline; filename="{orca.safe_filename(sp["label"])} label.svg"'})
+
+    class PhoneWeighIn(BaseModel):
+        gross_g: float
+
+    @app.get("/api/phone/spool/{uid}")
+    def phone_spool(uid: str):
+        """Scanned a spool tag: the spool, and the printers it could go in."""
+        sp = spool_view(spool_by_uid(uid))
+        printers_ = []
+        for pr in db.all("SELECT * FROM printers ORDER BY id"):
+            n = int(pr["data"].get("toolheads") or 1)
+            loaded = pr["data"].get("loaded") or {}
+            printers_.append({"id": pr["id"], "name": pr["name"], "loaded": {str(i): loaded.get(str(i)) for i in range(1, n + 1)}})
+        return {"spool": sp, "printers": printers_, "plugin": plugin_connected()}
+
+    @app.post("/api/phone/spool/{uid}/weigh")
+    def phone_weigh(uid: str, body: PhoneWeighIn):
+        return weigh_spool(spool_by_uid(uid)["id"], WeighIn(gross_g=body.gross_g))
+
+    class PhoneSpoolLoadIn(BaseModel):
+        printer_id: int
+        toolhead: int
+
+    @app.post("/api/phone/spool/{uid}/load")
+    def phone_spool_load(uid: str, body: PhoneSpoolLoadIn):
+        """Put this exact spool in a toolhead (and its filament in Orca's slot)."""
+        sp = spool_by_uid(uid)
+        pid = sp.get("profile_id")
+        if not pid:
+            raise HTTPException(409, "This spool's filament has no profile yet, so it can't be loaded in a toolhead. "
+                                     "Make a profile for it in Orbit first.")
+        pr = set_toolhead(body.printer_id, body.toolhead, ToolheadIn(profile_id=pid, spool_id=sp["id"], push_to_orca=True))
+        v = spool_view(get_spool(sp["id"]))
+        where = f"{pr['name'].split(' (')[0]} T{body.toolhead}"
+        alert("phone_loaded", f"From your phone: {v['label']} is now in {where}.", {"printer_id": pr["id"], "toolhead": body.toolhead})
+        return {"ok": True, "where": where, "spool": v, "orca_message": (pr.get("orca") or {}).get("message")}
 
     class SpoolEdit(BaseModel):
         number: int | None = None
@@ -1892,8 +2084,17 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return out
 
     # ---------------------------------------------------------------- alerts
+    app.state.notify = None  # set by the desktop app: shows a Windows notification from the tray icon
+    app.state.ask_print_anyway = ask.print_anyway  # "Print anyway?" for the Flatpak hook (tests replace it)
+    NOTIFY_KINDS = {"fit": "Won't fit", "low": "Not enough filament", "new_filament": "New filament in Orca", "share": "From a friend"}
+
     def alert(kind: str, message: str, data: dict | None = None) -> None:
         db.insert("alerts", {"kind": kind, "message": message, "data": data or {}})
+        if app.state.notify and kind in NOTIFY_KINDS:
+            try:
+                app.state.notify(NOTIFY_KINDS[kind], message)
+            except Exception:  # noqa: BLE001 - a notification never breaks anything
+                pass
 
     @app.get("/api/alerts")
     def list_alerts(include_seen: bool = False):
@@ -1906,15 +2107,19 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return {"ok": True}
 
     # ------------------------------------------------------- usage from Orca
-    def take(spool_id: int | None, grams: float) -> None:
+    def take(spool_id: int | None, grams: float) -> float:
+        """Take grams off a spool (negative: give back). A spool never goes below 0 g, so this
+        returns what was really taken, which is what an undo gives back."""
         if spool_id and grams:
             sp = db.one("SELECT * FROM spools WHERE id = ?", (spool_id,))
             if sp and sp["remaining_g"] is not None:
-                left = round(sp["remaining_g"] - grams, 2)
-                vals = {"remaining_g": max(0.0, left)}
+                left = max(0.0, round(sp["remaining_g"] - grams, 2))
+                vals = {"remaining_g": left}
                 if grams > 0 and not sp.get("opened"):
                     vals["opened"] = time.time()
                 db.update("spools", spool_id, vals)
+                return round(sp["remaining_g"] - left, 2)
+        return 0.0
 
     def pick_spool(profile_id: int | None, loaded: dict | None) -> int | None:
         if loaded and loaded.get("spool_id") and db.one("SELECT id FROM spools WHERE id = ?", (loaded["spool_id"],)):
@@ -1951,7 +2156,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         pr = next((x for x in printers_ if u.get("printer") and x["data"].get("orca_printer") == u["printer"]), None) \
             or next((x for x in printers_ if x["data"].get("orca_link")), None) or (printers_[0] if printers_ else None)
         loaded_map = (pr or {}).get("data", {}).get("loaded") or {}
-        out = []
+        out, short = [], []
         for s in slots:
             n = int(s.get("slot") or 1)
             loaded = loaded_map.get(str(n))
@@ -1964,15 +2169,33 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             sp = db.one("SELECT * FROM spools WHERE id = ?", (sid,)) if sid else None
             if sp and sp["remaining_g"] is not None and sp["remaining_g"] < grams:
                 label = spool_view(sp)["label"]
+                short.append({"slot": n, "spool": label, "left_g": round(sp["remaining_g"]), "needs_g": round(grams)})
                 alert("low", f"T{n}: {label} has {sp['remaining_g']:.0f} g left, but {job} needs {grams:.0f} g. "
                              "Swap in a fuller spool before printing.",
                       {"spool_id": sid, "slot": n, "needs_g": grams, "left_g": sp["remaining_g"], "job": job})
+            taken = take(sid, grams)
             uid = db.insert("usage", {"spool_id": sid, "profile_id": pid, "printer_id": (pr or {}).get("id"),
                                       "slot": n, "kind": "print", "job": job, "grams": grams, "counted_g": grams,
-                                      "data": {"preset": s.get("preset"), "sig": sig, "colour": s.get("colour")}})
-            take(sid, grams)
+                                      "data": {"preset": s.get("preset"), "sig": sig, "colour": s.get("colour"),
+                                               "taken_g": taken}})
             out.append(uid)
-        return {"recorded": out, "message": f"Counted {u.get('total_g', 0):g} g for {job}"}
+        return {"recorded": out, "short": short, "ask": db.get_setting("ask_when_short") is not False,
+                "message": f"Counted {u.get('total_g', 0):g} g for {job}"}
+
+    @app.post("/api/usage/raw")
+    async def usage_raw(request: Request):
+        """The Flatpak Orca hook posts the G-code here (see orca.sandbox_hook). If a spool is short
+        it asks "Print anyway?" from here, outside the sandbox; Stop answers 409 so Orca stops."""
+        raw = await request.body()
+        job = Path(request.headers.get("x-orbit-job") or "Print").stem
+        res = usage_report(ReportIn(job=job, usage=spools.parse_usage(spools.read_gcode_bytes(raw))))
+        if res.get("short") and res.get("ask"):
+            ok = await asyncio.to_thread(app.state.ask_print_anyway, job, res["short"])
+            if not ok:
+                for uid in res["recorded"]:
+                    edit_usage(uid, UsageEdit(status="not_printed"))
+                return JSONResponse({**res, "stopped": True}, status_code=409)
+        return res
 
     @app.post("/api/usage/gcode")
     def usage_gcode(file: UploadFile = File(...)):
@@ -1989,6 +2212,55 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 "cost": round(r["counted_g"] * ppg, 2) if ppg is not None else None,
                 "currency": (v or {}).get("currency") or "",
                 "filament": prof["name"].split(" @")[0] if prof else (r["data"] or {}).get("preset")}
+
+    @app.get("/api/usage/stats")
+    def usage_stats(weeks: int = 12):
+        """Filament used over time: per week, per filament, per printer, with cost where there's a price."""
+        from datetime import date, datetime, timedelta
+        weeks = max(1, min(int(weeks), 104))
+        today = date.today()
+        start = today - timedelta(days=today.weekday()) - timedelta(weeks=weeks - 1)  # Mondays
+        since = datetime.combine(start, datetime.min.time()).timestamp()
+        rows = [usage_view(r) for r in db.all(
+            "SELECT * FROM usage WHERE kind = 'print' AND counted_g > 0 AND created >= ? ORDER BY created", (since,))]
+        week = {(start + timedelta(weeks=i)).isoformat(): {"grams": 0.0, "cost": 0.0, "prints": 0} for i in range(weeks)}
+        by_fil: dict[str, dict] = {}
+        by_pr: dict[str, dict] = {}
+        jobs = set()
+        currencies: dict[str, int] = {}
+        printers_ = {pr["id"]: pr["name"] for pr in db.all("SELECT id, name FROM printers")}
+        for r in rows:
+            d = date.fromtimestamp(r["created"])
+            wk = (d - timedelta(days=d.weekday())).isoformat()
+            g, c = r["counted_g"], r["cost"] or 0.0
+            if wk in week:
+                week[wk]["grams"] += g
+                week[wk]["cost"] += c
+            name = r["filament"] or "Unknown filament"
+            f = by_fil.setdefault(name, {"name": name, "grams": 0.0, "cost": 0.0, "prints": 0, "colour": (r["data"] or {}).get("colour")})
+            f["grams"] += g
+            f["cost"] += c
+            f["prints"] += 1
+            pname = printers_.get(r["printer_id"], "Unknown printer")
+            pp = by_pr.setdefault(pname, {"name": pname, "grams": 0.0, "cost": 0.0, "prints": 0})
+            pp["grams"] += g
+            pp["cost"] += c
+            pp["prints"] += 1
+            key = (r["job"], int(r["created"] // 60))
+            if key not in jobs and wk in week:
+                week[wk]["prints"] += 1
+            jobs.add(key)
+            if r["currency"]:
+                currencies[r["currency"]] = currencies.get(r["currency"], 0) + 1
+        tidy = lambda x: {**x, "grams": round(x["grams"], 1), "cost": round(x["cost"], 2)}  # noqa: E731
+        total_g = sum(r["counted_g"] for r in rows)
+        priced = [r for r in rows if r["cost"] is not None]
+        return {"weeks": [{"week": k, **tidy(v)} for k, v in week.items()],
+                "by_filament": sorted((tidy(v) for v in by_fil.values()), key=lambda x: -x["grams"]),
+                "by_printer": sorted((tidy(v) for v in by_pr.values()), key=lambda x: -x["grams"]),
+                "total_g": round(total_g, 1), "prints": len(jobs),
+                "cost": round(sum(r["cost"] for r in priced), 2), "priced_share": round(len(priced) / len(rows), 2) if rows else 0,
+                "currency": max(currencies, key=currencies.get) if currencies else "", "since": start.isoformat()}
 
     @app.get("/api/usage")
     def list_usage(spool_id: int | None = None, limit: int = 50):
@@ -2019,9 +2291,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         new_spool = vals["spool_id"] if "spool_id" in vals else r["spool_id"]
         if new_spool and new_spool != r["spool_id"]:
             get_spool(new_spool)
-        take(r["spool_id"], -r["counted_g"])  # give back to the old spool, then take from the right one
-        take(new_spool, counted)
-        data = {**(r["data"] or {}), "percent": pct}
+        # give back what was really taken from the old spool, then take from the right one
+        take(r["spool_id"], -(r["data"] or {}).get("taken_g", r["counted_g"]))
+        taken = take(new_spool, counted)
+        data = {**(r["data"] or {}), "percent": pct, "taken_g": taken}
         db.update("usage", uid, {"status": status, "counted_g": counted, "spool_id": new_spool, "data": data})
         return usage_view(db.one("SELECT * FROM usage WHERE id = ?", (uid,)))
 
@@ -2042,6 +2315,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 continue
 
     def hook_command() -> str:
+        if orca.install_kind() == "flatpak":
+            return orca.sandbox_hook(phone.PORT)
+        if os.environ.get("APPIMAGE"):  # the AppImage file itself; sys.executable is a temporary mount
+            return f'"{os.environ["APPIMAGE"]}" --report'
         if getattr(sys, "frozen", False):
             return f'"{sys.executable}" --report'
         return f'"{sys.executable}" "{Path(__file__).resolve().parent.parent / "run.py"}" --report'
@@ -2069,6 +2346,271 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 return str(e["process"])
         return (conf.get("presets") or {}).get("process")
 
+    # ------------------------------------------------ will it fit?
+    fit_state = {"key": None, "result": None, "at": 0.0}
+
+    def fit_check(path: Path | None = None) -> dict:
+        """The plate just sliced in Orca against the spools in each toolhead."""
+        path = path or fit.latest_slice()
+        if not path:
+            return {"found": False, "message": "Slice a plate in Orca and it shows up here (nothing sliced in the last 12 hours)."}
+        try:
+            key = (str(path), path.stat().st_mtime)
+        except OSError:
+            return {"found": False, "message": "The sliced plate went away (Orca cleans up when it closes)."}
+        if fit_state["key"] == key and time.time() - fit_state["at"] < 5:
+            return fit_state["result"]
+        u = fit.read_slice(path)
+        printers_ = db.all("SELECT * FROM printers ORDER BY id")
+        pr = next((x for x in printers_ if u.get("printer") and x["data"].get("orca_printer") == u["printer"]), None) \
+            or next((x for x in printers_ if x["data"].get("orca_link")), None) or (printers_[0] if printers_ else None)
+        loaded = (pr or {}).get("data", {}).get("loaded") or {}
+        rows = []
+        for sl in u["slots"]:
+            n = sl["slot"]
+            here = loaded.get(str(n)) or {}
+            prof = profile_for_preset(sl.get("preset"))
+            sid = here.get("spool_id") if not prof or here.get("profile_id") in (None, prof["id"]) else None
+            if sid is None and prof:
+                sid = pick_spool(prof["id"], None)
+            sp = db.one("SELECT * FROM spools WHERE id = ?", (sid,)) if sid else None
+            left = sp["remaining_g"] if sp else None
+            rows.append({"slot": n, "needs_g": round(sl["grams"], 1), "preset": clean_orca_name(sl.get("preset")),
+                         "colour": sl.get("colour"), "spool": spool_view(sp)["label"] if sp else None,
+                         "left_g": round(left, 1) if left is not None else None,
+                         "after_g": round(left - sl["grams"], 1) if left is not None else None,
+                         "verdict": fit.verdict(sl["grams"], left),
+                         "mismatch": bool(prof and here.get("profile_id") and here.get("profile_id") != prof["id"]),
+                         "loaded": (here.get("name") or "").split(" @")[0] or None})
+        order = ["short", "unknown", "tight", "ok"]
+        worst = min((r["verdict"] for r in rows), key=order.index, default="ok")
+        result = {"found": True, "printer": pr["name"] if pr else None, "sliced_at": u["sliced_at"], "print_time": u.get("print_time"),
+                  "total_g": u["total_g"], "slots": rows, "verdict": worst}
+        if worst == "short" and db.get_setting("fit_told") != f"{key[0]}|{key[1]}":
+            db.set_setting("fit_told", f"{key[0]}|{key[1]}")
+            short = [r for r in rows if r["verdict"] == "short"]
+            alert("fit", "Just sliced: " + "; ".join(
+                f"T{r['slot']} needs {r['needs_g']:.0f} g but {r['spool']} has {r['left_g']:.0f} g" for r in short)
+                + ". Swap in a fuller spool before printing.", {"slots": [r["slot"] for r in short]})
+        fit_state.update(key=key, result=result, at=time.time())
+        return result
+
+    @app.get("/api/fit")
+    def will_it_fit():
+        return fit_check()
+
+    # ------------------------------------------------ health check
+    @app.get("/api/health")
+    def health():
+        """Everything Orbit needs set up, with what to do about each. ok / warn / bad / info."""
+        out = []
+
+        def add(key, title, status, detail, fix=None, fix_label=None):
+            out.append({"key": key, "title": title, "status": status, "detail": detail, "fix": fix, "fix_label": fix_label})
+
+        u = get_username()
+        add("username", "Your username", "ok" if u["confirmed"] else "warn",
+            f"You're {u['username']}: your filaments appear in Orca under that name." if u["confirmed"]
+            else "Not chosen yet: it's the name your filaments get in Orca and what friends see.", None if u["confirmed"] else "username", "Choose")
+
+        root = orca.config_dir()
+        add("orca", "OrcaSlicer", "ok" if root and root.is_dir() else "bad",
+            f"Found Orca's settings at {root}." if root and root.is_dir()
+            else "Orca's settings folder wasn't found. Install OrcaSlicer and open it once, then check again.")
+
+        prs = db.all("SELECT * FROM printers ORDER BY id")
+        linked = [pr for pr in prs if pr["data"].get("orca_link")]
+        if not prs:
+            add("printer", "Your printer", "bad", "No printer set up yet.", "setup", "Set up a printer")
+        elif not linked:
+            add("printer", "Your printer", "warn", f"{len(prs)} printer{'s' if len(prs) > 1 else ''}, but none linked to Orca, "
+                "so Orca's filament slots don't show up here.", "link", "Link from Orca")
+        else:
+            add("printer", "Your printer", "ok", f"{', '.join(pr['name'] for pr in linked)} linked to Orca.")
+
+        hook = usage_hook()
+        have = sum(1 for x in hook["presets"] if x["has_hook"])
+        if not hook["auto"] and not have:
+            add("hook", "Counting prints from Orca", "bad", "Orca isn't set up to tell Orbit what each print uses.", "hook_on", "Turn it on")
+        elif hook["current_is_system"]:
+            add("hook", "Counting prints from Orca", "warn", f"Orca is using its own process preset ({hook['current_process']}), which "
+                "can't hold the hook. Save it as your own preset in Orca (the save icon next to the process).", "spools", "Details")
+        elif hook["presets"] and have < len(hook["presets"]):
+            add("hook", "Counting prints from Orca", "warn" if not hook["auto"] else "ok",
+                f"{have} of {len(hook['presets'])} process presets have the hook." + (" The rest get it within 30 s." if hook["auto"] else ""),
+                None if hook["auto"] else "hook_on", "Add it to all")
+        else:
+            add("hook", "Counting prints from Orca", "ok" if have else "warn",
+                f"All {have} of your process presets have the hook." if have else "You don't have process presets of your own yet: save one in Orca.")
+
+        st = plugin_status()
+        if st["connected"] and not st["outdated"]:
+            add("plugin", "Orbit Link (Orca plugin)", "ok", f"Connected (version {st['version']}): toolheads you pick go straight into Orca.")
+        elif st["outdated"]:
+            add("plugin", "Orbit Link (Orca plugin)", "warn", f"An older version ({st['version']}) is installed: update it so it starts with Orca.", "plugin", "Update")
+        else:
+            add("plugin", "Orbit Link (Orca plugin)", "info", "Not connected. Without it, Orca's slot is set when Orca is closed, or you pick it in Orca. "
+                "Is Orca open? Installed, it starts with Orca.", "plugin", "Set up")
+
+        ph = get_phone_settings()
+        add("phone", "Phone", "ok" if ph["enabled"] and ph["running"] else ("bad" if ph["enabled"] else "info"),
+            f"On at {ph['ip']}:{ph['port']}." if ph["enabled"] and ph["running"] else
+            (f"Couldn't start: {ph['error']}" if ph["enabled"] else "Off. Turn it on to scan swatches and spool tags with your phone."),
+            None if ph["enabled"] and ph["running"] else "phone", "Set up")
+
+        bk = auto_backups()
+        from datetime import date
+        last = bk[0]["date"] if bk else None
+        days = (date.today() - date.fromisoformat(max(b["date"] for b in bk))).days if bk else None
+        add("backups", "Backups", "ok" if days is not None and days <= 1 else "warn",
+            f"{len(bk)} automatic backups; the newest is from {last}." if bk else "No automatic backup yet.",
+            None if days is not None and days <= 1 else "backup_now", "Back up now")
+
+        up = app.state.updater.check()
+        add("updates", "Updates", "warn" if up["available"] else ("info" if up["error"] else "ok"),
+            f"Orbit {up['latest']} is available (you have {up['current']})." if up["available"] else
+            (up["error"] or f"Orbit {up['current']} is the latest."), "update" if up["available"] else None, "Update")
+
+        bg = get_backgrounds()
+        add("nasa", "NASA backgrounds", "ok" if bg["items"] or bg["mode"] == "stars" else "info",
+            "Plain stars (your choice)." if bg["mode"] == "stars" else
+            (f"{len(bg['items'])} Hubble pictures." if bg["items"] else (bg["error"] or "Not fetched yet.")),
+            None if bg["items"] or bg["mode"] == "stars" else "bg_refresh", "Get pictures")
+
+        add("ai", "AI helper", "ok" if ai.ready() else "info",
+            "Ready." if ai.ready() else "Off. It's optional: it reads store pages, photos and spec pages for you.",
+            None if ai.ready() else "ai", "Set up")
+
+        empty = [f"{pr['name'].split(' (')[0]} T{n}" for pr in linked for n, v in (pr["data"].get("loaded") or {}).items()
+                 if v and v.get("profile_id") and not v.get("spool_id")]
+        if empty:
+            add("spools", "Spools in toolheads", "info", f"No spool picked for {', '.join(empty)}, so prints there aren't taken off a spool.",
+                "printers", "Pick spools")
+
+        order = {"bad": 0, "warn": 1, "info": 2, "ok": 3}
+        out.sort(key=lambda x: order[x["status"]])
+        worst = out[0]["status"] if out else "ok"
+        return {"checks": out, "worst": worst, "problems": sum(1 for x in out if x["status"] in ("bad", "warn")), "version": VERSION}
+
+    # ------------------------------------------------ updates
+    app.state.updater = updates.Updater(VERSION)
+    app.state.quit = None  # set by the desktop app: quits Orbit cleanly (used to restart after an update)
+
+    @app.get("/api/settings/desktop")
+    def desktop_settings():
+        from . import desktop
+        return {"can_quit": app.state.quit is not None, "can_login": desktop.can_start_at_login(),
+                "login": desktop.starts_at_login(), "login_label": desktop.login_label(),
+                "orca": orca.install_kind()}
+
+    class DesktopIn(BaseModel):
+        login: bool
+
+    @app.put("/api/settings/desktop")
+    def set_desktop(body: DesktopIn):
+        from . import desktop
+        if not desktop.can_start_at_login():
+            raise HTTPException(400, "Not available on this computer")
+        try:
+            desktop.set_start_at_login(body.login)
+        except OSError as e:
+            raise HTTPException(500, f"Couldn't change it: {e}") from e
+        return desktop_settings()
+
+    @app.post("/api/quit")
+    def quit_app():
+        """Quit Orbit (Settings → App). Only from this computer: the network gate blocks it for phones."""
+        if app.state.quit is None:
+            raise HTTPException(409, "Orbit is running in a terminal here: press Ctrl+C there to quit")
+        import threading
+        threading.Timer(0.5, app.state.quit).start()  # answer first, then stop
+        return {"ok": True}
+
+    @app.get("/api/updates")
+    def check_updates(force: bool = False):
+        return {**app.state.updater.check(force), "build": BUILD}
+
+    @app.post("/api/updates/install")
+    def install_update():
+        """Download the new Orbit.exe, put it in place, start it, and quit this one."""
+        upd = app.state.updater
+        info = upd.check()
+        if not info["available"]:
+            raise HTTPException(400, "Orbit is up to date")
+        if not info["can_install"] or not app.state.quit:
+            raise HTTPException(409, "Orbit can only update itself when it's running as Orbit.exe. "
+                                     f"Download the new version from {info['page'] or 'GitHub Releases'}.")
+        try:
+            new = upd.download()
+            exe = upd.swap(new)
+        except (OSError, RuntimeError) as e:
+            raise HTTPException(500, f"Couldn't update: {e}. Nothing was changed.")
+        upd.restart(exe)
+        threading_timer = __import__("threading").Timer(1.0, app.state.quit)
+        threading_timer.daemon = True
+        threading_timer.start()
+        return {"ok": True, "version": info["latest"], "message": f"Updating to Orbit {info['latest']}: it reopens in a few seconds."}
+
+    def keep_updates():
+        """Check a few times a day; say so once per new version."""
+        info = app.state.updater.check()
+        if info["available"] and db.get_setting("update_told") != info["latest"]:
+            db.set_setting("update_told", info["latest"])
+            alert("update", f"Orbit {info['latest']} is available (you have {VERSION}).", {"version": info["latest"]})
+
+    # ------------------------------------------------ NASA backgrounds
+    app.state.backgrounds = backgrounds.Library(DATA_DIR / "backgrounds")  # tests swap in a fake NASA
+
+    def background_choice() -> dict:
+        return {"mode": "daily", "id": None, **(db.get_setting("background") or {})}
+
+    @app.get("/api/backgrounds")
+    def get_backgrounds():
+        """Hubble galaxy pictures from NASA, and which one is the background now."""
+        lib, choice = app.state.backgrounds, background_choice()
+        idx = lib.index()
+        items = idx.get("items") or []
+        current = None
+        if choice["mode"] == "pick":
+            current = next((x for x in items if x["id"] == choice["id"]), None)
+        if choice["mode"] == "daily" or (choice["mode"] == "pick" and not current):
+            current = lib.pick_for_today(items)
+        if choice["mode"] == "stars":
+            current = None
+        saved = {x["id"] for x in items if lib.saved(x["id"]).is_file()}
+        return {**choice, "current": current, "fetched_at": idx.get("fetched_at"), "error": idx.get("error"),
+                "items": [{**x, "saved": x["id"] in saved} for x in items]}
+
+    class BackgroundIn(BaseModel):
+        mode: str  # daily | pick | stars
+        id: str | None = None
+
+    @app.put("/api/settings/background")
+    def set_background(body: BackgroundIn):
+        if body.mode not in ("daily", "pick", "stars"):
+            raise HTTPException(400, "mode must be daily, pick or stars")
+        if body.mode == "pick" and not body.id:
+            raise HTTPException(400, "Pick an image")
+        db.set_setting("background", {"mode": body.mode, "id": body.id if body.mode == "pick" else None})
+        return get_backgrounds()
+
+    @app.post("/api/backgrounds/refresh")
+    def refresh_backgrounds():
+        app.state.backgrounds.refresh(force=True)
+        return get_backgrounds()
+
+    @app.get("/api/backgrounds/image/{nid}")
+    def background_image(nid: str):
+        path = app.state.backgrounds.image(nid)
+        if not path:
+            raise HTTPException(404, "That image isn't available (offline, or no longer on NASA's list)")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=604800"})
+
+    def keep_backgrounds():
+        """Ask NASA for new pictures about once a day (only if a NASA background is in use)."""
+        if background_choice()["mode"] != "stars":
+            app.state.backgrounds.refresh()
+
     @app.get("/api/usage/hook")
     def usage_hook():
         """The post-processing line, and which of your Orca process presets have it."""
@@ -2077,17 +2619,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         cur = current_process()
         mine = {x["name"] for x in presets}
         return {"command": cmd, "auto": db.get_setting("hook_auto") is not False, "presets": presets,
+                "ask_when_short": db.get_setting("ask_when_short") is not False,
                 "recently_added": hook_state["added"], "current_process": cur,
                 "current_is_system": bool(cur) and cur not in mine}
 
     class HookIn(BaseModel):
-        auto: bool
+        auto: bool | None = None
+        ask_when_short: bool | None = None  # the Orca hook asks "Print anyway?" when a spool won't last
 
     @app.put("/api/settings/hook")
     def set_usage_hook(body: HookIn):
-        db.set_setting("hook_auto", body.auto)
-        if body.auto:
-            keep_hook(force=True)
+        if body.ask_when_short is not None:
+            db.set_setting("ask_when_short", body.ask_when_short)
+        if body.auto is not None:
+            db.set_setting("hook_auto", body.auto)
+            if body.auto:
+                keep_hook(force=True)
         return usage_hook()
 
     @app.post("/api/scan-swatch")
@@ -2101,7 +2648,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         except RuntimeError as e:
             raise HTTPException(500, str(e))
         if not link:
-            raise HTTPException(422, "No Filament Forge QR code found. Hold the swatch flat, closer, in good light.")
+            raise HTTPException(422, "No Orbit QR code found. Hold the swatch flat, closer, in good light.")
         if not import_now:
             return {"link": link}
         return {**import_swatch_link(SwatchLinkIn(link=link)), "link": link}
@@ -2149,7 +2696,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     @app.get("/api/settings/username")
     def get_username():
-        """Your Filament Forge username. It's also your group name in Orca ("Vlottiz Giantarm PLA ...")
+        """Your Orbit username. It's also your group name in Orca ("Vlottiz Giantarm PLA ...")
         and the name friends see."""
         g = orca_group()
         saved = db.get_setting("orca_group") or {}
@@ -2186,9 +2733,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         db.set_setting("orca_group", new)
         return {**get_username(), "moved": moved, "group": orca_group()}
 
-    @app.get("/api/backup")
-    def backup():
-        """Download the whole database (all filaments, profiles, history)."""
+    def backup_bytes() -> bytes:
+        """The whole database (all filaments, profiles, spools, history) and photos, as a zip."""
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             with db.lock:
@@ -2197,19 +2743,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if PHOTO_DIR.is_dir():
                 for ph in PHOTO_DIR.iterdir():
                     z.write(ph, f"photos/{ph.name}")
-        stamp = time.strftime("%Y%m%d-%H%M")
-        return Response(buf.getvalue(), media_type="application/zip",
-                        headers={"Content-Disposition": f'attachment; filename="filament-forge-backup-{stamp}.zip"'})
+        return buf.getvalue()
 
-    @app.post("/api/backup/restore")
-    async def restore(file: UploadFile = File(...)):
-        """Replace everything with a backup zip made by /api/backup."""
-        raw = await file.read()
+    @app.get("/api/backup")
+    def backup():
+        """Download the whole database (all filaments, profiles, history)."""
+        stamp = time.strftime("%Y%m%d-%H%M")
+        return Response(backup_bytes(), media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="orbit-backup-{stamp}.zip"'})
+
+    def restore_bytes(raw: bytes) -> dict:
+        """Replace everything with a backup zip. The current data is kept as a safety copy first."""
         try:
             z = zipfile.ZipFile(io.BytesIO(raw))
             sql = z.read("forge.sql").decode("utf-8")
         except (zipfile.BadZipFile, KeyError, UnicodeDecodeError):
-            raise HTTPException(400, "That isn't a Filament Forge backup zip")
+            raise HTTPException(400, "That isn't an Orbit backup zip")
         src = sqlite3.connect(":memory:")
         try:
             src.executescript(sql)
@@ -2217,7 +2766,6 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 raise HTTPException(400, "Backup has no profiles table")
         except sqlite3.Error as e:
             raise HTTPException(400, f"Backup is damaged: {e}")
-        # keep a safety copy of the current data first
         safety = DATA_DIR / f"before-restore-{int(time.time())}.sql"
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         with db.lock:
@@ -2231,6 +2779,72 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 PHOTO_DIR.mkdir(parents=True, exist_ok=True)
                 (PHOTO_DIR / Path(name).name).write_bytes(z.read(name))
         return {"ok": True, "safety_copy": str(safety)}
+
+    @app.post("/api/backup/restore")
+    async def restore(file: UploadFile = File(...)):
+        """Replace everything with a backup zip made by /api/backup."""
+        return restore_bytes(await file.read())
+
+    # ---------------------------------------- automatic backups (rolling)
+    # Every day: a daily backup, kept 7 days. Every 7 days: a weekly one, kept 14 days.
+    # So there's always one from each of the last 7 days, and one from up to two weeks back.
+    AUTO_DIR = lambda: DATA_DIR / "backups"  # noqa: E731 - DATA_DIR can change in tests
+    KEEP = {"daily": 7, "weekly": 14}
+
+    def auto_backups() -> list[dict]:
+        out = []
+        for f in sorted(AUTO_DIR().glob("*.zip"), reverse=True):
+            m = re.match(r"^(daily|weekly)-(\d{4}-\d{2}-\d{2})\.zip$", f.name)
+            if m:
+                out.append({"name": f.name, "kind": m.group(1), "date": m.group(2), "size": f.stat().st_size})
+        return out
+
+    def auto_backup(today: str | None = None) -> list[str]:
+        """Make today's backup if it isn't there yet, add a weekly one every 7 days, and drop old ones."""
+        from datetime import date, timedelta
+        day = date.fromisoformat(today) if today else date.today()
+        folder = AUTO_DIR()
+        folder.mkdir(parents=True, exist_ok=True)
+        made = []
+        daily = folder / f"daily-{day.isoformat()}.zip"
+        if not daily.exists():
+            tmp = daily.with_suffix(".part")
+            tmp.write_bytes(backup_bytes())
+            tmp.replace(daily)
+            made.append(daily.name)
+        weeklies = sorted(folder.glob("weekly-*.zip"))
+        last_week = date.fromisoformat(weeklies[-1].stem[7:]) if weeklies else None
+        if last_week is None or (day - last_week).days >= 7:
+            w = folder / f"weekly-{day.isoformat()}.zip"
+            w.write_bytes(daily.read_bytes())
+            made.append(w.name)
+        for b in auto_backups():
+            if (day - date.fromisoformat(b["date"])).days >= KEEP[b["kind"]]:
+                (folder / b["name"]).unlink(missing_ok=True)
+        return made
+
+    app.state.auto_backup = auto_backup  # tests run it day by day
+
+    @app.get("/api/backups")
+    def list_backups():
+        return {"backups": auto_backups(), "folder": str(AUTO_DIR()), "keep": KEEP}
+
+    @app.post("/api/backups/now")
+    def backup_now():
+        made = auto_backup()
+        return {**list_backups(), "made": made}
+
+    @app.post("/api/backups/{name}/restore")
+    def restore_auto(name: str):
+        if not any(b["name"] == name for b in auto_backups()):
+            raise HTTPException(404, "No backup with that name")
+        return restore_bytes((AUTO_DIR() / name).read_bytes())
+
+    def keep_backups():
+        """Background: one backup a day (checked every 30 s, so a PC left on overnight gets one too)."""
+        from datetime import date
+        if not (AUTO_DIR() / f"daily-{date.today().isoformat()}.zip").exists():
+            auto_backup()
 
     # --------------------------------------------------------------------- AI
     class AISettings(BaseModel):
@@ -2384,6 +2998,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     class LookupApplyIn(BaseModel):
         values: dict[str, float]
         confidence: dict[str, int] = {}
+        replace_mine: list[str] = []  # settings you calibrated yourself that you chose to replace anyway
 
     @app.post("/api/profiles/{pid}/lookup/apply")
     def apply_lookup(pid: int, body: LookupApplyIn):
@@ -2397,8 +3012,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             _, lo, hi, *_r = lookup.SETTINGS[key]
             if not lo <= val <= hi:
                 raise HTTPException(400, f"{key} = {val} is out of range")
-            if sources.get(key) in ("calibrated", "tested"):
-                continue  # never overwrite your own results
+            if sources.get(key) in ("calibrated", "tested") and key not in body.replace_mine:
+                continue  # your own results are kept unless you said to replace them (history keeps the old one)
             settings[key] = int(val) if float(val).is_integer() and key != "filament_flow_ratio" else val
             conf = max(10, min(lookup.MAX_CONFIDENCE, int(body.confidence.get(key, 60))))
             sources[key] = f"community:{conf}"
@@ -2480,7 +3095,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             raise HTTPException(400, "That photo is over 20 MB")
         link = swatch.read_qr(data)
         if not link:
-            raise HTTPException(422, "No Filament Forge QR code found. Hold the phone closer, straight on, in good light.")
+            raise HTTPException(422, "No Orbit QR code found. Hold the phone closer, straight on, in good light.")
         return {"link": link, **swatch_check(SwatchCheckIn(link=link))}
 
     class PhoneSendIn(BaseModel):
@@ -2516,7 +3131,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         d = _decode_link(body.link)
         p = _find_profile_for(d)
         if not p:
-            raise HTTPException(409, "This filament isn't a profile in Filament Forge yet. Send it to your PC to add it first.")
+            raise HTTPException(409, "This filament isn't a profile in Orbit yet. Send it to your PC to add it first.")
         spool_id = body.spool_id
         if body.new_spool:
             spool_id = add_spools(SpoolIn(profile_id=p["id"]))[0]["id"]
@@ -2561,7 +3176,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         f = db.one("SELECT name FROM friends WHERE id = ?", (r["friend_id"],))
         return {k: r[k] for k in ("id", "friend_id", "direction", "profile_id", "name", "status", "sent_at", "created")} | {
             "friend": f["name"] if f else "?", "material": (r["data"].get("preset") or {}).get("filament_type", [None])[0]
-            if r["direction"] == "in" else None, "imported_profile": r["data"].get("imported_profile")}
+            if r["direction"] == "in" else None, "imported_profile": r["data"].get("imported_profile"),
+            "imported_spool": r["data"].get("imported_spool"), "printer": r["data"].get("printer"),
+            "colour": ((r["data"].get("preset") or {}).get("default_filament_colour") or [None])[0]}
 
     def publish(f: dict, msg: dict) -> None:
         share_settings_ = share_settings()
@@ -2610,7 +3227,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     sid = db.insert("shares", {"friend_id": f["id"], "direction": "in", "msg_id": msg["id"],
                                                "name": f"{who}'s {base}",
                                                "data": {"preset": msg["preset"], "walls": msg.get("walls") or {},
-                                                        "from_name": who, "base": base},
+                                                        "from_name": who, "base": base,
+                                                        "printer": str(msg["printer"])[:120] if msg.get("printer") else None},
                                                "status": "new"})
                     alert("share", f"{who} shared {who}'s {base} with you. Review it on the Friends page.",
                           {"share_id": sid})
@@ -2640,7 +3258,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     def _share_loop():
         while not share_stop.wait(30):
-            for job in (sync_all, keep_hook):  # also with no browser tab open
+            for job in (sync_all, keep_hook, keep_backgrounds, keep_backups, keep_updates, fit_check):  # also with no browser tab open
                 try:
                     job()
                 except Exception:  # noqa: BLE001
@@ -2677,7 +3295,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         """Make a friend link to send to one friend."""
         s = share_settings()
         if not s["my_name"]:
-            raise HTTPException(400, "Set your Filament Forge username first, so your friend knows who it's from")
+            raise HTTPException(400, "Set your Orbit username first, so your friend knows who it's from")
         fr = share.new_friendship()
         fid = db.insert("friends", {"name": "Waiting for your friend…", "topic": fr["topic"], "key": fr["key"],
                                     "relay": s["relay"], "status": "waiting", "data": {"invited": True}})
@@ -2725,15 +3343,17 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         fil = db.one("SELECT brand FROM filaments WHERE id = ?", (p["filament_id"],)) if p.get("filament_id") else None
         me = share_settings()
         if not me["my_name"]:
-            raise HTTPException(400, "Set your Filament Forge username first (Friends page)")
+            raise HTTPException(400, "Set your Orbit username first (Friends page)")
         preset = preset_for(p, in_bundle=True)  # no group prefix: that's yours, not theirs
         brand = (fil or {}).get("brand") or p["settings"].get("filament_vendor")
         if brand and brand.lower() != orca_group().get("name", "").strip().lower():
             preset["filament_vendor"] = [brand]
         else:
             preset.pop("filament_vendor", None)
+        sp_pr = db.one("SELECT name, data FROM printers WHERE id = ?", (p["printer_id"],)) if p.get("printer_id") else None
         payload = {"name": p["name"], "base": p["name"].split(" @")[0], "from_name": me["my_name"],
-                   "preset": preset, "walls": wallmod.normalise(p.get("walls"))}
+                   "preset": preset, "walls": wallmod.normalise(p.get("walls")),
+                   "printer": (sp_pr["data"].get("orca_printer") or sp_pr["name"]) if sp_pr else None}
         if len(share.seal(share.new_friendship()["key"], payload)) > share.MAX_MESSAGE:
             raise HTTPException(400, "This profile is too big to send this way")
         made = []
@@ -2751,7 +3371,24 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return [share_view(r) for r in db.all("SELECT * FROM shares ORDER BY id DESC LIMIT 100")]
 
     class AcceptIn(BaseModel):
-        printer_id: int | None = None
+        printer_id: int | None = None  # needed for a profile: settings belong to a printer
+
+    class SpoolSaveIn(BaseModel):
+        grams: float | None = 1000  # filament on the spool now
+
+    @app.post("/api/share/items/{sid}/spool")
+    def share_to_spools(sid: int, body: SpoolSaveIn | None = None):
+        """Collecting: keep a friend's filament in your filament log and spools, no profile or printer needed."""
+        r = db.one("SELECT * FROM shares WHERE id = ? AND direction = 'in'", (sid,))
+        if not r:
+            raise HTTPException(404, "Not found")
+        fid, _, _, _, _ = _filament_for_preset(dict(r["data"]["preset"], name=r["data"].get("base") or r["name"]))
+        g = (body.grams if body else None) or 1000
+        sp = add_spools(SpoolIn(filament_id=fid, net_g=max(g, 1000), remaining_g=g,
+                                notes=f"From {r['data'].get('from_name') or 'a friend'}"))[0]
+        db.update("shares", sid, {"status": "accepted", "data": {**r["data"], "imported_spool": sp["id"],
+                                                                 "imported_filament": fid}})
+        return {"filament_id": fid, "spool": sp}
 
     @app.post("/api/share/items/{sid}/accept")
     def share_accept(sid: int, body: AcceptIn | None = None):
@@ -2767,10 +3404,12 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         base = r["data"].get("base") or (r["name"] or "Filament").split(" @")[0]
         if base.lower().startswith(f"{who.lower()}'s "):
             base = base[len(who) + 3:]
-        printers_ = db.all("SELECT * FROM printers ORDER BY id")
-        pr = next((x for x in printers_ if body and x["id"] == body.printer_id), None) \
-            or next((x for x in printers_ if x["data"].get("orca_link")), None) or (printers_[0] if printers_ else None)
-        new_name = f"{who}'s {base}" + (f" @{pr['name'].split('(')[0].strip()}" if pr else "")
+        if not db.one("SELECT id FROM printers LIMIT 1"):
+            raise HTTPException(400, "A profile needs a printer. Add yours on Printers, or save this to your spools instead.")
+        pr = db.one("SELECT * FROM printers WHERE id = ?", (body.printer_id,)) if body and body.printer_id else None
+        if not pr:
+            raise HTTPException(400, "Pick which of your printers you'll use it on")
+        new_name = f"{who}'s {base} @{pr['name'].split('(')[0].strip()}"
         preset = dict(r["data"]["preset"])
         preset["name"] = base  # brand and filament come from the plain name and filament_vendor
         old = db.one("SELECT * FROM profiles WHERE lower(name) = ?", (new_name.lower(),))
@@ -2780,7 +3419,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 "SELECT setting FROM calibrations WHERE profile_id = ? AND applied = 1 AND setting IS NOT NULL", (old["id"],))}
             mine |= {k for k, v in (old["sources"] or {}).items() if v == "tested"}
             keep = {k: (old["settings"][k], old["sources"].get(k)) for k in mine if k in old["settings"]}
-        res = _import_preset(preset, pr["id"] if pr else None, name_override=new_name)
+        res = _import_preset(preset, pr["id"], name_override=new_name)
         if keep:
             prof = get_profile(res["profile_id"])
             settings, sources = dict(prof["settings"]), dict(prof["sources"])
@@ -2792,6 +3431,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             db.update("profiles", res["profile_id"], {"walls": wallmod.normalise(walls)})
         db.update("profiles", res["profile_id"], {"shared_from": who})
         db.update("shares", sid, {"status": "accepted", "data": {**r["data"], "imported_profile": res["profile_id"]}})
+        if r["data"].get("imported_spool"):  # saved to spools before: that spool is this filament's
+            db.update("spools", r["data"]["imported_spool"], {"profile_id": res["profile_id"]})
         return {**profile_detail(res["profile_id"]), "import": res}
 
     @app.post("/api/share/items/{sid}/decline")

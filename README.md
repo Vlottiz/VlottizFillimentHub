@@ -1,4 +1,4 @@
-# Filament Forge
+# Orbit
 
 A small local app for building, calibrating and keeping track of OrcaSlicer filament profiles. It's tuned for the Snapmaker U1 but works with any Klipper printer.
 
@@ -13,12 +13,56 @@ A small local app for building, calibrating and keeping track of OrcaSlicer fila
 
 Everything runs on your computer. Nothing is uploaded anywhere, including the AI.
 
+**Orbit used to be called Filament Forge.** Nothing is lost in the change:
+- **Your data:** the first time Orbit starts, it renames your old `FilamentForge` data folder to `Orbit`.
+- **The Orca hook:** the post-processing line in your process presets is updated to point at `Orbit.exe`.
+- **Friend and swatch links:** links you already made keep working.
+- **The Orca plugin:** remove the old **Filament Forge Link** in Orca's Plugins window, then install **Orbit Link** (Settings → Phone & plugin).
+
 ## Run it
 
 ### Windows: the .exe (easiest)
-Download **FilamentForge.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Windows exe → Artifacts**) and double-click it. A small window opens with the app's address and your browser opens the app. **Keep that window open while you use it; closing it quits the app and stops the AI.**
+Download **Orbit.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Orbit → Artifacts**) and double-click it. Orbit opens in **its own app window** (no browser tabs or address bar), and a **planet icon** appears in the tray next to the clock:
+
+- **Open Orbit:** opens the window again (or double-click the icon).
+- **Start with Windows:** Orbit starts quietly in the tray when you sign in.
+- **Open data folder.**
+- **Quit Orbit:** stops everything, including the AI.
+
+Closing the window doesn't quit: Orbit keeps running in the tray, so the Orca hook, your phone, friends and backups keep working.
 
 Windows may warn the first time ("Windows protected your PC") because the exe isn't signed: click **More info → Run anyway**.
+
+### Linux: the AppImage (any distro)
+Download **Orbit-x86_64.AppImage** from **Releases**, then make it runnable and start it (once):
+
+```bash
+chmod +x ~/Downloads/Orbit-x86_64.AppImage
+```
+
+```bash
+~/Downloads/Orbit-x86_64.AppImage
+```
+
+(Or right-click it → **Properties → Permissions → Allow executing as program**, then double-click.) It's one file that runs on
+Ubuntu 22.04+, Mint 21+, Debian 12+, Fedora 36+, Arch, Pop!_OS and so on; nothing to install. Keep it somewhere permanent
+(e.g. `~/Applications`) before the first run: Orbit then adds itself to your **app menu**, and Orca's print counting
+points at that file.
+
+- **Window:** if Chrome, Chromium, Edge, Brave or Vivaldi is installed (normal or Flatpak), Orbit opens in its own app
+  window; otherwise in your default browser (e.g. Firefox).
+- **Tray icon:** shows on KDE, Xfce, Cinnamon, MATE and most others. GNOME needs the "AppIndicator" extension
+  (Ubuntu has it already). Without a tray, use **Settings → Updates → Orbit on this computer** for **Start at login** and
+  **Quit Orbit**.
+- **"Print anyway?"** pops up with `zenity` (GNOME and most desktops) or `kdialog` (KDE). Notifications use `notify-send`.
+- If it won't start and says something about FUSE, run it with `APPIMAGE_EXTRACT_AND_RUN=1` in front, or install
+  `fuse3` / `libfuse2` from your package manager.
+
+**OrcaSlicer on Linux:** Orbit finds it however you installed it: the AppImage from Orca's GitHub releases, a distro
+package, or **Flatpak** from Flathub (`io.github.softfever.OrcaSlicer`). If you have more than one, it uses the one whose
+settings were saved most recently. Flatpak Orca runs its scripts in a sandbox that can't start Orbit, so for Flatpak the
+usage hook is a small `curl` command that sends the G-code's grams to Orbit instead; it's added for you, and it still
+stops the export if you answer **Stop** to "Print anyway?".
 
 ### From the source code (any OS)
 You need Python 3.10 or newer ([python.org](https://www.python.org/downloads/); on Windows tick "Add Python to PATH").
@@ -34,19 +78,24 @@ Everything you make (filament log, profiles, history, photos, backups) **and the
 
 | OS | Folder |
 |---|---|
-| Windows | `%LOCALAPPDATA%\FilamentForge` |
-| macOS | `~/Library/Application Support/FilamentForge` |
-| Linux | `~/.local/share/filament-forge` |
+| Windows | `%LOCALAPPDATA%\Orbit` |
+| macOS | `~/Library/Application Support/Orbit` |
+| Linux | `~/.local/share/orbit` |
 
 So updating never loses anything or re-downloads the AI. If you used an older version that kept a `data` folder inside the app folder, it's moved there automatically the first time you start the new version. (Set `FORGE_DATA_DIR` to use a different folder.)
 
 ## Updating
 
-- **.exe:** download the new `FilamentForge.exe` and replace the old one.
-- **Source:** download the new ZIP and unzip it over the old folder (or `git pull`), then run `start.bat` / `start.sh` as usual; new packages install automatically.
+**From inside Orbit:** Orbit checks for a new version a few times a day. When there is one, a banner says so; click
+**Update now** (or **Settings → Updates**). Orbit downloads the new `Orbit.exe` (on Linux, the new
+AppImage), swaps it in, and reopens by itself in a few seconds. Your data isn't touched, and there's a daily backup anyway.
 
-### Making a release (for the repo owner)
-Every push to `main` builds the exe (Actions tab). To publish it on the Releases page, create a tag: on GitHub, **Releases → Draft a new release → Choose a tag → type e.g. `v1.0.0` → Create new tag → Publish**. The workflow attaches `FilamentForge.exe` to that release.
+Every change merged into `main` is built and published automatically as a GitHub Release, **Orbit 1.0.N**, where N is
+the build number. That's what the in-app updater installs. To publish a specific version number, push a tag such as
+`v1.2.0`.
+
+**By hand:** download the new `Orbit.exe` (or `Orbit-x86_64.AppImage`) from **Releases** and replace the old one. From the source code: `git pull`
+(or download the new zip) and start it again.
 
 ## Typical workflow
 
@@ -111,11 +160,11 @@ at least **1.5 mm**, so phones can read it off a 0.4 mm nozzle print; the plate 
 
 The filament's name is printed under the code (you can change the text in the dialog, or leave it blank).
 
-**Swatch check:** however you scan a swatch, the app walks you through three steps: **(1) In Filament Forge?** (adds it if missing; if the app's copy has changed since the swatch was printed, it lists the differences and lets you use the swatch's values or keep the app's), **(2) In OrcaSlicer?** (installs or updates it), and **(3) Which toolhead is it loaded in?** (or just adding it). The app remembers what's in each toolhead: see the Printers page (with **unload**) and the badge on the profile. Orca itself still needs you to pick the filament for that slot on the Prepare tab.
+**Swatch check:** however you scan a swatch, the app walks you through three steps: **(1) In Orbit?** (adds it if missing; if the app's copy has changed since the swatch was printed, it lists the differences and lets you use the swatch's values or keep the app's), **(2) In OrcaSlicer?** (installs or updates it), and **(3) Which toolhead is it loaded in?** (or just adding it). The app remembers what's in each toolhead: see the Printers page (with **unload**) and the badge on the profile. Orca itself still needs you to pick the filament for that slot on the Prepare tab.
 
 **Getting a swatch into the app:**
 - **Scan swatch** (Filaments page): hold the swatch up to your PC's webcam, or upload a photo of it. The app reads the code and imports the profile.
-- On the scan page (phone or PC): **Add to Filament Forge on this computer** opens the app and imports it, if the app is running on that computer. On a phone, **Save or send** the .json or bundle instead.
+- On the scan page (phone or PC): **Add to Orbit on this computer** opens the app and imports it, if the app is running on that computer. On a phone, **Save or send** the .json or bundle instead.
 - Or paste the link your phone shows into **Scan swatch → Paste a swatch link**.
 
 **Scanning shows nothing?** Reprint it: older swatches had squares under 1 mm. Print the code in a *different, darker, matte* filament than the plate (same filament = invisible code); silk and other shiny filaments reflect light and are hard to read, so use a matte plate for silk. Check that GitHub Pages is turned on (below), and try scanning in good light from about 15–20 cm. Without the scan page, you can still get the profile: copy the link your phone shows, and in the app use **Filaments → Paste swatch link**.
@@ -169,7 +218,7 @@ Open the **AI** tab and click **Download & start**. The app:
 1. Detects your graphics card (NVIDIA, AMD, or none).
 2. Downloads Ollama's portable build (~1.6 GB, plus an AMD add-on if needed) into `data/ollama`, checking its checksum.
 3. Downloads the AI model (default `qwen2.5vl:7b`, ~6 GB, which reads text and photos).
-4. Runs it in the background **only while Filament Forge is open**. Closing the app stops it. On Windows it's tied to the app's process, so even closing the window or a crash kills it. Elsewhere, a leftover from a crash is cleaned up on the next launch.
+4. Runs it in the background **only while Orbit is open**. Closing the app stops it. On Windows it's tied to the app's process, so even closing the window or a crash kills it. Elsewhere, a leftover from a crash is cleaned up on the next launch.
 
 After the first setup it starts automatically with the app in a few seconds. Then use **Fill in with AI** at the top of the Add filament form.
 
@@ -182,6 +231,22 @@ Other ways to run it (AI tab → Settings):
 - **My own Ollama:** point it at an Ollama you already run.
 
 Tips: big stores like Amazon often block apps. The maker's own page, the technical data sheet PDF, or a screenshot work best. **Remove AI files** frees the disk space again.
+
+## Setting up your printer
+
+The first time you open Orbit (after your username), and whenever you click **Printers → Add printer**:
+
+1. **Find it:** start typing your printer's name, like *Centauri*, *X1 Carbon* or *U1*. Orbit searches OrcaSlicer's own
+   list of printers (hundreds of them, offline) and fills in the bed size, speeds, nozzle and toolheads.
+   Not listed? Choose **My printer isn't listed** and type its name.
+2. **Klipper (optional):** printers running Klipper (Snapmaker U1, Voron, Sovol SV08, Qidi…) keep their exact
+   limits in `printer.cfg`. The wizard explains how to download it from the printer's web page (Mainsail or Fluidd)
+   and reads it. Bambu Lab, Prusa and Elegoo Centauri printers don't have one: skip this step.
+3. **Check the details:** empty boxes are highlighted. **Find missing details** has the AI read spec pages on the web
+   for your printer. It only uses numbers that are written on those pages, and lists the pages it used. Each box shows
+   where its value came from (Orca, printer.cfg, web, or you).
+
+If you set up your own printer, Orbit offers to remove the example Snapmaker U1 it starts with.
 
 ## Printers from Orca (live)
 
@@ -209,7 +274,7 @@ changing a slot in Orca also updates it here.
   over any change). The app says so: pick it on Orca's Prepare tab, close Orca and save again, or start the plugin.
 
 **New filament in Orca:** when you put a filament in an Orca slot that the app doesn't have, a banner asks
-*"New filament detected on U1 T2: Panchroma PLA. Would you like to make Panchroma PLA in Filament Forge?"*
+*"New filament detected on U1 T2: Panchroma PLA. Would you like to make Panchroma PLA in Orbit?"*
 
 - **Yes** opens a form filled in from Orca's preset (brand, name, material, colour). Save it and it goes into your
   **Filaments** log. It can also become a profile with Orca's settings, and it's set as what's in that toolhead.
@@ -236,7 +301,7 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
   the app works out the empty weight (reading minus the 1 kg of filament). Or, on an opened spool, weigh it before and
   after printing: the app shows what the scale says you used next to what Orca counted, and corrects what's left.
 - **Count prints from Orca**: the Spools page shows a line to paste into Orca's process settings, under
-  **Others → Post-processing Scripts**. After every slice you export or send, Orca runs it. Filament Forge reads the
+  **Others → Post-processing Scripts**. After every slice you export or send, Orca runs it. Orbit reads the
   grams each slot uses from the G-code and takes them off the spool loaded in that toolhead. It never changes the
   G-code. If the app is closed, the print is counted when it next starts.
   - **Keep it in all my Orca process presets** (on by default) adds that line to every process preset of yours,
@@ -245,8 +310,55 @@ profile page, or when you scan a swatch and pick a toolhead: it asks which spool
   - Orca's own process presets (e.g. *0.20mm Standard @Snapmaker U1*) can't be changed. Save the one you use as
     your own preset in Orca once, and it gets the line.
   - Orca reads presets when it starts, so after making a new process preset, restart Orca once.
+- **Not enough filament:** when you export or send a print and a loaded spool doesn't have enough left, Orca shows
+  **"Print anyway?"** before it sends it. **No** stops Orca sending it (and nothing is taken off the spool), so you
+  can swap in a fuller spool first. You also get a Windows notification and a banner in Orbit. Turn the question off
+  on the Spools page if you only want the warning.
 - **Recent prints**: mark a print as *didn't print* (all the filament goes back) or *failed part way* (you say how
   far), or move it to the spool it really used.
+
+### Usage charts
+
+**Spools → Usage**:
+- **Totals:** filament used, number of prints, grams per print, and cost (where your filaments have a price).
+- **Weekly charts:** filament per week and cost per week.
+- **Rankings:** by filament and by printer.
+- **Period:** 4 weeks, 12 weeks, 6 months or a year.
+
+Hover a bar for its numbers, or open **Show as a table**. Prints you marked *didn't print* aren't counted.
+
+### Will it fit?
+
+As soon as you **slice** a plate in Orca (before exporting or sending), the **Printers** and **Spools** pages show
+**Will it fit?**: for each toolhead the plate uses, how many grams it needs, how much the loaded spool has, and
+whether it fits, is tight (less than 10% or 15 g to spare), or is short. It also says if Orca's filament for a
+toolhead isn't the one Orbit has loaded there. If it won't fit, you get a Windows notification too.
+
+Orbit reads the sliced G-code Orca keeps in its temporary folder, so there's nothing to set up.
+
+### Spool tags: 3D-printed and NFC
+
+Each spool has a permanent **tag ID** (8 letters and numbers, e.g. `GGB64MSR`). On **Spools**, click **Tag** on a spool.
+There are two kinds of tag, for two jobs:
+
+- **3D-printed tag → the profile.** A small plate with a QR code, the spool's **#number** and the filament. Scanning it
+  opens the filament's profile (its settings, ready for Orca). Download the `.3mf` and print it in two colours (a
+  filament per part in Orca), or one colour with hollow squares.
+- **NFC tag → this spool.** Tap your phone on it (once your phone is paired with Orbit) to open that exact spool:
+  - see what's left;
+  - **weigh it** (type the scale reading);
+  - **load it into a toolhead**, which also puts its filament in Orca's slot.
+
+  NTAG213, 215 or 216 stickers and cards all work; the link is about 60 bytes. Three ways to write one:
+  - **Android phone:** scan the QR code in the Tag window, tap **Write NFC tag**, and hold the tag to the phone
+    (Chrome on Android).
+  - **Any phone:** in the free **NFC Tools** app, choose **Write → Add a record → URL**, paste the link (Copy button),
+    then **Write**.
+  - **USB encoder:** paste the link, or load the `.ndef` file (or `.bin` tag memory). **All spools (.csv)** lists
+    every spool's link for writing a batch.
+
+No NFC yet? The **paper label** (62 × 29 mm) carries the same spool link as a QR code. The tag ID never changes, even
+if you renumber the spool.
 
 ## Running low, costs and drying
 
@@ -290,37 +402,38 @@ yourself before saving. Height tests (retraction, max flow, PA tower) still need
 
 Scan swatches with your phone and send them to the PC:
 
-1. **Printers → 📱 Phone → Let my phone connect.** (Windows may ask about the network the first time: allow it on
+1. **Settings → Phone & plugin → Phone → Set up → Let my phone connect.** (Windows may ask about the network the first time: allow it on
    **private** networks.) A pairing QR code appears.
 2. Scan it once with your phone's camera. The swatch page remembers your PC.
 3. From then on, scanning a swatch with your phone shows two buttons:
    - **Already a profile? Load it into a toolhead.** Pick the toolhead (T1–T4) and the spool (or **+ new spool**),
      tap **Load in T2**, and it's done. Nothing to confirm on the PC: the toolhead and spool are set straight
      away, and Orca's filament slot changes too if the Orca plugin is running.
-   - **New filament? Send it to my PC to add.** Pick the toolhead and send. A banner appears in Filament Forge on
+   - **New filament? Send it to my PC to add.** Pick the toolhead and send. A banner appears in Orbit on
      the PC: **Review** opens the swatch check (add it, install into Orca), with your phone's toolhead
      highlighted. Click it to confirm.
 
    You can also take a photo of a swatch on the phone page. Scanning a swatch on the PC (**Scan swatch**) has the
    same **Already a profile?** shortcut, which skips straight to picking the toolhead.
 
-Your phone and PC must be on the same Wi-Fi with Filament Forge open. Only the phone page is reachable from the
+Your phone and PC must be on the same Wi-Fi with Orbit open. Only the phone page is reachable from the
 network (port 8766), and only with your pairing code; **Unpair all phones** makes a new code.
 
 **Phone says "Webpage not available" / `ERR_ADDRESS_UNREACHABLE`:** the phone can't find the PC at that address.
-- **Wrong address:** a PC with a VPN, WSL, Hyper-V or VirtualBox has several addresses. In **Printers → 📱 Phone**, pick
+- **Wrong address:** a PC with a VPN, WSL, Hyper-V or VirtualBox has several addresses. In **Settings → Phone & plugin → Phone**, pick
   the one that starts like your phone's Wi-Fi address (e.g. both `192.168.50.x`), then scan the new pairing code.
 - **Different network:** the phone must be on the same Wi-Fi, not mobile data or a guest network. Turn off "AP/client
   isolation" on mesh routers.
-- **Firewall:** in Windows Security → Firewall → *Allow an app through firewall*, tick **Private** for FilamentForge,
+- **Firewall:** in Windows Security → Firewall → *Allow an app through firewall*, tick **Private** for Orbit,
   and make sure your Wi-Fi is a Private network in Windows.
 
 ## Orca plugin: load filaments into Orca's slots, no restart
 
-Needs **OrcaSlicer 2.5.2 or newer**. **Printers → Orca plugin → Download the plugin**, install it from Orca's
-**Plugins** dialog, and allow it to connect to `http://127.0.0.1` when Orca asks. **Orca doesn't start plugins by
-itself** ("Activated" only means loaded): each time you open Orca, expand **Filament Forge Link** in the Plugins
-dialog and click **Run** (or run it from Speed Dial). Filaments picked while it wasn't running are loaded when it starts. While it runs, choosing a toolhead in Filament Forge (after scanning a swatch,
+Needs **OrcaSlicer 2.5.2 or newer**. **Settings → Phone & plugin → Orca plugin → Download the plugin**, install it from Orca's
+**Plugins** dialog, and allow it to connect to `http://127.0.0.1` and run in the background when Orca asks. From
+version 0.3 it **starts by itself whenever Orca opens** (from the plugin's `on_load`), so there's nothing to click.
+If it ever shows as not connected, expand **Orbit Link** in Orca's Plugins dialog and click ▶. Filaments picked while
+Orca was closed are loaded when it starts. Orbit tells you when the installed plugin is out of date. While it runs, choosing a toolhead in Orbit (after scanning a swatch,
 or from your phone) also selects that filament in the same Orca filament slot. A filament Orca doesn't have yet is
 written into your VlottizFF bundle and reloaded live. The other direction (slot changes in Orca showing here)
 works without the plugin: **Printers → Link from Orca**.
@@ -331,7 +444,7 @@ works without the plugin: **Printers → Link from Orca**.
 
 1. Turn **File sharing on** (you share as your username, set when you first open the app).
 2. **Make a friend link** and send it to one friend. When they open it (or paste it on their Friends page) with
-   Filament Forge running, you're linked for good.
+   Orbit running, you're linked for good.
 3. On any profile, **Share with a friend**. It arrives in their **Shared with you** list (and a banner) as
    **"<your username>'s <filament>"**, e.g. "Vlottiz's Giantarm PLA Silk Silver"; they choose **Add to my app** (and
    which of their printers it's for) or **Decline**. Settings, where each value came from (calibrated, proven, looked
@@ -348,16 +461,42 @@ data and a random mailbox name. If your friend's app is closed, the relay holds 
 and your app re-sends every 4 hours until their app confirms it, for up to a week. You can point both apps at your
 own ntfy relay under **How it works / relay**. With sharing off, nothing is sent or fetched.
 
+## Health check
+
+**Settings → Health check** lists everything Orbit needs, worst first, each with a button that fixes it or takes you
+there: your username, OrcaSlicer, your printer and its Orca link, the print-counting hook, the Orbit Link plugin, your
+phone, backups, updates, NASA backgrounds, the AI helper, and toolheads with no spool picked. When something needs
+looking at, a small number shows next to **Settings** in the top bar.
+
 ## If it freezes or crashes
 
-- **Clicking inside Filament Forge's black window** used to pause the whole app until you pressed a key
+- **Clicking inside Orbit's black window** used to pause the whole app until you pressed a key
   (a Windows console setting called QuickEdit). The app now turns that off for its window.
-- **Crash details** go to `crash.log` in your data folder (`%LOCALAPPDATA%\FilamentForge` on Windows). That includes
+- **Crash details** go to `crash.log` in your data folder (`%LOCALAPPDATA%\Orbit` on Windows). That includes
   crashes that close the window. Send that file in with a bug report.
+
+## Background: Hubble pictures from NASA
+
+Orbit's background is a Hubble Space Telescope picture of a galaxy or nebula, from NASA's public image library
+(images.nasa.gov, no account needed). A thin grey tag in the bottom-left corner says which picture it is; click it to
+open it on NASA's site.
+
+- **Settings → Background → New picture every day** (the default): Orbit asks NASA for its newest Hubble galaxy
+  pictures once a day, and shows a different one each day.
+- **My favourite:** pick one from the gallery and keep it.
+- **Plain stars:** no photo.
+
+Each picture is saved in your data folder the first time it's shown, so it still works offline. With no internet and
+nothing saved yet, you get the starfield.
 
 ## Backups
 
-**Orca & backup** tab:
+**Automatic backups:** while Orbit runs, it makes a backup every day (kept for 7 days) and one every week (kept for
+14 days), so you can always go back to any of the last 7 days, or up to two weeks. They're in the `backups` folder
+inside your data folder, and listed under **Settings → Orca & backup**, each with a **restore** button. Restoring keeps
+a safety copy of your current data first.
+
+**Settings → Orca & backup**:
 
 - **Snapshot Orca presets:** stores a copy of every user filament preset in Orca. Only changed files are saved again.
 - **Download backup:** one zip with your whole log, profiles, history and photos. **Restore backup** puts it back and saves a safety copy of the current data first.

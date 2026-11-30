@@ -2,38 +2,67 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Filament Forge</title>
+<title>Orbit</title>
 <style>
-  :root { --bg: #f6f6f4; --panel: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc; --accent: #e8590c; --good: #2b8a3e; --bad: #c92a2a; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #161615; --panel: #222220; --text: #eeeeea; --muted: #a3a39c; --line: #353532; } }
+  :root { --sky-0: #05060f; --sky-1: #0b0d22; --glass: rgba(255,255,255,.05); --glass-2: rgba(255,255,255,.09);
+    --line: rgba(255,255,255,.1); --line-2: rgba(255,255,255,.18); --text: #f3f1fb; --muted: #a9a6c4;
+    --accent: #ffa37a; --ink: #2a1020; --good: #6ee7b7; --bad: #ff6b81; --glow: rgba(255,140,120,.35);
+    --grad: linear-gradient(135deg, #ffc38a 0%, #ff9a7a 45%, #ff7aa2 100%); color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  main { max-width: 520px; margin: 0 auto; padding: 16px; }
-  .brand { font-weight: 700; color: var(--accent); margin-bottom: 4px; }
+  html { background: var(--sky-0); }
+  body { margin: 0; min-height: 100vh; color: var(--text); -webkit-font-smoothing: antialiased;
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(90vw 60vw at 100% -10%, rgba(180,91,214,.3), transparent 60%),
+      radial-gradient(80vw 60vw at -20% 30%, rgba(90,110,255,.22), transparent 60%),
+      radial-gradient(70vw 50vw at 50% 110%, rgba(255,140,110,.18), transparent 60%),
+      linear-gradient(180deg, var(--sky-1), var(--sky-0) 70%) fixed; }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; opacity: .5; pointer-events: none; background-size: 220px 220px; background-image:
+    radial-gradient(1px 1px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 140px 80px, #dcd6ff, transparent),
+    radial-gradient(1.2px 1.2px at 90px 190px, #fff, transparent), radial-gradient(1px 1px at 200px 150px, #ffe6d6, transparent); }
+  main { max-width: 540px; margin: 0 auto; padding: 22px 16px 48px; }
+  .brand { display: flex; align-items: center; gap: 8px; color: var(--text); font: 600 18px -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif;
+    letter-spacing: -.02em; margin-bottom: 16px; }
+  .brand::before { content: ""; width: 22px; height: 22px; border-radius: 50%; flex: none;
+    background: radial-gradient(circle at 35% 30%, #ffe1b8, #ff9e7a 55%, #b45bd6); box-shadow: 0 0 14px rgba(255,150,120,.5); }
+  .card { background: var(--glass); border: 1px solid var(--line); border-radius: 24px; padding: 20px; margin: 12px 0;
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 10px 40px -12px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.06); }
+  h1 { font: 650 22px -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif; letter-spacing: -.02em; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; }
+  .swatch, .sw { width: 26px; height: 26px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); flex: none;
+    box-shadow: inset 0 -3px 6px rgba(0,0,0,.25), inset 0 2px 4px rgba(255,255,255,.35); }
   .muted { color: var(--muted); } .small { font-size: 14px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
-  h1 { font-size: 21px; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; }
-  .sw { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); flex: none; }
-  button, .btn { display: block; width: 100%; padding: 14px; font: inherit; font-weight: 600; border-radius: 12px;
-    border: 1px solid var(--line); background: var(--panel); color: var(--text); margin-top: 10px; text-align: center; }
-  button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .ths { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 8px; }
-  .th { margin: 0; text-align: left; font-weight: 400; }
-  .th b { display: block; font-size: 18px; }
-  .sps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  .sp { width: auto; margin: 0; padding: 10px 14px; font-weight: 400; }
-  .sp.sel, .th.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
-  button:disabled { opacity: .5; }
-  .th.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
-  .ok { color: var(--good); } .err { color: var(--bad); }
-  .status div { margin: 3px 0; }
+  .ok { color: var(--good); } .err, .error { color: var(--bad); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 18px 0; }
+  dt { color: var(--muted); } dd { margin: 0; font-weight: 600; }
+  .cal { color: var(--good); font-size: 12px; font-weight: 600; margin-left: 6px; }
+  button, a.button, .btn { display: block; width: 100%; text-align: center; text-decoration: none; font: 600 16px inherit; font-family: inherit;
+    padding: 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--glass-2); color: var(--text); margin-top: 10px; cursor: pointer; }
+  button:active, a.button:active, .btn:active { transform: scale(.98); }
+  button:disabled { opacity: .45; }
+  button.primary, a.button.primary, .btn.primary { background: var(--grad); border-color: transparent; color: var(--ink); box-shadow: 0 6px 22px -6px var(--glow); }
+  .how { margin-top: 18px; font-size: 14px; color: var(--muted); }
   input[type=file] { display: none; }
+
+  .ths { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 10px; }
+  .th { margin: 0; text-align: left; font-weight: 400; border-radius: 18px; }
+  .th b { display: block; font-size: 18px; }
+  .sps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .sp { width: auto; margin: 0; padding: 10px 16px; font-weight: 500; }
+  .sp.sel, .th.sel { border-color: var(--accent); background: rgba(255,163,122,.12); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .status div { margin: 3px 0; }
+  .big { font: 700 34px -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif; letter-spacing: -.02em; margin-top: 10px; }
+  .meter { height: 8px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; margin-top: 8px; }
+  .meter span { display: block; height: 100%; background: linear-gradient(90deg, #6ee7b7, #7fd6ff); }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row input { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line-2);
+    background: rgba(0,0,0,.25); color: var(--text); }
+  .row button { width: auto; margin: 0; padding: 12px 18px; }
 </style>
 </head>
 <body>
 <main>
-  <div class="brand">Filament Forge</div>
+  <div class="brand">Orbit</div>
   <div id="conn" class="small muted">Connecting to your PC…</div>
   <div id="view"></div>
   <label class="btn" for="cam">📷 Take a photo of a swatch</label>
@@ -68,7 +97,7 @@
     view.innerHTML = `<div class="card">
         <h1><span class="sw" style="background:${esc(sw.colour || "#ccc")}"></span>${esc(sw.name.split(" @")[0])}</h1>
         <div class="small muted">${esc(sw.material || "")}${sw.printer ? ` · for ${esc(sw.printer)}` : ""}</div>
-        <div class="small ok" style="margin-top:6px">Already a profile in Filament Forge ✓</div></div>
+        <div class="small ok" style="margin-top:6px">Already a profile in Orbit ✓</div></div>
       ${printerCards(c, "Which toolhead did you load it in?")}
       <div class="card"><b>Which spool?</b>
         <div class="sps">${sps.map((x) => `<button class="sp ${spool === String(x.id) ? "sel" : ""}" data-s="${x.id}">#${x.number} · ${Math.round(x.remaining_g)} g left</button>`).join("")}
@@ -76,7 +105,7 @@
           ${sps.length ? "" : `<button class="sp sel" data-s="">don't track a spool</button>`}</div></div>
       <button class="primary" id="go" disabled>Pick a toolhead</button>
       <div class="small muted" style="margin-top:6px">${c.orca.plugin ? "Orca's filament slot changes too (the Orca plugin is running)."
-        : "Then pick it for that filament slot in Orca, or run the Filament Forge Link plugin in Orca to do it by itself."}</div>
+        : "Then pick it for that filament slot in Orca, or run the Orbit Link plugin in Orca to do it by itself."}</div>
       <button id="review">Review on my PC instead</button>
       <div id="msg" class="small" style="margin-top:10px"></div>`;
     const label = () => { if (pick) $("#go").textContent = `Load in T${pick.toolhead}`; };
@@ -115,7 +144,7 @@
         <div class="status small" style="margin-top:8px"><div>${state}</div>
           <div>${orca.installed ? (orca.up_to_date ? "<span class='ok'>In Orca ✓</span>" : "In Orca (older version)") : "Not in Orca yet"}</div></div>
       </div>
-      ${wantLoad && !c.app.profile_id ? `<div class="card small">This filament isn't a profile in Filament Forge yet, so it can't be loaded
+      ${wantLoad && !c.app.profile_id ? `<div class="card small">This filament isn't a profile in Orbit yet, so it can't be loaded
         straight away. Pick the toolhead and send it to your PC: you'll add it there and it's loaded in that toolhead.</div>` : ""}
       ${printerCards(c, "Which toolhead are you loading it into?")}
       <button class="primary" id="send" disabled>Pick a toolhead</button>
@@ -135,7 +164,7 @@
     const msg = $("#msg");
     try {
       const r = await api("/api/phone/send", { json: { link, ...where } });
-      view.innerHTML = `<div class="card"><h1>✓ Sent</h1><p>${esc(r.message)} A banner shows at the top of Filament Forge;
+      view.innerHTML = `<div class="card"><h1>✓ Sent</h1><p>${esc(r.message)} A banner shows at the top of Orbit;
         click <b>Review</b> there to finish (add it, install into Orca, load it).</p></div>`;
     } catch (e) { msg.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   }
@@ -145,6 +174,49 @@
     view.innerHTML = `<div class="card muted">Checking…</div>`;
     try { show(await api("/api/phone/check", { json: { link } })); }
     catch (e) { view.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+  }
+
+  /* A spool tag: this exact spool. Weigh it, or load it into a toolhead. */
+  async function showSpool(uid) {
+    view.innerHTML = `<div class="card muted">Finding the spool…</div>`;
+    let d;
+    try { d = await api(`/api/phone/spool/${encodeURIComponent(uid)}`); }
+    catch (e) { view.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+    const sp = d.spool, pct = sp.net_g ? Math.max(0, Math.min(100, Math.round(100 * (sp.remaining_g || 0) / sp.net_g))) : null;
+    let pick = null;
+    view.innerHTML = `<div class="card">
+        <h1><span class="sw" style="background:${esc(sp.colour || "#ccc")}"></span>${esc(sp.label)}</h1>
+        <div class="small muted">${esc(sp.material || "")}${sp.loaded_in.length ? ` · in ${sp.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}` : ""}</div>
+        <div class="big">${sp.remaining_g == null ? "?" : Math.round(sp.remaining_g)} g <span class="small muted">left${pct != null ? ` · ${pct}%` : ""}</span></div>
+        ${pct != null ? `<div class="meter"><span style="width:${pct}%"></span></div>` : ""}
+      </div>
+      <div class="card"><b>Weigh it</b><div class="small muted">Put the whole spool on a scale and type the reading.</div>
+        <div class="row"><input id="w-g" type="text" inputmode="decimal" placeholder="e.g. 845"><button id="w-go">Save</button></div>
+        <div id="w-msg" class="small"></div></div>
+      ${d.printers.map((pr) => `<div class="card"><b>${esc(pr.name)}</b><div class="small muted">Load it into a toolhead</div>
+        <div class="ths">${Object.entries(pr.loaded).map(([n, v]) => `<button class="th" data-p="${pr.id}" data-n="${n}">
+          <b>T${n}</b><span class="small muted">${v ? esc(v.name.split(" @")[0]) : "empty"}</span></button>`).join("")}</div></div>`).join("")}
+      <button class="primary" id="go" disabled>Pick a toolhead</button>
+      <div id="msg" class="small" style="margin-top:10px"></div>`;
+    $("#w-go").onclick = async () => {
+      const g = Number(String($("#w-g").value).replace(",", "."));
+      if (!g) { $("#w-msg").innerHTML = `<span class="err">Type what the scale reads, in grams.</span>`; return; }
+      try { const r = await api(`/api/phone/spool/${uid}/weigh`, { json: { gross_g: g } }); $("#w-msg").innerHTML = `<span class="ok">${esc(r.message)}</span>`; }
+      catch (e) { $("#w-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    };
+    view.querySelectorAll(".th").forEach((b) => (b.onclick = () => {
+      view.querySelectorAll(".th").forEach((x) => x.classList.toggle("sel", x === b));
+      pick = { printer_id: Number(b.dataset.p), toolhead: Number(b.dataset.n) };
+      $("#go").disabled = false; $("#go").textContent = `Load ${sp.label.split(" ").pop()} in T${b.dataset.n}`;
+    }));
+    $("#go").onclick = async () => {
+      $("#go").disabled = true;
+      try {
+        const r = await api(`/api/phone/spool/${uid}/load`, { json: pick });
+        view.innerHTML = `<div class="card"><h1>✓ Loaded</h1><p><b>${esc(r.spool.label)}</b> is in <b>${esc(r.where)}</b>.</p>
+          <p class="small muted">${esc(r.orca_message || "")} Prints from Orca are taken off this spool.</p></div>`;
+      } catch (e) { $("#msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; $("#go").disabled = false; }
+    };
   }
 
   $("#cam").onchange = async (ev) => {
@@ -158,10 +230,12 @@
   };
 
   api("/api/phone/ping").then((r) => { $("#conn").textContent = `Connected to ${r.name}`; })
-    .catch((e) => { $("#conn").innerHTML = `<span class="err">Can't reach your PC: ${esc(e.message)}. Is Filament Forge open,
+    .catch((e) => { $("#conn").innerHTML = `<span class="err">Can't reach your PC: ${esc(e.message)}. Is Orbit open,
       with phone access on, and is your phone on the same Wi-Fi?</span>`; });
   const m = /swatch=([^&]+)/.exec(location.hash);
-  if (m) load(decodeURIComponent(m[1]));
+  const sm = /spool=([2-9A-HJ-NP-Z]{8})/i.exec(location.hash);
+  if (sm) showSpool(sm[1].toUpperCase());
+  else if (m) load(decodeURIComponent(m[1]));
   else view.innerHTML = `<div class="card"><p>Scan a swatch with your phone's camera and tap <b>Send to my PC</b> on the page
     that opens, or take a photo of one here.</p></div>`;
 })();

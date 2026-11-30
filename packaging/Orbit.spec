@@ -1,5 +1,5 @@
-# PyInstaller recipe: builds a single FilamentForge(.exe).
-#   pyinstaller packaging/FilamentForge.spec
+# PyInstaller recipe: builds a single Orbit(.exe).
+#   pyinstaller packaging/Orbit.spec
 # Your data is NOT inside the exe; it lives in the per-user folder (see forge/paths.py),
 # so replacing the exe with a newer one keeps everything, including the AI.
 from pathlib import Path
@@ -12,7 +12,7 @@ hidden = (
     collect_submodules("uvicorn")
     + collect_submodules("forge")
     + ["python_multipart", "multipart", "segno", "pypdf", "PIL.ImageFont", "zxingcpp",
-       "cryptography.hazmat.primitives.ciphers.aead"]
+       "cryptography.hazmat.primitives.ciphers.aead", "pystray", "pystray._win32", "winreg"]
 )
 
 a = Analysis(  # noqa: F821
@@ -29,7 +29,8 @@ exe = EXE(  # noqa: F821
     a.scripts,
     a.binaries,
     a.datas,
-    name="FilamentForge",
-    console=True,   # the window shows the address; closing it quits the app (and stops the AI)
+    name="Orbit",
+    console=False,  # a desktop app: its own window and a tray icon (Quit is in the tray); messages go to orbit.log
+    icon=str(ROOT / "packaging" / "orbit.ico"),
     upx=False,
 )

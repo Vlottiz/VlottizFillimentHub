@@ -1,4 +1,4 @@
-"""Let your phone talk to Filament Forge over your home Wi-Fi.
+"""Let your phone talk to Orbit over your home Wi-Fi.
 
 The app normally only listens on 127.0.0.1 (this computer). With phone access on, a
 second listener opens on your network (port 8766) that serves just the phone page and

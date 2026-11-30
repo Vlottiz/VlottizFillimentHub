@@ -8,3 +8,4 @@ zstandard>=0.22; sys_platform == "linux"
 uvicorn>=0.29
 python-multipart>=0.0.9
 cryptography>=42
+pystray>=0.19  # tray icon (on Linux it brings python-xlib)
