@@ -1,13 +1,18 @@
-"""Hubble galaxy backgrounds from NASA's public Image and Video Library.
+"""Deep-space backgrounds (Hubble and Webb) from NASA's public Image and Video Library.
 
-https://images.nasa.gov has an open search API (no key). Orbit asks it for recent Hubble
-galaxy images about once a day, keeps the list, and saves each image the first time it's
-shown, so backgrounds keep working offline. NASA's images are free to use; Hubble images
-are credited "NASA, ESA" plus the team, which the app shows in a small tag.
+https://images.nasa.gov has an open search API (no key). Orbit runs a handful of searches
+(galaxies, nebulae, star clusters, supernovae, deep fields, from Hubble and from Webb) about
+once a day, keeps the list, and saves each image the first time it's shown, so backgrounds
+keep working offline. NASA's images are free to use; the credit is shown in a small tag.
+
+NASA's library also holds photos of telescopes being built, shipped and talked about (their
+captions mention Hubble and galaxies too), so a picture is kept only if its title names a
+space object and nothing about hardware, people or events.
 """
 from __future__ import annotations
 
 import json
+import random
 import re
 import time
 import urllib.parse
@@ -19,9 +24,29 @@ SEARCH = "https://images-api.nasa.gov/search"
 ASSETS = "https://images-assets.nasa.gov/image"
 REFRESH_SECONDS = 24 * 3600
 ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,120}$")
-WANT = ("galaxy", "galaxies", "nebula", "cluster", "spiral", "deep field")
-SKIP = ("team", "astronaut", "launch", "engineer", "spacewalk", "servicing", "mirror", "clean room", "telescope in", "illustration",
-        "artist", "animation", "chart", "infographic", "logo", "portrait")
+INDEX_VERSION = 2  # bump when the filter changes: the saved list is fetched again
+MAX_ITEMS = 240
+QUERIES = ("hubble galaxy", "hubble spiral galaxy", "hubble nebula", "hubble star cluster", "hubble supernova",
+           "hubble deep field", "hubble interacting galaxies", "webb galaxy", "webb nebula", "webb star forming region",
+           "webb deep field")
+OBSERVATORIES = ("hubble", "webb", "jwst")
+# the title must name something in space...
+OBJECT = re.compile(r"galax|nebula|cluster|supernova|remnant|pillars|deep field|quasar|star.?forming|stellar|nursery|"
+                    r"spiral|lensing|black hole|starburst|merg|interacting|magellanic|andromeda|whirlpool|sombrero|"
+                    r"carina|orion|tarantula|horsehead|crab|\bring\b|bubble|\b(ngc|ic|m|arp|abell|messier|ugc|eso)\s?-?\d+")
+# ...and nothing about hardware, people, events or diagrams
+NOT_SPACE = ("roman space telescope", "nancy grace roman", "transport", "arrival", "arrive", "scientist", "senior project",
+             "team", "launch", "rocket", "falcon", "spacex", "artemis", "sls", "crew", "facility", "assembly", "engineer",
+             "technician", "lecture", "briefing", "ceremony", "conference", "award", "dr.", "illustration", "artist",
+             "concept", "animation", "infographic", "chart", "logo", "portrait", "spectrum", "graphic", "servicing",
+             "astronaut", "spacewalk", "mirror", "clean room", "hardware", "instrument", "unboxing", "poster",
+             "anniversary", "celebrat", "visit", "tour", "event", "media day", "compass", "diagram", "comparison", "weather")
+
+
+def is_space_picture(title: str, text: str = "") -> bool:
+    t = title.lower()
+    return bool(OBJECT.search(t)) and not any(w in t for w in NOT_SPACE) and \
+        (not text or any(o in (t + " " + text.lower()) for o in OBSERVATORIES))
 
 
 def _get(url: str, timeout: float = 20) -> bytes:
@@ -31,7 +56,7 @@ def _get(url: str, timeout: float = 20) -> bytes:
 
 
 def parse_search(payload: dict) -> list[dict]:
-    """NASA search results -> backgrounds: Hubble pictures of galaxies and nebulae, newest first."""
+    """NASA search results -> backgrounds: Hubble and Webb pictures of galaxies, nebulae and more, newest first."""
     out = []
     for it in (payload.get("collection") or {}).get("items") or []:
         d = (it.get("data") or [{}])[0]
@@ -39,8 +64,8 @@ def parse_search(payload: dict) -> list[dict]:
         if not ID_RE.match(nid) or d.get("media_type") != "image":
             continue
         title = str(d.get("title") or "").strip()
-        text = " ".join([title, str(d.get("description") or ""), " ".join(d.get("keywords") or [])]).lower()
-        if "hubble" not in text or not any(w in text for w in WANT) or any(w in title.lower() for w in SKIP):
+        text = " ".join([str(d.get("description") or ""), " ".join(d.get("keywords") or [])])
+        if not is_space_picture(title, text or title):
             continue
         thumb = next((l.get("href") for l in it.get("links") or [] if l.get("render") == "image" or l.get("rel") == "preview"), None)
         credit = str(d.get("secondary_creator") or d.get("photographer") or "NASA, ESA").strip()
@@ -54,18 +79,24 @@ def parse_search(payload: dict) -> list[dict]:
     return unique
 
 
-def fetch_latest(get=_get, years: int = 4) -> list[dict]:
-    """The newest Hubble galaxy images (two searches, merged)."""
+def fetch_latest(get=_get) -> list[dict]:
+    """Hubble and Webb pictures from every search above, merged (newest first, up to MAX_ITEMS)."""
     items: list[dict] = []
-    for q in ("hubble galaxy", "hubble nebula"):
-        qs = urllib.parse.urlencode({"q": q, "media_type": "image", "year_start": date.today().year - years, "page_size": 60})
-        items += parse_search(json.loads(get(f"{SEARCH}?{qs}").decode("utf-8")))
+    failures = 0
+    for q in QUERIES:
+        qs = urllib.parse.urlencode({"q": q, "media_type": "image", "page_size": 100})
+        try:
+            items += parse_search(json.loads(get(f"{SEARCH}?{qs}").decode("utf-8")))
+        except (OSError, ValueError):
+            failures += 1
+    if failures == len(QUERIES):
+        raise OSError("NASA's image search didn't answer")
     seen, out = set(), []
     for x in sorted(items, key=lambda x: x["date"], reverse=True):
         if x["id"] not in seen:
             seen.add(x["id"])
             out.append(x)
-    return out[:48]
+    return out[:MAX_ITEMS]
 
 
 class Library:
@@ -81,20 +112,24 @@ class Library:
 
     def index(self) -> dict:
         try:
-            return json.loads(self.index_file.read_text(encoding="utf-8"))
+            idx = json.loads(self.index_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {"items": [], "fetched_at": 0, "error": None}
+        # a list saved by an older Orbit may hold telescope and event photos: drop them straight away
+        idx["items"] = [x for x in idx.get("items") or [] if is_space_picture(str(x.get("title") or ""))]
+        return idx
 
     def refresh(self, force: bool = False) -> dict:
         idx = self.index()
-        if not force and time.time() - (idx.get("fetched_at") or 0) < REFRESH_SECONDS and idx.get("items"):
+        fresh = time.time() - (idx.get("fetched_at") or 0) < REFRESH_SECONDS
+        if not force and fresh and idx.get("items") and idx.get("version") == INDEX_VERSION:
             return idx
         try:
             items = fetch_latest(self.get)
             if items:
-                idx = {"items": items, "fetched_at": time.time(), "error": None}
+                idx = {"items": items, "fetched_at": time.time(), "error": None, "version": INDEX_VERSION}
             else:
-                idx = {**idx, "fetched_at": time.time(), "error": "NASA returned no Hubble galaxy images"}
+                idx = {**idx, "fetched_at": time.time(), "error": "NASA returned no Hubble or Webb pictures"}
         except Exception as e:  # noqa: BLE001 - offline, NASA down: keep what we have
             idx = {**idx, "fetched_at": time.time(), "error": "Couldn't reach NASA right now (no internet?); it tries again later"}
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -126,8 +161,14 @@ class Library:
         return None
 
     def pick_for_today(self, items: list[dict], today: date | None = None) -> dict | None:
-        """A different one each day, cycling through the newest images."""
+        """A different one each day, picked at random from the whole list (the same one all day)."""
         if not items:
             return None
         day = (today or date.today()).toordinal()
-        return items[day % min(len(items), 30)]
+        return random.Random(day).choice(items)
+
+    @staticmethod
+    def pick_random(items: list[dict], not_id: str | None = None) -> dict | None:
+        """Any one at random (a different one from not_id when there's a choice)."""
+        pool = [x for x in items if x["id"] != not_id] or items
+        return random.choice(pool) if pool else None

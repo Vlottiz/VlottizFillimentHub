@@ -490,19 +490,17 @@ looking at, a small number shows next to **Settings** in the top bar.
 - **Crash details** go to `crash.log` in your data folder (`%LOCALAPPDATA%\Orbit` on Windows). That includes
   crashes that close the window. Send that file in with a bug report.
 
-## Background: Hubble pictures from NASA
+## Background: Hubble and Webb pictures from NASA
+**Settings → Background** shows galaxies, nebulae, star clusters and deep fields from the Hubble and Webb space
+telescopes, from NASA's public image library (no account needed). Orbit runs several searches once a day and keeps up to
+240 pictures; ones it has shown are saved, so they work offline. Photos of telescope hardware, launches and talks are
+left out (NASA's captions for those mention galaxies too).
 
-Orbit's background is a Hubble Space Telescope picture of a galaxy or nebula, from NASA's public image library
-(images.nasa.gov, no account needed). A thin grey tag in the bottom-left corner says which picture it is; click it to
-open it on NASA's site.
-
-- **Settings → Background → New picture every day** (the default): Orbit asks NASA for its newest Hubble galaxy
-  pictures once a day, and shows a different one each day.
-- **My favourite:** pick one from the gallery and keep it.
-- **Plain stars:** no photo.
-
-Each picture is saved in your data folder the first time it's shown, so it still works offline. With no internet and
-nothing saved yet, you get the starfield.
+- **Random every launch:** a different picture each time Orbit starts; **Shuffle** (bottom left) picks another now.
+- **New picture every day**, **My favourite** (click one in the gallery), or **Plain stars**.
+- **View picture** (bottom left, next to the credit) hides Orbit so you can see the whole picture; click anywhere,
+  press Esc or **Back to Orbit** to return. The credit links to the picture on images.nasa.gov.
+- Over a photo, cards and text get a darker backing so everything stays readable, even on bright pictures.
 
 ## Backups
 

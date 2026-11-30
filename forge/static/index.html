@@ -10,7 +10,11 @@
 </head>
 <body>
 <div class="sky" aria-hidden="true"><div class="sky-photo" id="sky-photo"></div></div>
-<a id="nasa-tag" class="nasa-tag" target="_blank" rel="noopener noreferrer" hidden></a>
+<div class="nasa-bar" id="nasa-bar" hidden>
+  <a id="nasa-tag" class="nasa-tag" target="_blank" rel="noopener noreferrer"></a>
+  <button type="button" id="bg-view" class="nasa-btn" title="Hide Orbit and see the whole picture (Esc to come back)">View picture</button>
+  <button type="button" id="bg-shuffle" class="nasa-btn" title="Another picture" hidden>Shuffle</button>
+</div>
 <header class="top">
   <a class="brand" href="#" id="brand" aria-label="Orbit home">
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><defs>

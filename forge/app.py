@@ -2765,6 +2765,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         current = None
         if choice["mode"] == "pick":
             current = next((x for x in items if x["id"] == choice["id"]), None)
+        if choice["mode"] == "random":  # one picked when Orbit starts, kept until the next start (or Shuffle)
+            current = next((x for x in items if x["id"] == app.state.bg_launch_pick), None)
+            if not current:
+                current = lib.pick_random(items)
+                app.state.bg_launch_pick = current["id"] if current else None
         if choice["mode"] == "daily" or (choice["mode"] == "pick" and not current):
             current = lib.pick_for_today(items)
         if choice["mode"] == "stars":
@@ -2773,14 +2778,26 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return {**choice, "current": current, "fetched_at": idx.get("fetched_at"), "error": idx.get("error"),
                 "items": [{**x, "saved": x["id"] in saved} for x in items]}
 
+    app.state.bg_launch_pick = None
+
     class BackgroundIn(BaseModel):
-        mode: str  # daily | pick | stars
+        mode: str  # daily | random | pick | stars
         id: str | None = None
+
+    @app.post("/api/backgrounds/shuffle")
+    def shuffle_background():
+        """Another random picture now (and switch to "random every launch")."""
+        items = app.state.backgrounds.index().get("items") or []
+        nxt = app.state.backgrounds.pick_random(items, app.state.bg_launch_pick)
+        app.state.bg_launch_pick = nxt["id"] if nxt else None
+        if background_choice()["mode"] != "random":
+            db.set_setting("background", {"mode": "random", "id": None})
+        return get_backgrounds()
 
     @app.put("/api/settings/background")
     def set_background(body: BackgroundIn):
-        if body.mode not in ("daily", "pick", "stars"):
-            raise HTTPException(400, "mode must be daily, pick or stars")
+        if body.mode not in ("daily", "random", "pick", "stars"):
+            raise HTTPException(400, "mode must be daily, random, pick or stars")
         if body.mode == "pick" and not body.id:
             raise HTTPException(400, "Pick an image")
         db.set_setting("background", {"mode": body.mode, "id": body.id if body.mode == "pick" else None})

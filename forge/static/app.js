@@ -89,8 +89,9 @@ $$("[data-stab]").forEach((b) => (b.onclick = () => { state.settingsTab = b.data
 
 /* ---------- NASA backgrounds: Hubble galaxy pictures behind everything ---------- */
 function applyBackground(bg) {
-  const photo = $("#sky-photo"), tag = $("#nasa-tag"), cur = bg?.current;
-  if (!cur) { photo.classList.remove("on"); tag.hidden = true; document.body.classList.remove("has-photo"); return; }
+  const photo = $("#sky-photo"), tag = $("#nasa-tag"), bar = $("#nasa-bar"), cur = bg?.current;
+  $("#bg-shuffle").hidden = bg?.mode !== "random";
+  if (!cur) { photo.classList.remove("on"); bar.hidden = true; document.body.classList.remove("has-photo"); viewPicture(false); return; }
   const url = `/api/backgrounds/image/${encodeURIComponent(cur.id)}`;
   if (photo.dataset.id === cur.id) return;
   const img = new Image();
@@ -102,11 +103,30 @@ function applyBackground(bg) {
     tag.href = cur.page;
     tag.title = `${cur.title}\nCredit: ${cur.credit}\n${cur.date ? `Published ${cur.date} · ` : ""}Open on images.nasa.gov`;
     tag.textContent = `Image: NASA · ${cur.title}`;
-    tag.hidden = false;
+    bar.hidden = false;
   };
-  img.onerror = () => { photo.classList.remove("on"); tag.hidden = true; };  // offline and not saved yet: stars
+  img.onerror = () => { photo.classList.remove("on"); bar.hidden = true; };  // offline and not saved yet: stars
   img.src = url;
 }
+
+/* "View picture": hide Orbit and show the whole photo; click anywhere, the button or Esc to come back. */
+function viewPicture(on) {
+  document.body.classList.toggle("viewing", on);
+  $("#bg-view").textContent = on ? "Back to Orbit" : "View picture";
+}
+$("#bg-view").onclick = (ev) => { ev.stopPropagation(); viewPicture(!document.body.classList.contains("viewing")); };
+$("#bg-shuffle").onclick = guard(async (ev) => {
+  ev.stopPropagation();
+  const res = await api("/api/backgrounds/shuffle", { json: {} });
+  applyBackground(res);
+  if ($("#look-body")?.offsetParent) renderLook();
+});
+document.addEventListener("click", (ev) => {
+  if (document.body.classList.contains("viewing") && !ev.target.closest("#nasa-bar")) viewPicture(false);
+}, true);
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && document.body.classList.contains("viewing")) { ev.preventDefault(); viewPicture(false); }
+});
 
 async function loadBackground() {
   let bg = await api("/api/backgrounds").catch(() => null);
@@ -360,15 +380,16 @@ async function renderLook() {
   const mode = bg.mode;
   box.innerHTML = `<div class="card">
       <div class="title">Background</div>
-      <p class="muted">Hubble Space Telescope pictures of galaxies and nebulae, from NASA's public image library.
+      <p class="muted">Galaxies, nebulae and star clusters from the Hubble and Webb space telescopes, from NASA's public image library.
         Orbit checks for new ones once a day, and keeps the ones it has shown so they work offline.</p>
       <div class="choice-row">
-        ${[["daily", "New picture every day", "From NASA's newest Hubble images"],
+        ${[["random", "Random every launch", "A different picture each time Orbit starts"],
+           ["daily", "New picture every day", "The same one all day, a new one tomorrow"],
            ["pick", "My favourite", "Pick one below and keep it"],
            ["stars", "Plain stars", "No photo, just the starfield"]].map(([k, t, d]) => `
           <label class="choice"><input type="radio" name="bg-mode" value="${k}" ${mode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
       </div>
-      <p class="small muted">${bg.items.length ? `${bg.items.length} pictures from NASA` : "No pictures yet"}${bg.fetched_at ? `, checked ${fmtDate(bg.fetched_at)}` : ""}.
+      <p class="small muted">${bg.items.length ? `${bg.items.length} picture${bg.items.length === 1 ? "" : "s"} from NASA` : "No pictures yet"}${bg.fetched_at ? `, checked ${fmtDate(bg.fetched_at)}` : ""}.
         ${bg.error ? `<span class="warn-text" style="display:inline">${esc(bg.error)}.</span>` : ""}
         <button type="button" class="link" id="bg-refresh">Check NASA now</button></p>
     </div>

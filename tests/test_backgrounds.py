@@ -23,6 +23,13 @@ SEARCH = {"collection": {"items": [
     _item("hubble-video", "Hubble galaxy flythrough", "2025-08-01", media="video"),
     _item("jwst-thing", "Webb sees a galaxy", "2025-09-01", desc="James Webb image of a galaxy.", keywords=("JWST",)),
     _item("../etc/passwd", "Hubble galaxy", "2025-01-01"),
+    # NASA's library also has telescope hardware and talks whose captions mention Hubble and galaxies
+    _item("roman-stack", "Roman Space Telescope - Full Stack", "2026-08-07", desc="Successor to Hubble, will survey galaxies."),
+    _item("roman-talk", "Dr. Julie McEnery, Senior Project Scientist for NASA's Nancy Grace Roman", "2026-07-21",
+          desc="A talk about Hubble and galaxies."),
+    _item("roman-ship", "Roman Space Telescope Transport to PHSF", "2026-06-21", desc="Hubble's successor; galaxy surveys."),
+    _item("spherex", "SPHEREx: Part of a Lineage of NASA Space Telescopes", "2026-05-01", desc="Like Hubble, it studies galaxies."),
+    _item("wise-eagle", "The Eagle Nebula Observed by WISE", "2026-04-01", desc="An infrared view of a nebula.", keywords=("WISE",)),
 ]}}
 
 
@@ -41,10 +48,11 @@ class FakeNasa:
         return JPEG
 
 
-def test_parse_keeps_hubble_galaxy_and_nebula_pictures_newest_first():
+def test_parse_keeps_only_space_objects_from_hubble_and_webb_newest_first():
     got = backgrounds.parse_search(SEARCH)
-    assert [x["id"] for x in got] == ["hubble-crab", "hubble-ngc1300"]  # no team photo, video, Webb, or bad id
-    crab = got[0]
+    # no telescope hardware, talks, team photos, videos, other telescopes or bad ids
+    assert [x["id"] for x in got] == ["jwst-thing", "hubble-crab", "hubble-ngc1300"]
+    crab = got[1]
     assert crab["credit"] == "NASA, ESA, and the Hubble team" and crab["thumb"].endswith("~thumb.jpg")
     assert crab["page"] == "https://images.nasa.gov/details/hubble-crab" and crab["date"] == "2025-06-10"
 
@@ -53,7 +61,8 @@ def test_library_refreshes_daily_saves_images_and_survives_offline(tmp_path):
     nasa = FakeNasa()
     lib = backgrounds.Library(tmp_path / "bg", get=nasa)
     idx = lib.refresh()
-    assert [x["id"] for x in idx["items"]] == ["hubble-crab", "hubble-ngc1300"] and idx["error"] is None
+    assert [x["id"] for x in idx["items"]] == ["jwst-thing", "hubble-crab", "hubble-ngc1300"] and idx["error"] is None
+    assert len(nasa.calls) == len(backgrounds.QUERIES)  # galaxies, nebulae, clusters, ... from Hubble and Webb
     n = len(nasa.calls)
     lib.refresh()
     assert len(nasa.calls) == n  # once a day
@@ -64,11 +73,24 @@ def test_library_refreshes_daily_saves_images_and_survives_offline(tmp_path):
 
     nasa.down = True
     idx = lib.refresh(force=True)
-    assert [x["id"] for x in idx["items"]] == ["hubble-crab", "hubble-ngc1300"]  # kept the list
+    assert [x["id"] for x in idx["items"]] == ["jwst-thing", "hubble-crab", "hubble-ngc1300"]  # kept the list
     assert "Couldn't reach NASA" in idx["error"]
     assert lib.image("hubble-ngc1300") == path  # saved: works offline
     assert lib.image("hubble-crab") is None      # never downloaded, and offline
-    assert lib.pick_for_today(idx["items"], date(2026, 1, 1)) != lib.pick_for_today(idx["items"], date(2026, 1, 2))
+    days = [lib.pick_for_today(idx["items"], date(2026, 1, d))["id"] for d in range(1, 15)]
+    assert len(set(days)) > 1 and lib.pick_for_today(idx["items"], date(2026, 1, 1))["id"] == days[0]  # same all day
+
+
+def test_old_saved_list_drops_telescope_photos_and_is_fetched_again(tmp_path):
+    nasa = FakeNasa()
+    lib = backgrounds.Library(tmp_path / "bg", get=nasa)
+    (tmp_path / "bg").mkdir()
+    import time
+    lib.index_file.write_text(json.dumps({"fetched_at": time.time(), "error": None, "items": [
+        {"id": "roman-stack", "title": "Roman Space Telescope - Full Stack"},
+        {"id": "hubble-crab", "title": "Hubble's Crab Nebula"}]}))
+    assert [x["id"] for x in lib.index()["items"]] == ["hubble-crab"]  # gone straight away
+    assert len(lib.refresh()["items"]) == 3 and nasa.calls  # saved by an older Orbit: fetched again today
 
 
 @pytest.fixture
@@ -85,16 +107,27 @@ def test_background_choices(client):
     r = client.get("/api/backgrounds").json()
     assert r["mode"] == "daily" and r["items"] == [] and r["current"] is None  # nothing fetched yet: stars
     r = client.post("/api/backgrounds/refresh").json()
-    assert len(r["items"]) == 2 and r["current"]["id"] in {"hubble-crab", "hubble-ngc1300"}
+    assert len(r["items"]) == 3 and r["current"]["id"] in {"jwst-thing", "hubble-crab", "hubble-ngc1300"}
 
     r = client.put("/api/settings/background", json={"mode": "pick", "id": "hubble-crab"}).json()
     assert r["current"]["id"] == "hubble-crab" and r["mode"] == "pick"
     img = client.get("/api/backgrounds/image/hubble-crab")
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg" and img.content == JPEG
-    assert client.get("/api/backgrounds").json()["items"][0]["saved"] is True
+    assert next(x for x in client.get("/api/backgrounds").json()["items"] if x["id"] == "hubble-crab")["saved"] is True
     assert client.get("/api/backgrounds/image/nope").status_code == 404
 
     r = client.put("/api/settings/background", json={"mode": "stars"}).json()
     assert r["current"] is None
     assert client.put("/api/settings/background", json={"mode": "pick"}).status_code == 400
     assert client.put("/api/settings/background", json={"mode": "rainbow"}).status_code == 400
+
+
+def test_random_every_launch_and_shuffle(client):
+    client.post("/api/backgrounds/refresh")
+    r = client.put("/api/settings/background", json={"mode": "random"}).json()
+    first = r["current"]["id"]
+    assert r["mode"] == "random" and all(client.get("/api/backgrounds").json()["current"]["id"] == first for _ in range(5))
+    r = client.post("/api/backgrounds/shuffle").json()
+    assert r["current"]["id"] != first and r["mode"] == "random"  # always a different one
+    client.app.state.bg_launch_pick = None  # what a restart does
+    assert client.get("/api/backgrounds").json()["current"]["id"] in {"jwst-thing", "hubble-crab", "hubble-ngc1300"}
