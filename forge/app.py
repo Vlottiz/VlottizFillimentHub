@@ -1,6 +1,7 @@
 """Orbit web app (runs locally; open http://127.0.0.1:8765)."""
 
 
+import asyncio
 import io
 import re
 import sqlite3
@@ -13,12 +14,12 @@ import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backgrounds, cal_photo, fit, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
+from . import ask, backgrounds, cal_photo, fit, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -2084,6 +2085,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     # ---------------------------------------------------------------- alerts
     app.state.notify = None  # set by the desktop app: shows a Windows notification from the tray icon
+    app.state.ask_print_anyway = ask.print_anyway  # "Print anyway?" for the Flatpak hook (tests replace it)
     NOTIFY_KINDS = {"fit": "Won't fit", "low": "Not enough filament", "new_filament": "New filament in Orca", "share": "From a friend"}
 
     def alert(kind: str, message: str, data: dict | None = None) -> None:
@@ -2179,6 +2181,21 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             out.append(uid)
         return {"recorded": out, "short": short, "ask": db.get_setting("ask_when_short") is not False,
                 "message": f"Counted {u.get('total_g', 0):g} g for {job}"}
+
+    @app.post("/api/usage/raw")
+    async def usage_raw(request: Request):
+        """The Flatpak Orca hook posts the G-code here (see orca.sandbox_hook). If a spool is short
+        it asks "Print anyway?" from here, outside the sandbox; Stop answers 409 so Orca stops."""
+        raw = await request.body()
+        job = Path(request.headers.get("x-orbit-job") or "Print").stem
+        res = usage_report(ReportIn(job=job, usage=spools.parse_usage(spools.read_gcode_bytes(raw))))
+        if res.get("short") and res.get("ask"):
+            ok = await asyncio.to_thread(app.state.ask_print_anyway, job, res["short"])
+            if not ok:
+                for uid in res["recorded"]:
+                    edit_usage(uid, UsageEdit(status="not_printed"))
+                return JSONResponse({**res, "stopped": True}, status_code=409)
+        return res
 
     @app.post("/api/usage/gcode")
     def usage_gcode(file: UploadFile = File(...)):
@@ -2298,6 +2315,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 continue
 
     def hook_command() -> str:
+        if orca.install_kind() == "flatpak":
+            return orca.sandbox_hook(phone.PORT)
+        if os.environ.get("APPIMAGE"):  # the AppImage file itself; sys.executable is a temporary mount
+            return f'"{os.environ["APPIMAGE"]}" --report'
         if getattr(sys, "frozen", False):
             return f'"{sys.executable}" --report'
         return f'"{sys.executable}" "{Path(__file__).resolve().parent.parent / "run.py"}" --report'
@@ -2474,6 +2495,36 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     # ------------------------------------------------ updates
     app.state.updater = updates.Updater(VERSION)
     app.state.quit = None  # set by the desktop app: quits Orbit cleanly (used to restart after an update)
+
+    @app.get("/api/settings/desktop")
+    def desktop_settings():
+        from . import desktop
+        return {"can_quit": app.state.quit is not None, "can_login": desktop.can_start_at_login(),
+                "login": desktop.starts_at_login(), "login_label": desktop.login_label(),
+                "orca": orca.install_kind()}
+
+    class DesktopIn(BaseModel):
+        login: bool
+
+    @app.put("/api/settings/desktop")
+    def set_desktop(body: DesktopIn):
+        from . import desktop
+        if not desktop.can_start_at_login():
+            raise HTTPException(400, "Not available on this computer")
+        try:
+            desktop.set_start_at_login(body.login)
+        except OSError as e:
+            raise HTTPException(500, f"Couldn't change it: {e}") from e
+        return desktop_settings()
+
+    @app.post("/api/quit")
+    def quit_app():
+        """Quit Orbit (Settings → App). Only from this computer: the network gate blocks it for phones."""
+        if app.state.quit is None:
+            raise HTTPException(409, "Orbit is running in a terminal here: press Ctrl+C there to quit")
+        import threading
+        threading.Timer(0.5, app.state.quit).start()  # answer first, then stop
+        return {"ok": True}
 
     @app.get("/api/updates")
     def check_updates(force: bool = False):

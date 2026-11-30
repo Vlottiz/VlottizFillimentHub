@@ -70,6 +70,11 @@ def resource_dirs() -> list[Path]:
         out.append(Path("/Applications/OrcaSlicer.app/Contents/Resources/profiles"))
     else:
         out += [Path("/usr/share/OrcaSlicer/resources/profiles"), Path("/opt/OrcaSlicer/resources/profiles")]
+        # Flatpak (system-wide or per-user install), and a running Orca AppImage (mounted while it runs)
+        for base in (Path("/var/lib/flatpak/app"), Path.home() / ".local/share/flatpak/app"):
+            if base.is_dir():
+                out += sorted(base.glob("*[Oo]rca[Ss]licer*/current/active/files/share/*/resources/profiles"))
+        out += sorted(Path("/tmp").glob(".mount_*[Oo]rca*/resources/profiles"))
     root = orca.config_dir()
     if root:
         out.append(root / "system")

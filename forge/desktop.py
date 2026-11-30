@@ -8,10 +8,16 @@ found, Orbit opens in your default browser.
 The tray icon (pystray) sits next to the clock: Open Orbit, Start with Windows, Open data
 folder, Quit. Closing the window leaves Orbit running in the tray, so the Orca hook, phone,
 friends and backups keep working; Quit stops everything.
+
+On Linux the window is Chrome, Chromium, Edge, Brave or Vivaldi in app mode (whichever is
+installed, including Flatpak ones), else your default browser. Start at login is an autostart
+file (~/.config/autostart/orbit.desktop), and the AppImage adds itself to your app menu. Some
+desktops (GNOME without an extension) don't show tray icons, so Settings also has Quit.
 """
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import webbrowser
@@ -19,6 +25,23 @@ from pathlib import Path
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "Orbit"
+LINUX_BROWSERS = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge",
+                  "microsoft-edge-stable", "brave-browser", "brave", "vivaldi", "vivaldi-stable"]
+FLATPAK_BROWSERS = ["com.google.Chrome", "org.chromium.Chromium", "com.microsoft.Edge", "com.brave.Browser"]
+
+
+def clean_env() -> dict:
+    """The environment for programs Orbit starts (browser, xdg-open, zenity). The Linux build sets
+    LD_LIBRARY_PATH to its own libraries, which can break system programs, so put back the original."""
+    env = dict(os.environ)
+    if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+        for key in ("LD_LIBRARY_PATH", "LD_PRELOAD"):
+            orig = env.pop(key + "_ORIG", None)  # PyInstaller saves the original here
+            if orig is None:
+                env.pop(key, None)
+            else:
+                env[key] = orig
+    return env
 
 
 def browser_candidates() -> list[Path]:
@@ -31,8 +54,10 @@ def browser_candidates() -> list[Path]:
     if sys.platform == "darwin":
         return [Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
                 Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
-    return [Path(p) for p in ("/usr/bin/microsoft-edge", "/usr/bin/google-chrome", "/usr/bin/chromium",
-                              "/usr/bin/chromium-browser")]
+    found = [shutil.which(n) for n in LINUX_BROWSERS]
+    exports = [Path(d) / "exports/bin" / app for d in ("/var/lib/flatpak", Path.home() / ".local/share/flatpak")
+               for app in FLATPAK_BROWSERS]  # Flatpak browsers have a launcher named after the app id
+    return [Path(p) for p in found if p] + exports
 
 
 def find_browser(candidates: list[Path] | None = None) -> Path | None:
@@ -40,8 +65,13 @@ def find_browser(candidates: list[Path] | None = None) -> Path | None:
 
 
 def window_command(browser: Path, url: str, profile: Path) -> list[str]:
-    return [str(browser), f"--app={url}", f"--user-data-dir={profile}", "--no-first-run",
-            "--no-default-browser-check", "--window-size=1320,900"]
+    cmd = [str(browser), f"--app={url}", f"--user-data-dir={profile}", "--no-first-run",
+           "--no-default-browser-check", "--window-size=1320,900"]
+    if "flatpak" in str(browser):  # sandboxed: it can only use its own profile folder
+        cmd = [c for c in cmd if not c.startswith("--user-data-dir")]
+    if sys.platform.startswith("linux"):
+        cmd.append("--class=Orbit")  # groups it under Orbit's icon in the dock / taskbar
+    return cmd
 
 
 def open_window(url: str, data_dir: Path) -> str:
@@ -50,13 +80,77 @@ def open_window(url: str, data_dir: Path) -> str:
     if browser:
         try:
             flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: no console flash
-            subprocess.Popen(window_command(browser, url, data_dir / "window"), creationflags=flags,
+            subprocess.Popen(window_command(browser, url, data_dir / "window"), creationflags=flags, env=clean_env(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
             return "app"
         except OSError:
             pass
+    if sys.platform.startswith("linux") and shutil.which("xdg-open"):
+        try:
+            subprocess.Popen(["xdg-open", url], env=clean_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return "browser"
+        except OSError:
+            pass
     webbrowser.open(url)
     return "browser"
+
+
+def notifier():
+    """A desktop notification function for Linux (notify-send), or None."""
+    tool = shutil.which("notify-send") if sys.platform.startswith("linux") else None
+    if not tool:
+        return None
+
+    def notify(title: str, text: str) -> None:
+        try:
+            subprocess.Popen([tool, "--app-name=Orbit", "--icon=orbit", title, text[:250]], env=clean_env(),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+    return notify
+
+
+# ------------------------------------------------------------- Linux app menu
+def launch_target() -> list[str]:
+    """How to start this Orbit again: the AppImage file, the built program, or python run.py."""
+    if os.environ.get("APPIMAGE"):  # sys.executable is inside a temporary mount
+        return [os.environ["APPIMAGE"]]
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, str(Path(__file__).resolve().parent.parent / "run.py")]
+
+
+def _exec_line(args: list[str]) -> str:
+    return " ".join('"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"' for a in args)
+
+
+def desktop_entry(extra: str = "") -> str:
+    return ("[Desktop Entry]\nType=Application\nName=Orbit\nGenericName=3D printing filament manager\n"
+            "Comment=Filaments, profiles and spools for OrcaSlicer\n"
+            f"Exec={_exec_line(launch_target())}{(' ' + extra) if extra else ''}\nIcon=orbit\nTerminal=false\n"
+            "Categories=Utility;Graphics;3DGraphics;\nStartupWMClass=Orbit\n")
+
+
+def install_menu_entry(home: Path | None = None) -> bool:
+    """Add Orbit to the Linux app menu (and keep it pointing at the AppImage if you move it)."""
+    if not sys.platform.startswith("linux") and home is None:
+        return False
+    home = home or Path.home()
+    data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share") if home == Path.home() else home / ".local/share"
+    entry = data / "applications" / "orbit.desktop"
+    icon = data / "icons/hicolor/256x256/apps/orbit.png"
+    text = desktop_entry()
+    try:
+        if not icon.is_file():
+            icon.parent.mkdir(parents=True, exist_ok=True)
+            icon_image(256).save(icon)
+        if not entry.is_file() or entry.read_text() != text:
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text(text)
+            return True
+    except OSError:
+        pass
+    return False
 
 
 # ------------------------------------------------------------- start with Windows
@@ -66,6 +160,39 @@ def startup_command() -> str:
         return f'"{exe}" --background'
     return f'"{exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").is_file() else exe}" ' \
            f'"{Path(__file__).resolve().parent.parent / "run.py"}" --background'
+
+
+def autostart_file(home: Path | None = None) -> Path:
+    home = home or Path.home()
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") if home == Path.home() else home / ".config"
+    return base / "autostart" / "orbit.desktop"
+
+
+def can_start_at_login() -> bool:
+    return os.name == "nt" or sys.platform.startswith("linux")
+
+
+def starts_at_login() -> bool:
+    if sys.platform.startswith("linux"):
+        return autostart_file().is_file()
+    return starts_with_windows()
+
+
+def set_start_at_login(on: bool) -> bool:
+    """Start Orbit (in the tray, no window) when you sign in. Returns the new state."""
+    if sys.platform.startswith("linux"):
+        f = autostart_file()
+        if on:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(desktop_entry("--background") + "X-GNOME-Autostart-enabled=true\n")
+        else:
+            f.unlink(missing_ok=True)
+        return starts_at_login()
+    return set_start_with_windows(on)
+
+
+def login_label() -> str:
+    return "Start with Windows" if os.name == "nt" else "Start at login"
 
 
 def starts_with_windows() -> bool:
@@ -148,11 +275,11 @@ def run_tray(url: str, data_dir: Path, on_quit, on_ready=None) -> bool:
         if os.name == "nt":
             os.startfile(str(data_dir))  # noqa: S606
         else:
-            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(data_dir)])
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(data_dir)], env=clean_env())
 
     def toggle_startup(icon, _item):
         try:
-            set_start_with_windows(not starts_with_windows())
+            set_start_at_login(not starts_at_login())
         except OSError:
             pass
         icon.update_menu()
@@ -162,8 +289,8 @@ def run_tray(url: str, data_dir: Path, on_quit, on_ready=None) -> bool:
         on_quit()
 
     items = [pystray.MenuItem("Open Orbit", lambda *_: open_window(url, data_dir), default=True)]
-    if os.name == "nt":
-        items.append(pystray.MenuItem("Start with Windows", toggle_startup, checked=lambda _i: starts_with_windows()))
+    if can_start_at_login():
+        items.append(pystray.MenuItem(login_label(), toggle_startup, checked=lambda _i: starts_at_login()))
     items += [pystray.MenuItem("Open data folder", open_folder), pystray.Menu.SEPARATOR,
               pystray.MenuItem("Quit Orbit", quit_all)]
     try:

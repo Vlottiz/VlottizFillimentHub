@@ -321,11 +321,36 @@ async function renderUpdates(force = false) {
         <button type="button" id="up-check">Check now</button>
         ${u.page ? `<a class="btn" href="${esc(u.page)}" target="_blank" rel="noopener noreferrer">Release page</a>` : ""}
       </div>
-      <p class="small muted">Orbit checks for a new version a few times a day and tells you. Updating swaps in the new Orbit.exe and
+      <p class="small muted">Orbit checks for a new version a few times a day and tells you. Updating swaps in the new version and
         reopens it; your filaments, profiles, spools and settings stay as they are (and there's a daily backup).</p>
     </div>`;
   $("#up-check").onclick = guard(() => renderUpdates(true));
   if ($("#up-go")) $("#up-go").onclick = guard(installUpdate);
+  renderAppCard(box);
+}
+
+/* Settings → Updates: start at login, and Quit (Linux desktops without a tray icon need it). */
+async function renderAppCard(box) {
+  const d = await api("/api/settings/desktop");
+  if (!d.can_login && !d.can_quit) return;
+  box.insertAdjacentHTML("beforeend", `<div class="card" id="app-card">
+      <div class="title">Orbit on this computer</div>
+      ${d.can_login ? `<label class="opt"><input type="checkbox" id="app-login" ${d.login ? "checked" : ""}>
+        <span>${esc(d.login_label)} <small class="muted">starts quietly in the background, so Orca's print counting always works</small></span></label>` : ""}
+      ${d.can_quit ? `<div class="actions"><button type="button" class="danger" id="app-quit">Quit Orbit</button></div>
+      <p class="small muted">Closing the window keeps Orbit running in the background (for Orca, your phone and backups).
+        Quit stops it completely; open Orbit again from your app menu or desktop.</p>` : ""}
+    </div>`);
+  if ($("#app-login")) $("#app-login").onchange = guard(async (e) => {
+    const r = await api("/api/settings/desktop", { method: "PUT", json: { login: e.target.checked } });
+    e.target.checked = r.login;
+  });
+  if ($("#app-quit")) $("#app-quit").onclick = guard(async () => {
+    if (!confirm("Quit Orbit? Orca won't count prints until you open it again.")) return;
+    await api("/api/quit", { method: "POST" });
+    document.body.innerHTML = `<div class="card" style="max-width:420px;margin:20vh auto;text-align:center">
+      <div class="title">Orbit has quit</div><p class="muted">You can close this window.</p></div>`;
+  });
 }
 
 /* Settings → Background: newest Hubble pictures, one of your choice, or plain stars. */

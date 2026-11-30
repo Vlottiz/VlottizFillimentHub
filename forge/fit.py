@@ -23,6 +23,12 @@ def temp_roots() -> list[Path]:
     roots = [base / "orcaslicer_model"]
     if hasattr(os, "getuid"):
         roots.append(base / f"orcaslicer_{os.getuid()}" / "orcaslicer_model")
+    if hasattr(os, "getuid"):  # Flatpak Orca: its temp folder is $XDG_RUNTIME_DIR/app/<app id>
+        run = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "app"
+        if run.is_dir():
+            for app in run.iterdir():
+                if "orcaslicer" in app.name.lower():
+                    roots += [app / "orcaslicer_model", app / f"orcaslicer_{os.getuid()}" / "orcaslicer_model"]
     override = os.environ.get("ORCA_TEMP_DIR")
     if override:
         roots.insert(0, Path(override) / "orcaslicer_model")

@@ -146,8 +146,37 @@ def from_preset(preset: dict) -> dict:
     }
 
 
+def linux_installs(home: Path | None = None) -> list[dict]:
+    """Every OrcaSlicer settings folder on this Linux machine:
+    - native / AppImage / distro package: ~/.config/OrcaSlicer (or $XDG_CONFIG_HOME)
+    - Flatpak (Flathub): ~/.var/app/<app id>/config/OrcaSlicer"""
+    home = home or Path.home()
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    out = [{"kind": "native", "app_id": None, "config": xdg / "OrcaSlicer"}]
+    flat = home / ".var" / "app"
+    if flat.is_dir():
+        for app in sorted(flat.iterdir()):
+            if "orcaslicer" in app.name.lower():
+                out.append({"kind": "flatpak", "app_id": app.name, "config": app / "config" / "OrcaSlicer"})
+    return out
+
+
+def _last_used(install: dict) -> float:
+    conf = install["config"] / "OrcaSlicer.conf"
+    try:
+        return conf.stat().st_mtime
+    except OSError:
+        return -1.0
+
+
+def linux_install(home: Path | None = None) -> dict:
+    """The Orca install in use: the one whose settings were saved most recently."""
+    found = linux_installs(home)
+    return max(found, key=_last_used) if any(_last_used(i) >= 0 for i in found) else found[0]
+
+
 def config_dir() -> Path | None:
-    """Default OrcaSlicer config folder for this OS (may not exist)."""
+    """OrcaSlicer's settings folder on this computer (may not exist yet)."""
     override = os.environ.get("ORCA_CONFIG_DIR")
     if override:
         return Path(override)
@@ -158,7 +187,19 @@ def config_dir() -> Path | None:
         return Path(base) / "OrcaSlicer" if base else None
     if system == "Darwin":
         return home / "Library" / "Application Support" / "OrcaSlicer"
-    return home / ".config" / "OrcaSlicer"
+    return linux_install(home)["config"]
+
+
+def install_kind() -> str:
+    """How Orca is installed: windows, mac, native (Linux AppImage/package) or flatpak."""
+    system = platform.system()
+    if system == "Windows":
+        return "windows"
+    if system == "Darwin":
+        return "mac"
+    if os.environ.get("ORCA_CONFIG_DIR"):
+        return os.environ.get("ORCA_INSTALL_KIND", "native")
+    return linux_install()["kind"]
 
 
 def user_filament_dirs(root: Path | None = None) -> list[Path]:
@@ -519,11 +560,28 @@ def orca_running() -> bool:
 
 
 # ------------------------------------------------- the usage hook in process presets
+def sandbox_hook(port: int = 8765) -> str:
+    """The usage hook for a Flatpak Orca. Its scripts run inside the Flatpak sandbox, which can't
+    start Orbit, so the script sends the G-code's start and end (where Orca writes the grams) to
+    Orbit over 127.0.0.1 with curl. If Orbit says "stop" (you answered Stop to "Print anyway?")
+    it fails, so Orca doesn't export or send; if Orbit isn't running it lets the print through.
+    Orca runs it as: $SHELL -c '<this> <gcode path>'."""
+    script = ('f="$1"; n=$(basename "${SLIC3R_PP_OUTPUT_NAME:-$f}"); '
+              f'if [ $(wc -c < "$f") -le {1_000_000} ]; then c="cat"; else c="ends"; fi; '
+              'ends() { head -c 400000 "$1"; echo; tail -c 600000 "$1"; }; '
+              '$c "$f" | curl -sf --max-time 900 -H "X-Orbit-Job: $n" --data-binary @- '
+              f'http://127.0.0.1:{port}/api/usage/raw >/dev/null; '
+              '[ $? -eq 22 ] && { echo "Orbit: stopped, not enough filament" >&2; exit 1; }; exit 0')
+    return f"sh -c '{script}' orbit-usage"
+
+
 def is_hook_line(line: str) -> bool:
     """An Orbit usage hook, wherever the app was when it was added."""
     low = str(line).lower()
     flat = low.replace(" ", "")
-    # Orbit.exe now; FilamentForge.exe before the rename (replaced with the new line)
+    if "/api/usage/raw" in low:  # the Flatpak (curl) version
+        return True
+    # Orbit.exe / Orbit AppImage now; FilamentForge.exe before the rename (replaced with the new line)
     return "--report" in low and ("filamentforge" in flat or "orbit" in flat or "run.py" in low)
 
 

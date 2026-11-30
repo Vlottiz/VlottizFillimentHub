@@ -22,7 +22,7 @@ Everything runs on your computer. Nothing is uploaded anywhere, including the AI
 ## Run it
 
 ### Windows: the .exe (easiest)
-Download **Orbit.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Windows exe → Artifacts**) and double-click it. Orbit opens in **its own app window** (no browser tabs or address bar), and a **planet icon** appears in the tray next to the clock:
+Download **Orbit.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Orbit → Artifacts**) and double-click it. Orbit opens in **its own app window** (no browser tabs or address bar), and a **planet icon** appears in the tray next to the clock:
 
 - **Open Orbit:** opens the window again (or double-click the icon).
 - **Start with Windows:** Orbit starts quietly in the tray when you sign in.
@@ -32,6 +32,37 @@ Download **Orbit.exe** from the repo's **Releases** page (or from the latest run
 Closing the window doesn't quit: Orbit keeps running in the tray, so the Orca hook, your phone, friends and backups keep working.
 
 Windows may warn the first time ("Windows protected your PC") because the exe isn't signed: click **More info → Run anyway**.
+
+### Linux: the AppImage (any distro)
+Download **Orbit-x86_64.AppImage** from **Releases**, then make it runnable and start it (once):
+
+```bash
+chmod +x ~/Downloads/Orbit-x86_64.AppImage
+```
+
+```bash
+~/Downloads/Orbit-x86_64.AppImage
+```
+
+(Or right-click it → **Properties → Permissions → Allow executing as program**, then double-click.) It's one file that runs on
+Ubuntu 22.04+, Mint 21+, Debian 12+, Fedora 36+, Arch, Pop!_OS and so on; nothing to install. Keep it somewhere permanent
+(e.g. `~/Applications`) before the first run: Orbit then adds itself to your **app menu**, and Orca's print counting
+points at that file.
+
+- **Window:** if Chrome, Chromium, Edge, Brave or Vivaldi is installed (normal or Flatpak), Orbit opens in its own app
+  window; otherwise in your default browser (e.g. Firefox).
+- **Tray icon:** shows on KDE, Xfce, Cinnamon, MATE and most others. GNOME needs the "AppIndicator" extension
+  (Ubuntu has it already). Without a tray, use **Settings → Updates → Orbit on this computer** for **Start at login** and
+  **Quit Orbit**.
+- **"Print anyway?"** pops up with `zenity` (GNOME and most desktops) or `kdialog` (KDE). Notifications use `notify-send`.
+- If it won't start and says something about FUSE, run it with `APPIMAGE_EXTRACT_AND_RUN=1` in front, or install
+  `fuse3` / `libfuse2` from your package manager.
+
+**OrcaSlicer on Linux:** Orbit finds it however you installed it: the AppImage from Orca's GitHub releases, a distro
+package, or **Flatpak** from Flathub (`io.github.softfever.OrcaSlicer`). If you have more than one, it uses the one whose
+settings were saved most recently. Flatpak Orca runs its scripts in a sandbox that can't start Orbit, so for Flatpak the
+usage hook is a small `curl` command that sends the G-code's grams to Orbit instead; it's added for you, and it still
+stops the export if you answer **Stop** to "Print anyway?".
 
 ### From the source code (any OS)
 You need Python 3.10 or newer ([python.org](https://www.python.org/downloads/); on Windows tick "Add Python to PATH").
@@ -56,14 +87,14 @@ So updating never loses anything or re-downloads the AI. If you used an older ve
 ## Updating
 
 **From inside Orbit:** Orbit checks for a new version a few times a day. When there is one, a banner says so; click
-**Update now** (or **Settings → Updates**). Orbit downloads the new `Orbit.exe`, swaps it in, and reopens by itself
-in a few seconds. Your data isn't touched, and there's a daily backup anyway.
+**Update now** (or **Settings → Updates**). Orbit downloads the new `Orbit.exe` (on Linux, the new
+AppImage), swaps it in, and reopens by itself in a few seconds. Your data isn't touched, and there's a daily backup anyway.
 
 Every change merged into `main` is built and published automatically as a GitHub Release, **Orbit 1.0.N**, where N is
 the build number. That's what the in-app updater installs. To publish a specific version number, push a tag such as
 `v1.2.0`.
 
-**By hand:** download the new `Orbit.exe` from **Releases** and replace the old one. From the source code: `git pull`
+**By hand:** download the new `Orbit.exe` (or `Orbit-x86_64.AppImage`) from **Releases** and replace the old one. From the source code: `git pull`
 (or download the new zip) and start it again.
 
 ## Typical workflow

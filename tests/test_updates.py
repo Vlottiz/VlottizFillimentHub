@@ -13,8 +13,9 @@ def fake_github(version="1.0.42", size=None, data=EXE):
         if url == updates.LATEST:
             return json.dumps({"tag_name": f"v{version}", "name": f"Orbit {version}", "body": "- NASA backgrounds",
                                "html_url": "https://github.com/x/releases/v", "published_at": "2026-12-01T00:00:00Z",
-                               "assets": [{"name": "Orbit.exe", "browser_download_url": "https://dl/Orbit.exe",
-                                           "size": size if size is not None else len(data)}]}).encode()
+                               "assets": [{"name": n, "browser_download_url": f"https://dl/{n}",
+                                           "size": size if size is not None else len(data)}
+                                          for n in ("Orbit.exe", "Orbit-x86_64.AppImage")]}).encode()
         return data
     return get
 
@@ -28,7 +29,7 @@ def test_check_download_swap_and_clean_up(tmp_path, monkeypatch):
     monkeypatch.setattr(updates.os, "name", "nt")
     exe = tmp_path / "Orbit.exe"
     exe.write_bytes(b"MZ old")
-    u = updates.Updater("1.0.9", exe=exe, get=fake_github())
+    u = updates.Updater("1.0.9", exe=exe, get=fake_github(), linux=False)
     info = u.check()
     assert info["available"] and info["latest"] == "1.0.42" and info["can_install"] and "NASA" in info["notes"]
     new = u.download()
@@ -42,7 +43,7 @@ def test_check_download_swap_and_clean_up(tmp_path, monkeypatch):
 def test_bad_download_changes_nothing(tmp_path):
     exe = tmp_path / "Orbit.exe"
     exe.write_bytes(b"MZ old")
-    u = updates.Updater("1.0.9", exe=exe, get=fake_github(data=b"<html>rate limited</html>"))
+    u = updates.Updater("1.0.9", exe=exe, get=fake_github(data=b"<html>rate limited</html>"), linux=False)
     u.check()
     with pytest.raises(RuntimeError):
         u.download()
@@ -69,3 +70,26 @@ def test_offline_and_source_runs(tmp_path, monkeypatch):
     assert r["available"] and r["can_install"] is False and r["build"] == BUILD  # "source", or what the build stamped
     assert c.post("/api/updates/install").status_code == 409  # running from source: download it instead
     assert c.get("/api/meta").json()["version"]
+
+
+def test_linux_appimage_update(tmp_path, monkeypatch):
+    app = tmp_path / "Orbit-x86_64.AppImage"
+    app.write_bytes(b"\x7fELF old")
+    elf = b"\x7fELF" + b"\0" * 300
+    u = updates.Updater("1.0.9", exe=app, get=fake_github(data=elf), linux=True)
+    info = u.check()
+    assert info["can_install"] and u.state["latest"]["url"].endswith(".AppImage")
+    new = u.download()
+    assert new.name == "Orbit-x86_64.AppImage.new" and new.stat().st_mode & 0o111
+    assert u.swap(new) == app and app.read_bytes() == elf and not new.exists()
+    # an exe (or a web page) is refused on Linux
+    u2 = updates.Updater("1.0.9", exe=app, get=fake_github(data=EXE), linux=True)
+    u2.check()
+    with pytest.raises(RuntimeError):
+        u2.download()
+
+
+def test_linux_source_checkout_cannot_self_update(monkeypatch):
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    u = updates.Updater("1.0.0", get=fake_github(), linux=True)
+    assert u.check()["can_install"] is False

@@ -278,3 +278,21 @@ def test_redry_days_by_material():
     assert spools.redry_days("PLA") == 30 and spools.redry_days("PLA Silk") == 30
     assert spools.redry_days("PETG") == 14 and spools.redry_days("PA-CF") == 3
     assert spools.redry_days("TPU 95A") == 7 and spools.redry_days("something") == spools.DEFAULT_REDRY
+
+
+def test_flatpak_hook_posts_raw_gcode_and_stop_gives_grams_back(client):
+    """A Flatpak Orca can't start Orbit, so its hook posts the G-code; Orbit asks "Print anyway?" itself."""
+    prof = _profile(client)
+    sp = client.post("/api/spools", json={"profile_id": prof["id"], "remaining_g": 10}).json()[0]
+    client.put("/api/printers/1/toolheads/1", json={"profile_id": prof["id"], "spool_id": sp["id"]})
+    asked = []
+    client.app.state.ask_print_anyway = lambda job, short: asked.append((job, short)) or False
+    r = client.post("/api/usage/raw", content=GCODE.encode(), headers={"X-Orbit-Job": "bracket.gcode"})
+    assert r.status_code == 409 and r.json()["stopped"]  # curl -f fails, so Orca doesn't send it
+    assert asked[0][0] == "bracket" and asked[0][1][0]["needs_g"] == 12
+    spool = next(s for s in client.get("/api/spools").json() if s["id"] == sp["id"])
+    assert spool["remaining_g"] == 10  # given back
+    client.app.state.ask_print_anyway = lambda job, short: True
+    assert client.post("/api/usage/raw", content=GCODE.encode(), headers={"X-Orbit-Job": "b2.gcode"}).status_code == 200
+    spool = next(s for s in client.get("/api/spools").json() if s["id"] == sp["id"])
+    assert spool["remaining_g"] == 0

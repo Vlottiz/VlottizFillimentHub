@@ -29,14 +29,8 @@ def _quiet_output() -> None:
 
 def _message_box(text: str) -> None:
     """Show an error when there's no console to print it to."""
-    if os.name == "nt":
-        try:
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(None, text, "Orbit", 0x10)
-            return
-        except Exception:  # noqa: BLE001
-            pass
-    print(text)
+    from forge import ask
+    ask.message(text)
 
 
 def _no_quick_edit() -> None:
@@ -85,19 +79,9 @@ def _port_in_use(port: int) -> bool:
 
 
 def ask_print_anyway(job: str, short: list[dict]) -> bool:
-    """Yes/No box over Orca (Windows). Anywhere else, or if it can't be shown: carry on."""
-    lines = "\n".join(f"  T{s['slot']}: {s['spool']} has about {s['left_g']} g left; this print needs {s['needs_g']} g."
-                      for s in short)
-    text = (f"Not enough filament for {job}:\n\n{lines}\n\nPrint anyway?\n\n"
-            "Yes: export/send it as normal.\nNo: stop, so you can swap in a fuller spool first.")
-    if os.name != "nt":
-        return True
-    try:
-        import ctypes
-        # MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND; IDYES = 6
-        return ctypes.windll.user32.MessageBoxW(None, text, "Orbit", 0x04 | 0x30 | 0x40000 | 0x10000) == 6
-    except Exception:  # noqa: BLE001
-        return True
+    """Yes/No box over Orca (Windows MessageBox; zenity or kdialog on Linux). If it can't be shown: carry on."""
+    from forge import ask
+    return ask.print_anyway(job, short)
 
 
 def report(gcode: str, port: int) -> int:
@@ -194,8 +178,11 @@ def main() -> None:
     _no_quick_edit()
     _crash_log()
 
+    desktop.install_menu_entry()  # Linux: add Orbit to the app menu (no-op elsewhere)
+
     # Bound to 127.0.0.1 so only this computer can reach it (the phone has its own, separate listener).
     app = create_app()
+    app.state.notify = desktop.notifier()  # Linux: notify-send; Windows: the tray sets it below
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port, log_level="warning"))
     if args.no_tray:
         if not args.no_window and not args.background:
@@ -229,10 +216,11 @@ def main() -> None:
 
     def tray_ready(icon):  # Windows notifications from the tray: e.g. "not enough filament"
         tray_icon.append(icon)
-        app.state.notify = lambda title, text: icon.notify(text[:250], title)
+        if os.name == "nt" or not app.state.notify:
+            app.state.notify = lambda title, text: icon.notify(text[:250], title)
 
     if not desktop.run_tray(url, DATA_DIR, stop, on_ready=tray_ready):
-        print("No tray available: Orbit keeps running here. Press Ctrl+C to quit.")
+        print("No tray available: Orbit keeps running here. Quit it from Settings, or press Ctrl+C.")
         try:
             while worker.is_alive():
                 worker.join(0.5)
