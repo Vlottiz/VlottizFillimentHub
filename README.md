@@ -1,5 +1,7 @@
 # Orbit
 
+Orbit is free. If it saves you filament, you can [buy me a coffee](https://buymeacoffee.com/reyobu) ☕
+
 A small local app for building, calibrating and keeping track of OrcaSlicer filament profiles. It's tuned for the Snapmaker U1 but works with any Klipper printer.
 
 - **Filament log:** what you bought, where, the price, how many spools are left, and the specs printed on the box.

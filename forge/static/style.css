@@ -385,10 +385,9 @@ table.usage select { max-width: 210px; margin-top: 3px; padding: 6px 10px; }
 .sky-photo { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transform: scale(1.04);
   transition: opacity 1.6s ease, transform 12s ease-out; }
 .sky-photo.on { opacity: 1; transform: scale(1); }
-/* a dark veil over the photo so text stays easy to read, even on bright pictures */
+/* the photo stays clear at the sides: only a faint shade at the very top, for the menu bar */
 .sky-photo::after { content: ""; position: absolute; inset: 0; transition: opacity .6s ease;
-  background: linear-gradient(180deg, rgba(5, 6, 15, .55) 0%, rgba(5, 6, 15, .74) 45%, rgba(5, 6, 15, .86) 100%),
-    radial-gradient(120% 80% at 50% 30%, transparent 40%, rgba(5, 6, 15, .55) 100%); }
+  background: linear-gradient(180deg, rgba(5, 6, 15, .35) 0%, transparent 14%); }
 body.has-photo .sky::before, body.has-photo .sky::after { opacity: .18; }
 /* over a photo: deeper glass, brighter secondary text, and a soft shadow behind loose text */
 body.has-photo { --glass: rgba(14, 15, 36, .66); --glass-2: rgba(22, 23, 52, .74); --glass-3: rgba(30, 31, 64, .8);
@@ -608,3 +607,33 @@ table.spec tbody th { font-weight: 600; white-space: nowrap; }
 .live-controls button.on { border-color: rgba(255, 209, 102, .55); box-shadow: 0 0 14px -4px rgba(255, 209, 102, .7); color: #ffe7a8; }
 .bg-kinds { display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; margin: 12px 0 2px; }
 .bg-kinds .opt { margin: 0; }
+.cam-age { position: absolute; left: 10px; right: 10px; bottom: 50px; font-size: 12px; color: #fff; padding: 6px 10px;
+  border-radius: 10px; background: rgba(0, 0, 0, .62); text-align: center; }
+.cam-age[hidden] { display: none; }
+
+/* over a photo, the content column gets its own soft grey panel, so text is easy to read and the
+   picture shows clearly either side of it */
+body.has-photo main { position: relative; isolation: isolate; }
+body.has-photo main::before { content: ""; position: absolute; z-index: -1; inset: 10px 0 0; border-radius: 32px 32px 0 0;
+  background: rgba(8, 9, 22, .62); -webkit-backdrop-filter: blur(16px) saturate(1.1); backdrop-filter: blur(16px) saturate(1.1);
+  box-shadow: 0 0 80px 30px rgba(8, 9, 22, .38); pointer-events: none; }
+body.has-photo { min-height: 100vh; }
+body.has-photo main { min-height: calc(100vh - 90px); }
+@media (max-width: 1240px) { body.has-photo main::before { border-radius: 0; box-shadow: none; } }
+/* linked profiles */
+.chip.linked { cursor: pointer; font: inherit; font-size: 12px; padding: 3px 10px; border-color: rgba(185, 168, 255, .4); color: var(--lavender); background: rgba(185, 168, 255, .1); }
+.chip.linked:hover { background: rgba(185, 168, 255, .2); }
+.link-picks { max-height: 46vh; overflow: auto; }
+
+/* search / sort / page bar on Filaments and Spools */
+.list-controls { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin: 0 0 14px; }
+.list-controls input[type=search] { flex: 1; min-width: 220px; max-width: 420px; }
+.list-controls label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: 13px; }
+.list-controls select { width: auto; padding: 6px 10px; }
+.list-pager { border-top: 0; margin-top: 14px; padding-top: 0; }
+.list-pager:empty { display: none; }
+.foot { margin-top: 48px; text-align: center; font-size: 12.5px; color: var(--faint); }
+.foot a { color: var(--accent); }
+.coffee-card { margin-top: 18px; }
+.list-controls.stacked input[type=search] { flex-basis: 100%; max-width: none; }
+#profile-pager .pager-nav { margin-left: 0; }

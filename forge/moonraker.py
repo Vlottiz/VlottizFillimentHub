@@ -232,3 +232,108 @@ def run_gcode(base: str, script: str, post=_post, timeout: float = 900) -> None:
     """Send G-code; Moonraker answers when it's done (levelling can take minutes)."""
     with post(f"{base}/printer/gcode/script", {"script": script}, timeout=timeout) as r:
         r.read()
+
+
+# Cameras Moonraker doesn't list. The Snapmaker U1's stock camera saves a still picture while its camera
+# is active (the Snapmaker app and Orca's Device tab start it); community camera add-ons serve snapshots here.
+STILL_PATHS = ("/server/files/camera/monitor.jpg", "/webcam/?action=snapshot", "/webcam/snapshot.jpg")
+
+
+def read_still(url: str, get=_get) -> tuple[bytes, float | None]:
+    """A camera picture and how old it is (seconds, from Last-Modified; None if the printer doesn't say)."""
+    from email.utils import parsedate_to_datetime
+    import time as _time
+    with get(url, timeout=6) as r:
+        data = r.read(8_000_000)
+        modified = (r.headers or {}).get("Last-Modified") if hasattr(r, "headers") else None
+    if data[:3] != b"\xff\xd8\xff":
+        raise ValueError("not a JPEG")
+    age = None
+    if modified:
+        try:
+            age = max(0.0, _time.time() - parsedate_to_datetime(modified).timestamp())
+        except (TypeError, ValueError):
+            age = None
+    return data, age
+
+
+def find_still(base: str, get=_get) -> str | None:
+    """The first of STILL_PATHS (on Moonraker, then on the printer's web page) that gives a picture."""
+    for root in dict.fromkeys([base, web_base(base)]):
+        for path in STILL_PATHS:
+            try:
+                read_still(root + path, get)
+                return root + path
+            except (OSError, ValueError):
+                continue
+    return None
+
+
+# ------------------------------------------------------------- waking the U1's stock camera
+# The stock camera only renews monitor.jpg for about a minute after a "camera.start_monitor" call,
+# and Moonraker takes that call over its WebSocket only. A tiny WebSocket client, so Orbit needs nothing extra.
+def ws_call(base: str, method: str, params: dict | None = None, timeout: float = 6) -> dict:
+    """One JSON-RPC call over Moonraker's WebSocket; returns the reply (raises on error or no answer)."""
+    import base64
+    import os as _os
+    import socket
+    import struct
+    u = urllib.parse.urlsplit(base)
+    if u.scheme != "http":
+        raise PrinterError("only plain http printers are supported for this")
+    host, port = u.hostname, u.port or 80
+    key = base64.b64encode(_os.urandom(16)).decode()
+    with socket.create_connection((host, port), timeout=timeout) as s:
+        s.sendall((f"GET /websocket HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nUser-Agent: Orbit\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = s.recv(4096)
+            if not chunk:
+                raise PrinterError("the printer closed the connection")
+            head += chunk
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise PrinterError("the printer didn't accept a WebSocket connection")
+        buf = head.split(b"\r\n\r\n", 1)[1]
+        payload = json.dumps({"jsonrpc": "2.0", "method": method, "params": params or {}, "id": 4242}).encode()
+        mask = _os.urandom(4)
+        n = len(payload)
+        hdr = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n))
+        s.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+        def take(k: int) -> bytes:
+            nonlocal buf
+            while len(buf) < k:
+                chunk = s.recv(65536)
+                if not chunk:
+                    raise PrinterError("the printer closed the connection")
+                buf += chunk
+            out, buf = buf[:k], buf[k:]
+            return out
+
+        for _ in range(200):  # skip status messages until our reply arrives
+            b0, b1 = take(2)
+            length = b1 & 0x7F
+            if length == 126:
+                length = struct.unpack(">H", take(2))[0]
+            elif length == 127:
+                length = struct.unpack(">Q", take(8))[0]
+            data = take(length)
+            if b0 & 0x0F == 0x8:
+                raise PrinterError("the printer closed the connection")
+            if b0 & 0x0F != 0x1:
+                continue
+            try:
+                msg = json.loads(data)
+            except ValueError:
+                continue
+            if msg.get("id") == 4242:
+                if msg.get("error"):
+                    raise PrinterError(str((msg["error"] or {}).get("message") or msg["error"]))
+                return msg.get("result") or {}
+    raise PrinterError("no answer from the printer")
+
+
+def wake_camera(base: str, call=ws_call) -> None:
+    """Ask the Snapmaker U1's stock camera to keep renewing its picture (about a minute)."""
+    call(base, "camera.start_monitor", {"domain": "lan", "interval": 0})

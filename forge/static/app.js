@@ -347,6 +347,9 @@ async function renderUpdates(force = false) {
   $("#up-check").onclick = guard(() => renderUpdates(true));
   if ($("#up-go")) $("#up-go").onclick = guard(installUpdate);
   renderAppCard(box);
+  box.insertAdjacentHTML("beforeend", `<div class="card coffee-card"><div class="title">Enjoying Orbit?</div>
+    <p class="muted">Orbit is free and made by one person. If it's saved you a spool or two, a coffee keeps the updates coming.</p>
+    <div class="actions"><a class="btn primary" href="https://buymeacoffee.com/reyobu" target="_blank" rel="noopener noreferrer">☕ Buy me a coffee</a></div></div>`);
 }
 
 /* Settings → Updates: start at login, and Quit (Linux desktops without a tray icon need it). */
@@ -482,16 +485,77 @@ async function renderConnect() {
 /* ======================= FILAMENTS ======================= */
 async function loadFilaments() { state.filaments = await api("/api/filaments"); }
 
+/* Lists you can search, sort and page through (Filaments, Spools). Sort and page size are remembered. */
+const LIST_SORTS = [["new", "Newest first"], ["old", "Oldest first"], ["az", "Name A–Z"], ["za", "Name Z–A"]];
+const LIST_SIZES = [10, 25, 50, 100];
+
+function listPrefs(key) {
+  state.lists ||= {};
+  if (!state.lists[key]) {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(`orbit-list-${key}`) || "{}"); } catch {}
+    state.lists[key] = { q: "", sort: saved.sort || "new", size: LIST_SIZES.includes(saved.size) ? saved.size : 25, page: 1 };
+  }
+  return state.lists[key];
+}
+
+function listView(key, items, { name, created, text }) {
+  const p = listPrefs(key);
+  const words = p.q.toLowerCase().split(/\s+/).filter(Boolean);
+  let out = words.length ? items.filter((x) => { const t = text(x).toLowerCase(); return words.every((w) => t.includes(w)); }) : items.slice();
+  const byName = (a, b) => name(a).localeCompare(name(b), undefined, { sensitivity: "base", numeric: true });
+  const byDate = (a, b) => (created(a) || 0) - (created(b) || 0);
+  out.sort({ az: byName, za: (a, b) => byName(b, a), old: byDate, new: (a, b) => byDate(b, a) }[p.sort] || byName);
+  const pages = Math.max(1, Math.ceil(out.length / p.size));
+  p.page = Math.min(Math.max(1, p.page), pages);
+  return { items: out.slice((p.page - 1) * p.size, p.page * p.size), total: out.length, all: items.length, pages, page: p.page, size: p.size };
+}
+
+/* The bar: search, sort, how many a page. Drawn once, so typing never loses focus. */
+function listBar(key, box, placeholder, redraw) {
+  if (box.dataset.ready === key) return;
+  const p = listPrefs(key);
+  box.dataset.ready = key;
+  box.innerHTML = `<input type="search" data-l="q" placeholder="${esc(placeholder)}" value="${esc(p.q)}" autocomplete="off">
+    <label>Sort <select data-l="sort">${LIST_SORTS.map(([k, l]) => `<option value="${k}" ${p.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label>Show <select data-l="size">${LIST_SIZES.map((n) => `<option value="${n}" ${p.size === n ? "selected" : ""}>${n}</option>`).join("")}</select> a page</label>`;
+  const save = () => { try { localStorage.setItem(`orbit-list-${key}`, JSON.stringify({ sort: p.sort, size: p.size })); } catch {} };
+  let t = null;
+  box.querySelector("[data-l=q]").oninput = (ev) => { clearTimeout(t); t = setTimeout(() => { p.q = ev.target.value; p.page = 1; redraw(); }, 120); };
+  box.querySelector("[data-l=sort]").onchange = (ev) => { p.sort = ev.target.value; p.page = 1; save(); redraw(); };
+  box.querySelector("[data-l=size]").onchange = (ev) => { p.size = Number(ev.target.value); p.page = 1; save(); redraw(); };
+}
+
+function listPager(key, v, box, redraw, noun) {
+  box.innerHTML = v.all ? `<span class="small muted">${v.total ? `${(v.page - 1) * v.size + 1}–${(v.page - 1) * v.size + v.items.length} of ${v.total}` : "0"} ${noun}${v.total !== v.all ? ` (matching, of ${v.all})` : ""}</span>
+    ${v.pages > 1 ? `<div class="pager-nav">
+      <button type="button" class="small" data-lp="${v.page - 1}" ${v.page <= 1 ? "disabled" : ""}>‹ Previous</button>
+      <span class="small">Page ${v.page} of ${v.pages}</span>
+      <button type="button" class="small" data-lp="${v.page + 1}" ${v.page >= v.pages ? "disabled" : ""}>Next ›</button></div>` : ""}` : "";
+  box.querySelectorAll("[data-lp]").forEach((b) => (b.onclick = () => {
+    listPrefs(key).page = Number(b.dataset.lp); redraw();
+    box.closest("section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
+}
+
 async function renderFilaments() {
   await loadFilaments();
-  const q = $("#fil-search").value.toLowerCase();
-  const items = state.filaments.filter((f) =>
-    !q || [f.brand, f.name, f.material, f.colour_name, f.store].join(" ").toLowerCase().includes(q));
+  listBar("filaments", $("#fil-controls"), "Search brand, name, colour, material…", drawFilaments);
+  drawFilaments();
+}
+
+function drawFilaments() {
   const el = $("#filament-list");
+  const fname = (f) => [f.brand, f.name].filter(Boolean).join(" ");
+  const v = listView("filaments", state.filaments, { name: fname, created: (f) => f.created || f.id,
+    text: (f) => [f.brand, f.name, f.material, f.colour_name, f.store].join(" ") });
+  listPager("filaments", v, $("#fil-pager"), drawFilaments, "filaments");
   if (!state.filaments.length) {
     el.innerHTML = `<div class="empty" style="grid-column:1/-1">No filaments yet. Add the first spool you bought.</div>`;
     return;
   }
+  if (!v.total) { el.innerHTML = `<div class="empty" style="grid-column:1/-1">Nothing matches that search.</div>`; return; }
+  const items = v.items;
   el.innerHTML = items.map((f) => {
     const spec = f.spec || {};
     const temp = spec.nozzle_min || spec.nozzle_max ? `${spec.nozzle_min ?? "?"}–${spec.nozzle_max ?? "?"} °C` : "";
@@ -516,7 +580,6 @@ async function renderFilaments() {
   }).join("") || `<p class="muted">Nothing matches.</p>`;
 }
 
-$("#fil-search").oninput = () => renderFilaments();
 $("#add-filament").onclick = () => filamentForm();
 $("#filament-list").onclick = guard(async (ev) => {
   const b = ev.target.closest("button[data-act]");
@@ -912,17 +975,26 @@ async function loadProfiles() {
     $("#bundle-btn").textContent = `Download ${g.name || "Orbit"} bundle for Orca`;
   }).catch(() => {});
   state.profiles = await api("/api/profiles");
+  listBar("profiles", $("#profile-controls"), "Search profiles…", drawProfileList);
+  drawProfileList();
+  if (state.current && state.profiles.some((p) => p.id === state.current)) renderProfile(state.current);
+}
+
+function drawProfileList() {
   const el = $("#profile-list");
+  const v = listView("profiles", state.profiles, { name: (p) => p.name, created: (p) => p.created || p.id,
+    text: (p) => [p.name, p.material, p.printer_name, p.brand, p.filament_name].join(" ") });
+  listPager("profiles", v, $("#profile-pager"), drawProfileList, "profiles");
   if (!state.profiles.length) {
     el.innerHTML = `<div class="empty">No profiles yet.</div>`;
     return;
   }
-  el.innerHTML = state.profiles.map((p) => `
+  if (!v.total) { el.innerHTML = `<div class="empty">Nothing matches that search.</div>`; return; }
+  el.innerHTML = v.items.map((p) => `
     <div class="item ${p.id === state.current ? "active" : ""}" data-id="${p.id}">
       <div class="name"><span class="swatch" style="background:${esc(p.colour_hex || "#ccc")}"></span>${esc(p.name)}</div>
       <div class="small muted">${p.trial_of ? `<span class="tag trial">trial</span> ` : ""}${esc(p.material || "")} · ${esc(p.printer_name || "no printer")} · ${p.confidence}% confident</div>
     </div>`).join("");
-  if (state.current && state.profiles.some((p) => p.id === state.current)) renderProfile(state.current);
 }
 $("#profile-list").onclick = (ev) => {
   const it = ev.target.closest(".item");
@@ -1345,6 +1417,7 @@ const renderProfile = guard(async (id) => {
           <span class="chip" title="Its name in OrcaSlicer">Orca: ${esc(p.orca_name)}</span>
           <span id="pf-orca-status" class="chip orca-status"></span>
           ${p.loaded_in?.length ? `<span class="chip live">Loaded in ${p.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}</span>` : ""}
+          ${p.linked?.length ? `<button type="button" class="chip linked" id="pf-linked" title="Calibrations are shared with: ${esc(p.linked.map((l) => l.name).join(", "))}">🔗 Linked with ${p.linked.length}</button>` : ""}
         </div>
       </div>
     </div>
@@ -1361,6 +1434,7 @@ const renderProfile = guard(async (id) => {
         <a class="btn" href="/api/profiles/${p.id}/export">Export .json</a>
         <button type="button" id="pf-preview">Show JSON</button>
         <button type="button" id="pf-rebuild" title="Recalculate from material, specs and printer. Your edits and calibrations are kept.">Rebuild from specs</button>
+        <button type="button" id="pf-link" title="Filaments that print alike share calibration results">Link with similar profiles</button>
         <button type="button" id="pf-dup">Duplicate</button>
         <button type="button" id="pf-uninstall" hidden>Remove from Orca</button>
         <button type="button" class="danger" id="pf-del">Delete</button>
@@ -1449,6 +1523,8 @@ const renderProfile = guard(async (id) => {
     toast("Rebuilt");
     loadProfiles();
   });
+  $("#pf-link").onclick = guard(() => linkDialog(p));
+  if ($("#pf-linked")) $("#pf-linked").onclick = guard(() => linkDialog(p));
   $("#pf-dup").onclick = guard(async () => {
     const d = await api(`/api/profiles/${p.id}/duplicate`, { method: "POST" });
     state.current = d.id;
@@ -1866,7 +1942,10 @@ async function drawLive(p) {
   const busy = live.action?.state === "running";
   const printing = live.state === "printing" || live.state === "paused";
   const flip = cam ? [cam.flip_h ? "scaleX(-1)" : "", cam.flip_v ? "scaleY(-1)" : "", cam.rotation ? `rotate(${cam.rotation}deg)` : ""].join(" ").trim() : "";
-  const camHtml = !cam ? `<div class="cam none"><span class="small muted">No camera found on the printer.</span></div>`
+  const camHtml = !cam && live.still ? `<div class="cam" data-cam><img alt="Camera" data-still>
+        <span class="cam-name">Camera picture</span><span class="cam-age" hidden></span>
+        <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`
+    : !cam ? `<div class="cam none"><span class="small muted">No camera found on the printer.</span></div>`
     : cam.service === "iframe" ? `<div class="cam" data-cam><iframe src="${esc(cam.stream)}" title="${esc(cam.name)}" loading="lazy"></iframe>
         <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`
     : `<div class="cam" data-cam><img alt="${esc(cam.name)}" ${flip ? `style="transform:${flip}"` : ""}
@@ -1888,12 +1967,35 @@ async function drawLive(p) {
       <button type="button" data-ctl="level" ${printing || busy || !live.level_steps.length ? "disabled" : ""}
         title="${!live.level_steps.length ? "No bed levelling in this printer's Klipper setup" : printing ? "Not while printing" : live.level_steps.join(" → ")}">▦ Level bed</button>
     </div>`;
-  const img = box.querySelector(".cam img");
+  const img = box.querySelector(".cam img:not([data-still])");
   if (img && cam && !cam.service.startsWith("mjpeg") && cam.snapshot) {  // no live stream: a fresh snapshot every second
     state.camTimers[p.id] = setInterval(() => {
       if (!document.body.contains(img)) return clearInterval(state.camTimers[p.id]);
       if (!document.hidden) img.src = `${cam.snapshot}${cam.snapshot.includes("?") ? "&" : "?"}t=${Date.now()}`;
     }, 1000);
+  }
+  const still = box.querySelector("img[data-still]");
+  if (still) {  // a still picture the printer keeps updating while its camera is on: fetch a fresh one every 2 s
+    const ageEl = box.querySelector(".cam-age");
+    const load = async () => {
+      if (!document.body.contains(still)) return clearInterval(state.camTimers[p.id]);
+      if (document.hidden) return;
+      try {
+        const r = await fetch(`/api/printers/${p.id}/camera.jpg?t=${Date.now()}`);
+        if (!r.ok) throw new Error();
+        const age = Number(r.headers.get("X-Picture-Age"));
+        const wake = r.headers.get("X-Camera-Wake") || "";
+        const url = URL.createObjectURL(await r.blob());
+        const old = still.src; still.src = url; if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        const stale = Number.isFinite(age) && age > 30;
+        ageEl.hidden = !stale;
+        if (stale) ageEl.textContent = wake === "waking" || wake === "ok" ? "Waking the camera… a live picture follows in a few seconds."
+          : `Picture from ${age < 3600 ? `${Math.round(age / 60) || 1} min` : `${Math.round(age / 3600)} h`} ago: the camera is asleep`
+            + (wake.startsWith("failed") ? ` and didn't wake (${wake.slice(8)}). Wake it in the Snapmaker app or Orca's Device tab (▶).` : ".");
+      } catch { ageEl.hidden = false; ageEl.textContent = "The camera picture didn't load."; }
+    };
+    load();
+    state.camTimers[p.id] = setInterval(load, 2000);
   }
   if (img) img.onerror = () => { img.replaceWith(Object.assign(document.createElement("span"), { className: "small muted", textContent: "The camera didn't load (is the printer on?)" })); };
   box.querySelector("[data-cam-full]")?.addEventListener("click", () => {
@@ -2517,20 +2619,9 @@ async function openSpoolByTag(uid) {
   toast(`${sp.label}: ${spoolLeft(sp)}`);
 }
 
-async function renderSpools() {
-  const all = $("#spool-all").checked;
-  if (!state.useSize) { try { state.useSize = Number(localStorage.getItem("orbit-prints-per-page")) || 10; } catch { state.useSize = 10; } }
-  const [list, usePage, hook, restock] = await Promise.all([api(`/api/spools?include_done=${all}`),
-    api(`/api/usage/page?size=${state.useSize}&page=${state.usePage || 1}`), api("/api/usage/hook"), api("/api/restock")]);
-  const use = usePage.items;
-  state.usePage = usePage.page;
-  state.spools = list;
-  const groups = {};
-  list.forEach((sp) => (groups[sp.name] ||= []).push(sp));
-  $("#spools-body").innerHTML = `
-    <div class="cards">${Object.entries(groups).map(([name, sps]) => sps.map((sp) => `
-      <div class="card spool ${sp.status !== "active" ? "done" : ""}" data-spool-card="${sp.id}">
-        <div class="title"><span class="swatch" style="background:${esc(sp.colour || "#ccc")}"></span> ${esc(name)} <span class="muted">#${sp.number}</span>
+function spoolCard(sp) {
+  return `<div class="card spool ${sp.status !== "active" ? "done" : ""}" data-spool-card="${sp.id}">
+        <div class="title"><span class="swatch" style="background:${esc(sp.colour || "#ccc")}"></span> ${esc(sp.name)} <span class="muted">#${sp.number}</span>
           ${sp.status !== "active" ? `<span class="tag">${esc(sp.status)}</span>` : ""}</div>
         <div class="small muted">${esc(sp.material || "")}${sp.loaded_in.length ? ` · in ${sp.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}` : ""}</div>
         <div style="margin:8px 0">${spoolBar(sp)}</div>
@@ -2544,7 +2635,44 @@ async function renderSpools() {
           ${sp.status === "active" ? `<button type="button" data-spool="empty" data-id="${sp.id}">Used up</button>`
             : `<button type="button" data-spool="active" data-id="${sp.id}">Back in use</button>`}
           <button type="button" class="danger" data-spool="del" data-id="${sp.id}">Delete</button>
-        </div></div>`).join("")).join("") || `<div class="empty">No spools yet. Add one with <b>+ Add spool</b>, or pick a spool when you scan a swatch.</div>`}</div>
+        </div></div>`;
+}
+
+function drawSpoolCards() {
+  const box = $("#spool-cards");
+  if (!box) return;
+  const v = listView("spools", state.spools || [], { name: (sp) => `${sp.name} ${String(sp.number).padStart(4, "0")}`,
+    created: (sp) => sp.created || sp.id, text: (sp) => [sp.name, sp.label, sp.material, sp.colour_name, sp.notes, sp.uid].join(" ") });
+  listPager("spools", v, $("#spool-pager"), drawSpoolCards, "spools");
+  box.innerHTML = v.items.map(spoolCard).join("") || (state.spools?.length
+    ? `<div class="empty">Nothing matches that search.</div>`
+    : `<div class="empty">No spools yet. Add one with <b>+ Add spool</b>, or pick a spool when you scan a swatch.</div>`);
+  $$("[data-spool]").forEach((b) => (b.onclick = guard(async () => {
+    const sp = state.spools.find((x) => x.id == b.dataset.id), act = b.dataset.spool;
+    if (act === "weigh") return weighDialog(sp);
+    if (act === "tag") return tagDialog(sp);
+    if (act === "edit") return spoolForm(sp);
+    if (act === "dry") return dryDialog(sp);
+    if (act === "del") { if (!confirm(`Delete ${sp.label}? Its print history stays.`)) return; await api(`/api/spools/${sp.id}`, { method: "DELETE" }); }
+    if (act === "empty" || act === "active") await api(`/api/spools/${sp.id}`, { method: "PUT", json: { status: act } });
+    renderSpools();
+  })));
+}
+
+async function renderSpools() {
+  const all = $("#spool-all").checked;
+  if (!state.useSize) { try { state.useSize = Number(localStorage.getItem("orbit-prints-per-page")) || 10; } catch { state.useSize = 10; } }
+  const [list, usePage, hook, restock] = await Promise.all([api(`/api/spools?include_done=${all}`),
+    api(`/api/usage/page?size=${state.useSize}&page=${state.usePage || 1}`), api("/api/usage/hook"), api("/api/restock")]);
+  const use = usePage.items;
+  state.usePage = usePage.page;
+  state.spools = list;
+  const groups = {};
+  list.forEach((sp) => (groups[sp.name] ||= []).push(sp));
+  $("#spools-body").innerHTML = `
+    <div class="list-controls" id="spool-controls"></div>
+    <div class="cards" id="spool-cards"></div>
+    <div class="pager list-pager" id="spool-pager"></div>
 
     ${restock.length ? `<h2>Running low</h2><div class="card"><table class="settings">${restock.map((r) => `<tr>
         <td><span class="swatch" style="background:${esc(r.colour || "#ccc")}"></span> <b>${esc(r.name)}</b>
@@ -2612,16 +2740,8 @@ async function renderSpools() {
         Slicing alone counts nothing; only export or send does. If a print fails, mark it above so the spool gets the rest back.</p>
     </div>`;
 
-  $$("[data-spool]").forEach((b) => (b.onclick = guard(async () => {
-    const sp = list.find((x) => x.id == b.dataset.id), act = b.dataset.spool;
-    if (act === "weigh") return weighDialog(sp);
-    if (act === "tag") return tagDialog(sp);
-    if (act === "edit") return spoolForm(sp);
-    if (act === "dry") return dryDialog(sp);
-    if (act === "del") { if (!confirm(`Delete ${sp.label}? Its print history stays.`)) return; await api(`/api/spools/${sp.id}`, { method: "DELETE" }); }
-    if (act === "empty" || act === "active") await api(`/api/spools/${sp.id}`, { method: "PUT", json: { status: act } });
-    renderSpools();
-  })));
+  listBar("spools", $("#spool-controls"), "Search spools: name, material, colour, notes…", drawSpoolCards);
+  drawSpoolCards();
   $$("[data-use]").forEach((b) => (b.onclick = guard(async () => {
     const body = { status: b.dataset.use };
     if (body.status === "failed") {
@@ -3370,3 +3490,32 @@ async function usernameDialog(first, after) {
     else askPrinter();
   } catch (e) { toast("Couldn't reach the app server: " + e.message, true); }
 })();
+
+
+/* Linked profiles: filaments that print alike (say, four wood PLAs) share calibration results.
+   Calibrate any one of them and the others get the same temperature, flow, pressure advance and so on. */
+async function linkDialog(p) {
+  const all = (await api("/api/profiles")).filter((x) => x.id !== p.id);
+  const linked = new Set((p.linked || []).map((l) => l.id));
+  const same = (x) => x.material === p.material && x.printer_id === p.printer_id;
+  all.sort((a, b) => (linked.has(b.id) - linked.has(a.id)) || (same(b) - same(a)) || a.name.localeCompare(b.name));
+  const calibrated = Object.values(p.sources || {}).filter((v) => v === "calibrated" || v === "tested").length;
+  openDialog(`<h2>Link ${esc(p.name.split(" @")[0])} with similar profiles</h2>
+    <p class="lead">For filaments that print alike, like four woods from the same maker. Calibrate any one of them and Orbit copies the
+      result (temperature, flow, pressure advance, retraction, max flow…) to the others. Each keeps its own name, colour and spools.</p>
+    ${all.length ? `<div class="picks link-picks">${all.map((x) => `<label class="pick">
+        <input type="checkbox" name="m" value="${x.id}" ${linked.has(x.id) ? "checked" : ""}>
+        <span><b>${esc(x.name)}</b><span class="small muted" style="display:block">${esc(x.material || "")}${same(x) ? " · same material and printer" : ""}${linked.has(x.id) ? " · linked now" : ""}</span></span></label>`).join("")}</div>`
+      : `<p class="muted">No other profiles yet.</p>`}
+    ${calibrated ? `<label class="opt"><input type="checkbox" name="copy"> Also copy this profile's ${calibrated} calibrated value${calibrated === 1 ? "" : "s"} to them now</label>` : ""}
+    <p class="small muted">Linking only shares calibrations from now on (and now, if ticked). Untick everything to unlink.
+      Install them into Orca again afterwards so Orca gets the new values.</p>
+    <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const members = fd.getAll("m").map(Number);
+    const r = await api(`/api/profiles/${p.id}/links`, { method: "PUT", json: { members, copy_now: fd.get("copy") === "on" } });
+    const copied = Object.values(r.copied || {}).reduce((a, c) => a + c.length, 0);
+    toast(members.length ? `Linked with ${members.length}${copied ? `; copied ${copied} value${copied === 1 ? "" : "s"}` : ""}` : "Unlinked");
+    state.current = p.id; loadProfiles();
+  });
+}

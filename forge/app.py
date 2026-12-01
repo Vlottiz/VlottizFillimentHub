@@ -379,6 +379,29 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         db.save_profile_version(pid, "Created")
         return profile_detail(pid)
 
+    # ------------------------------------------------- linked profiles (filaments that print alike)
+    def link_groups() -> list[list[int]]:
+        """Groups of profiles that share calibration results; deleted profiles drop out."""
+        alive = {r["id"] for r in db.all("SELECT id FROM profiles")}
+        groups = [[i for i in g if i in alive] for g in (db.get_setting("profile_links") or [])]
+        return [g for g in groups if len(g) > 1]
+
+    def linked_to(pid: int) -> list[int]:
+        return next(([i for i in g if i != pid] for g in link_groups() if pid in g), [])
+
+    def copy_calibrated(src: dict, dst_id: int, keys: list[str], reason: str) -> list[str]:
+        """Give another profile these calibrated values (it keeps everything else of its own)."""
+        dst = get_profile(dst_id)
+        settings, sources = dict(dst["settings"]), dict(dst["sources"])
+        changed = [k for k in keys if k in src["settings"] and settings.get(k) != src["settings"][k]]
+        for k in keys:
+            if k in src["settings"]:
+                settings[k] = src["settings"][k]
+                sources[k] = "calibrated"
+        if changed:
+            db.set_profile_settings(dst_id, settings, sources, reason)
+        return changed
+
     @app.get("/api/profiles/{pid}")
     def profile_detail(pid: int):
         p = get_profile(pid)
@@ -405,9 +428,36 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         p["calibrations"] = db.all(
             "SELECT * FROM calibrations WHERE profile_id = ? ORDER BY id DESC", (pid,))
         p["orca_name"] = preset_for(p)["name"]
+        p["linked"] = [{"id": r["id"], "name": r["name"]} for i in linked_to(pid)
+                       for r in [db.one("SELECT id, name FROM profiles WHERE id = ?", (i,))] if r]
         p["exports"] = db.all(
             "SELECT id, preset_name, target, created FROM exports WHERE profile_id = ? ORDER BY id DESC", (pid,))
         return p
+
+    class LinksIn(BaseModel):
+        members: list[int]        # the other profiles to link with this one ([] unlinks it)
+        copy_now: bool = False    # also give them this profile's calibrated values now
+
+    @app.put("/api/profiles/{pid}/links")
+    def set_links(pid: int, body: LinksIn):
+        """Link profiles that print alike: a calibration on any of them is copied to the rest."""
+        p = get_profile(pid)
+        members = [m for m in dict.fromkeys(body.members) if m != pid]
+        for m in members:
+            get_profile(m)  # 404 if missing
+        wanted = {pid, *members}
+        # the new group takes its members out of any other group; this profile leaves its old one
+        groups = [[i for i in g if i not in wanted] for g in link_groups()]
+        groups = [g for g in groups if len(g) > 1]
+        if members:
+            groups.append([pid, *members])
+        db.set_setting("profile_links", groups)
+        copied = {}
+        if body.copy_now and members:
+            keys = [k for k, v in p["sources"].items() if v in ("calibrated", "tested")]
+            for m in members:
+                copied[m] = copy_calibrated(p, m, keys, f"Calibrated values from linked {p['name']}")
+        return {**profile_detail(pid), "copied": copied}
 
     @app.put("/api/profiles/{pid}")
     def edit_profile(pid: int, body: ProfileEdit):
@@ -978,6 +1028,17 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     sources[k] = "calibrated"
             db.set_profile_settings(pid, settings, sources,
                                     f"Calibration: {calibration.TESTS[test]['title']}")
+            # linked profiles (e.g. four woods that print alike) get the same calibrated values
+            keys = [res["setting"]] + [k for k in res["extra"] if not k.startswith("_")]
+            fresh = get_profile(pid)
+            for other in linked_to(pid):
+                changed = copy_calibrated(fresh, other, keys,
+                                          f"Calibration from linked {p['name']}: {calibration.TESTS[test]['title']}")
+                if changed:
+                    db.insert("calibrations", {
+                        "profile_id": other, "test": test, "inputs": inp, "setting": res["setting"],
+                        "old_value": None, "new_value": None if res["new"] is None else str(res["new"]),
+                        "applied": 1, "notes": f"From the linked profile {p['name']}", "photos": []})
             if test == "max_flow" and p.get("printer_id"):
                 pr = db.one("SELECT * FROM printers WHERE id = ?", (p["printer_id"],))
                 measured = res["extra"].get("_measured")
@@ -2517,8 +2578,67 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         except (OSError, ValueError) as e:
             raise HTTPException(502, f"The printer didn't answer: {e}") from e
         live.pop("objects")
-        return {**live, "base": base, "webcams": moonraker.webcams(base, **_mk(app.state.printer_get)),
+        cams = moonraker.webcams(base, **_mk(app.state.printer_get))
+        still = None
+        if not cams:  # not listed in Moonraker (the U1's stock camera): look for a camera picture instead
+            still = camera_still_url(pid, base)
+        return {**live, "base": base, "webcams": cams, "still": bool(still),
                 "action": app.state.printer_actions.get(pid)}
+
+    still_cache: dict = {}
+
+    def camera_still_url(pid: int, base: str) -> str | None:
+        hit = still_cache.get(pid)
+        if hit and hit["base"] == base and time.time() - hit["at"] < 300:
+            return hit["url"]
+        url = moonraker.find_still(base, **_mk(app.state.printer_get))
+        still_cache[pid] = {"base": base, "url": url, "at": time.time()}
+        return url
+
+    app.state.camera_wake = None  # tests replace how Orbit wakes the camera
+    cam_wake: dict = {}           # printer id → {"at": last wake sent, "ok": bool, "error": str | None}
+
+    def keep_camera_awake(pid: int, base: str) -> dict:
+        """While someone's looking, ask the stock camera to keep renewing its picture: now, then every 50 s
+        (it renews for about a minute after each ask). Nobody looking: no asks, and it goes back to sleep."""
+        st = cam_wake.setdefault(pid, {"at": 0.0, "ok": None, "error": None, "busy": False})
+        if st["busy"] or time.time() - st["at"] < 50:
+            return st
+        st.update(at=time.time(), busy=True)
+
+        def work():
+            try:
+                (app.state.camera_wake or moonraker.wake_camera)(base)
+                st.update(ok=True, error=None)
+            except Exception as e:  # noqa: BLE001 - not a U1, or an older firmware: say so, try again later
+                st.update(ok=False, error=str(e))
+            finally:
+                st["busy"] = False
+
+        import threading
+        threading.Thread(target=work, name="camera-wake", daemon=True).start()
+        return st
+
+    @app.get("/api/printers/{pid}/camera.jpg")
+    def camera_still(pid: int):
+        """The printer's latest camera picture, for printers whose camera Moonraker doesn't list."""
+        _pr, base = printer_base(pid)
+        url = camera_still_url(pid, base)
+        if not url:
+            raise HTTPException(404, "No camera picture on this printer")
+        wake = keep_camera_awake(pid, base) if url.endswith("/camera/monitor.jpg") else None
+        try:
+            data, age = moonraker.read_still(url, **_mk(app.state.printer_get))
+        except (OSError, ValueError) as e:
+            still_cache.pop(pid, None)
+            raise HTTPException(502, f"The camera picture didn't load: {e}") from e
+        headers = {"Cache-Control": "no-store"}
+        if age is not None:
+            headers["X-Picture-Age"] = str(int(age))
+        if wake:
+            headers["X-Camera-Wake"] = "waking" if wake["busy"] or time.time() - wake["at"] < 12 and wake["ok"] is not False \
+                else "ok" if wake["ok"] else f"failed: {wake['error'] or ''}"[:200].encode("ascii", "replace").decode()
+        return Response(data, media_type="image/jpeg", headers=headers)
 
     class ControlIn(BaseModel):
         action: str               # light | home | level
