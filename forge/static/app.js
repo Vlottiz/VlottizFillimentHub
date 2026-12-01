@@ -1345,6 +1345,7 @@ const renderProfile = guard(async (id) => {
           <span class="chip" title="Its name in OrcaSlicer">Orca: ${esc(p.orca_name)}</span>
           <span id="pf-orca-status" class="chip orca-status"></span>
           ${p.loaded_in?.length ? `<span class="chip live">Loaded in ${p.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}</span>` : ""}
+          ${p.linked?.length ? `<button type="button" class="chip linked" id="pf-linked" title="Calibrations are shared with: ${esc(p.linked.map((l) => l.name).join(", "))}">🔗 Linked with ${p.linked.length}</button>` : ""}
         </div>
       </div>
     </div>
@@ -1361,6 +1362,7 @@ const renderProfile = guard(async (id) => {
         <a class="btn" href="/api/profiles/${p.id}/export">Export .json</a>
         <button type="button" id="pf-preview">Show JSON</button>
         <button type="button" id="pf-rebuild" title="Recalculate from material, specs and printer. Your edits and calibrations are kept.">Rebuild from specs</button>
+        <button type="button" id="pf-link" title="Filaments that print alike share calibration results">Link with similar profiles</button>
         <button type="button" id="pf-dup">Duplicate</button>
         <button type="button" id="pf-uninstall" hidden>Remove from Orca</button>
         <button type="button" class="danger" id="pf-del">Delete</button>
@@ -1449,6 +1451,8 @@ const renderProfile = guard(async (id) => {
     toast("Rebuilt");
     loadProfiles();
   });
+  $("#pf-link").onclick = guard(() => linkDialog(p));
+  if ($("#pf-linked")) $("#pf-linked").onclick = guard(() => linkDialog(p));
   $("#pf-dup").onclick = guard(async () => {
     const d = await api(`/api/profiles/${p.id}/duplicate`, { method: "POST" });
     state.current = d.id;
@@ -3396,3 +3400,32 @@ async function usernameDialog(first, after) {
     else askPrinter();
   } catch (e) { toast("Couldn't reach the app server: " + e.message, true); }
 })();
+
+
+/* Linked profiles: filaments that print alike (say, four wood PLAs) share calibration results.
+   Calibrate any one of them and the others get the same temperature, flow, pressure advance and so on. */
+async function linkDialog(p) {
+  const all = (await api("/api/profiles")).filter((x) => x.id !== p.id);
+  const linked = new Set((p.linked || []).map((l) => l.id));
+  const same = (x) => x.material === p.material && x.printer_id === p.printer_id;
+  all.sort((a, b) => (linked.has(b.id) - linked.has(a.id)) || (same(b) - same(a)) || a.name.localeCompare(b.name));
+  const calibrated = Object.values(p.sources || {}).filter((v) => v === "calibrated" || v === "tested").length;
+  openDialog(`<h2>Link ${esc(p.name.split(" @")[0])} with similar profiles</h2>
+    <p class="lead">For filaments that print alike, like four woods from the same maker. Calibrate any one of them and Orbit copies the
+      result (temperature, flow, pressure advance, retraction, max flow…) to the others. Each keeps its own name, colour and spools.</p>
+    ${all.length ? `<div class="picks link-picks">${all.map((x) => `<label class="pick">
+        <input type="checkbox" name="m" value="${x.id}" ${linked.has(x.id) ? "checked" : ""}>
+        <span><b>${esc(x.name)}</b><span class="small muted" style="display:block">${esc(x.material || "")}${same(x) ? " · same material and printer" : ""}${linked.has(x.id) ? " · linked now" : ""}</span></span></label>`).join("")}</div>`
+      : `<p class="muted">No other profiles yet.</p>`}
+    ${calibrated ? `<label class="opt"><input type="checkbox" name="copy"> Also copy this profile's ${calibrated} calibrated value${calibrated === 1 ? "" : "s"} to them now</label>` : ""}
+    <p class="small muted">Linking only shares calibrations from now on (and now, if ticked). Untick everything to unlink.
+      Install them into Orca again afterwards so Orca gets the new values.</p>
+    <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const members = fd.getAll("m").map(Number);
+    const r = await api(`/api/profiles/${p.id}/links`, { method: "PUT", json: { members, copy_now: fd.get("copy") === "on" } });
+    const copied = Object.values(r.copied || {}).reduce((a, c) => a + c.length, 0);
+    toast(members.length ? `Linked with ${members.length}${copied ? `; copied ${copied} value${copied === 1 ? "" : "s"}` : ""}` : "Unlinked");
+    state.current = p.id; loadProfiles();
+  });
+}

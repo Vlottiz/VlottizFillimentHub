@@ -620,3 +620,7 @@ body.has-photo main::before { content: ""; position: absolute; z-index: -1; inse
 body.has-photo { min-height: 100vh; }
 body.has-photo main { min-height: calc(100vh - 90px); }
 @media (max-width: 1240px) { body.has-photo main::before { border-radius: 0; box-shadow: none; } }
+/* linked profiles */
+.chip.linked { cursor: pointer; font: inherit; font-size: 12px; padding: 3px 10px; border-color: rgba(185, 168, 255, .4); color: var(--lavender); background: rgba(185, 168, 255, .1); }
+.chip.linked:hover { background: rgba(185, 168, 255, .2); }
+.link-picks { max-height: 46vh; overflow: auto; }
