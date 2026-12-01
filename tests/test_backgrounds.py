@@ -105,7 +105,7 @@ def client(tmp_path, monkeypatch):
 
 def test_background_choices(client):
     r = client.get("/api/backgrounds").json()
-    assert r["mode"] == "daily" and r["items"] == [] and r["current"] is None  # nothing fetched yet: stars
+    assert r["mode"] == "random" and r["items"] == [] and r["current"] is None  # nothing fetched yet: stars
     r = client.post("/api/backgrounds/refresh").json()
     assert len(r["items"]) == 3 and r["current"]["id"] in {"jwst-thing", "hubble-crab", "hubble-ngc1300"}
 
@@ -131,3 +131,43 @@ def test_random_every_launch_and_shuffle(client):
     assert r["current"]["id"] != first and r["mode"] == "random"  # always a different one
     client.app.state.bg_launch_pick = None  # what a restart does
     assert client.get("/api/backgrounds").json()["current"]["id"] in {"jwst-thing", "hubble-crab", "hubble-ngc1300"}
+
+
+def test_timed_random_uses_real_time_and_favourites(client, monkeypatch):
+    from forge import app as app_mod
+    client.post("/api/backgrounds/refresh")
+    clock = [1_000_000.0]
+    monkeypatch.setattr(app_mod.time, "time", lambda: clock[0])
+    r = client.put("/api/settings/background", json={"mode": "random", "every": 600}).json()
+    first = r["current"]["id"]
+    assert r["every"] == 600 and r["next_change_at"] == clock[0] + 600
+    clock[0] += 599
+    assert client.get("/api/backgrounds").json()["current"]["id"] == first  # not yet
+    clock[0] += 2
+    assert client.get("/api/backgrounds").json()["current"]["id"] != first  # 10 minutes of real time later
+    # the clock keeps running while Orbit is closed: a restart doesn't reset it
+    pick = client.get("/api/backgrounds").json()["current"]["id"]
+    client.app.state.bg_launch_pick = None
+    assert client.get("/api/backgrounds").json()["current"]["id"] == pick
+    assert client.put("/api/settings/background", json={"mode": "random", "every": 42}).status_code == 400
+
+    # favourites: only those, on the same timer
+    r = client.put("/api/settings/background", json={"mode": "favourites", "every": 300}).json()
+    assert r["note"] and r["current"]  # none yet: all of them, with a hint
+    client.post("/api/backgrounds/favourites/hubble-crab")
+    r = client.post("/api/backgrounds/favourites/jwst-thing").json()
+    assert set(r["favourites"]) == {"hubble-crab", "jwst-thing"} and r["note"] is None
+    assert [x["id"] for x in r["items"] if x["favourite"]] == ["jwst-thing", "hubble-crab"]
+    seen = set()
+    for _ in range(12):
+        clock[0] += 301
+        seen.add(client.get("/api/backgrounds").json()["current"]["id"])
+    assert seen == {"hubble-crab", "jwst-thing"}
+    r = client.post("/api/backgrounds/favourites/jwst-thing").json()  # tap again: off
+    assert r["favourites"] == ["hubble-crab"] and r["current"]["id"] == "hubble-crab"
+
+
+def test_old_daily_setting_becomes_random_every_24_hours(client):
+    client.app.state.db.set_setting("background", {"mode": "daily", "id": None})
+    r = client.get("/api/backgrounds").json()
+    assert r["mode"] == "random" and r["every"] == 86400

@@ -90,7 +90,7 @@ $$("[data-stab]").forEach((b) => (b.onclick = () => { state.settingsTab = b.data
 /* ---------- NASA backgrounds: Hubble galaxy pictures behind everything ---------- */
 function applyBackground(bg) {
   const photo = $("#sky-photo"), tag = $("#nasa-tag"), bar = $("#nasa-bar"), cur = bg?.current;
-  $("#bg-shuffle").hidden = bg?.mode !== "random";
+  $("#bg-shuffle").hidden = !["random", "favourites"].includes(bg?.mode);
   if (!cur) { photo.classList.remove("on"); bar.hidden = true; document.body.classList.remove("has-photo"); viewPicture(false); return; }
   const url = `/api/backgrounds/image/${encodeURIComponent(cur.id)}`;
   if (photo.dataset.id === cur.id) return;
@@ -374,39 +374,66 @@ async function renderAppCard(box) {
 }
 
 /* Settings → Background: newest Hubble pictures, one of your choice, or plain stars. */
+const BG_EVERY = { 0: "Each time Orbit starts", 300: "Every 5 minutes", 600: "Every 10 minutes", 1800: "Every 30 minutes",
+  3600: "Every hour", 18000: "Every 5 hours", 86400: "Every 24 hours" };
+
 async function renderLook() {
   const bg = await api("/api/backgrounds");
   const box = $("#look-body");
-  const mode = bg.mode;
+  const mode = bg.mode, random = mode === "random" || mode === "favourites";
+  const favOnly = !!state.bgFavOnly;
+  const shown = favOnly ? bg.items.filter((x) => x.favourite) : bg.items;
   box.innerHTML = `<div class="card">
       <div class="title">Background</div>
       <p class="muted">Galaxies, nebulae and star clusters from the Hubble and Webb space telescopes, from NASA's public image library.
         Orbit checks for new ones once a day, and keeps the ones it has shown so they work offline.</p>
       <div class="choice-row">
-        ${[["random", "Random every launch", "A different picture each time Orbit starts"],
-           ["daily", "New picture every day", "The same one all day, a new one tomorrow"],
-           ["pick", "My favourite", "Pick one below and keep it"],
+        ${[["random", "Random", "Any of the pictures below"],
+           ["favourites", "Random favourites", `Only the ones you've hearted (${bg.favourites.length})`],
+           ["pick", "One picture", "Click one below and keep it"],
            ["stars", "Plain stars", "No photo, just the starfield"]].map(([k, t, d]) => `
           <label class="choice"><input type="radio" name="bg-mode" value="${k}" ${mode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
       </div>
+      ${random ? `<div class="bg-timer">
+        <label>Change the picture <select id="bg-every">${bg.every_choices.map((s) =>
+          `<option value="${s}" ${bg.every === s ? "selected" : ""}>${BG_EVERY[s] || `Every ${s} s`}</option>`).join("")}</select></label>
+        <button type="button" id="bg-shuffle-now">Shuffle now</button>
+        <span class="small muted">${bg.next_change_at ? `Next one at ${esc(new Date(bg.next_change_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}
+          · real time, so it keeps counting while Orbit is closed` : bg.every === 0 ? "A new one each time you start Orbit" : ""}</span>
+      </div>` : ""}
+      ${bg.note ? `<p class="small warn-text">${esc(bg.note)}</p>` : ""}
       <p class="small muted">${bg.items.length ? `${bg.items.length} picture${bg.items.length === 1 ? "" : "s"} from NASA` : "No pictures yet"}${bg.fetched_at ? `, checked ${fmtDate(bg.fetched_at)}` : ""}.
         ${bg.error ? `<span class="warn-text" style="display:inline">${esc(bg.error)}.</span>` : ""}
         <button type="button" class="link" id="bg-refresh">Check NASA now</button></p>
     </div>
-    ${bg.items.length ? `<div class="gallery">${bg.items.map((x) => `
-      <button type="button" class="shot ${bg.current?.id === x.id ? "on" : ""}" data-bg="${esc(x.id)}" title="${esc(x.title)} · ${esc(x.credit)}">
-        <img loading="lazy" alt="" src="${esc(x.saved ? `/api/backgrounds/image/${encodeURIComponent(x.id)}` : x.thumb || "")}">
-        <span>${esc(x.title)}<small>${esc(x.date)}</small></span>
-      </button>`).join("")}</div>` : `<div class="empty-state"><b>No NASA pictures yet</b>Orbit needs the internet once to fetch them. Click <i>Check NASA now</i>.</div>`}`;
+    ${bg.items.length ? `<div class="gallery-bar">
+        <div class="seg"><button type="button" data-fav-only="0" class="${favOnly ? "" : "active"}">All (${bg.items.length})</button>
+          <button type="button" data-fav-only="1" class="${favOnly ? "active" : ""}">&#9829; Favourites (${bg.favourites.length})</button></div>
+        <span class="small muted">Click a picture to show it now · tap the heart to add it to your favourites</span>
+      </div>
+      <div class="gallery">${shown.map((x) => `
+      <div class="shot ${bg.current?.id === x.id ? "on" : ""}" title="${esc(x.title)} · ${esc(x.credit)}">
+        <button type="button" class="shot-pick" data-bg="${esc(x.id)}" aria-label="Show ${esc(x.title)}">
+          <img loading="lazy" alt="" src="${esc(x.saved ? `/api/backgrounds/image/${encodeURIComponent(x.id)}` : x.thumb || "")}">
+          <span>${esc(x.title)}<small>${esc(x.date)}</small></span>
+        </button>
+        <button type="button" class="heart ${x.favourite ? "on" : ""}" data-fav="${esc(x.id)}" aria-pressed="${x.favourite}"
+          title="${x.favourite ? "Remove from favourites" : "Add to favourites"}">${x.favourite ? "&#9829;" : "&#9825;"}</button>
+      </div>`).join("") || `<div class="empty-state"><b>No favourites yet</b>Tap the heart on pictures you like.</div>`}</div>`
+      : `<div class="empty-state"><b>No NASA pictures yet</b>Orbit needs the internet once to fetch them. Click <i>Check NASA now</i>.</div>`}`;
+  const save = async (json) => { const res = await api("/api/settings/background", { method: "PUT", json }); applyBackground(res); renderLook(); };
   $$("[name=bg-mode]", box).forEach((r) => (r.onchange = guard(async () => {
     if (r.value === "pick" && !bg.current) return toast("Click a picture below to choose it", true);
-    const res = await api("/api/settings/background", { method: "PUT", json: { mode: r.value, id: r.value === "pick" ? bg.current?.id : null } });
+    await save({ mode: r.value, id: r.value === "pick" ? bg.current?.id : null });
+  })));
+  if ($("#bg-every")) $("#bg-every").onchange = guard(async (e) => save({ mode, every: Number(e.target.value) }));
+  if ($("#bg-shuffle-now")) $("#bg-shuffle-now").onclick = guard(async () => { applyBackground(await api("/api/backgrounds/shuffle", { json: {} })); renderLook(); });
+  $$("[data-bg]", box).forEach((b) => (b.onclick = guard(async () => save({ mode: "pick", id: b.dataset.bg }))));
+  $$("[data-fav]", box).forEach((b) => (b.onclick = guard(async () => {
+    const res = await api(`/api/backgrounds/favourites/${encodeURIComponent(b.dataset.fav)}`, { json: {} });
     applyBackground(res); renderLook();
   })));
-  $$("[data-bg]", box).forEach((b) => (b.onclick = guard(async () => {
-    const res = await api("/api/settings/background", { method: "PUT", json: { mode: "pick", id: b.dataset.bg } });
-    $("#sky-photo").dataset.id = ""; applyBackground(res); renderLook();
-  })));
+  $$("[data-fav-only]", box).forEach((b) => (b.onclick = () => { state.bgFavOnly = b.dataset.favOnly === "1"; renderLook(); }));
   $("#bg-refresh").onclick = guard(async () => {
     const res = await api("/api/backgrounds/refresh", { json: {} });
     toast(res.error ? res.error : `${res.items.length} pictures from NASA`, !!res.error);
@@ -3131,7 +3158,8 @@ async function usernameDialog(first, after) {
     }
     pollAI();
     loadBackground();
-    setInterval(loadBackground, 30 * 60 * 1000);  // a new day's picture without reloading
+    // a timed random background changes on its own: look every minute (only the list; the photo is cached)
+    setInterval(() => { if (!document.hidden && !document.body.classList.contains("viewing")) loadBackground(); }, 60 * 1000);
     setTimeout(checkHealth, 4000);
     setInterval(checkHealth, 5 * 60 * 1000);
     const askPrinter = async () => {

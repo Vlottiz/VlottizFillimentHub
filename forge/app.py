@@ -98,7 +98,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             given = request.query_params.get("t") or request.headers.get("x-ff-token")
             if not phone.allowed(request.url.path, host, given, token):
                 return JSONResponse({"error": "Not allowed from the network"}, status_code=403)
-        return await call_next(request)
+        resp = await call_next(request)
+        if not request.url.path.startswith("/api/") and "cache-control" not in resp.headers:
+            # the page, script and styles: always check for a newer copy, so an update shows straight away
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     if not db.one("SELECT id FROM printers LIMIT 1"):
         db.insert("printers", {"name": SNAPMAKER_U1["name"], "data": SNAPMAKER_U1["data"]})
@@ -2346,7 +2350,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         """Count one job from the printer's history (or link it to what the Orca hook already counted)."""
         jid = str(job.get("job_id"))
         usage = moonraker.job_usage(base, job, **_mk(get))
-        share = moonraker.finished_share(job)
+        share = 1.0 if job.get("status") == "in_progress" else moonraker.finished_share(job)  # printing: all of it, fixed at the end
         total = float(usage.get("total_g") or sum(float(s.get("grams") or 0) for s in usage.get("slots") or []))
         rows = match_hook_rows(pr, job, total)
         how = "hook"
@@ -2392,10 +2396,28 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         mine = state.get(str(pr["id"])) or {}
         since = mine.get("since") or time.time()  # jobs before Orbit watched: listed, counted only if you ask
         counted = set(mine.get("counted") or [])
+        printing = dict(mine.get("printing") or {})  # job id → usage rows, counted when the print started
         for job in reversed(jobs):  # oldest first
             jid = str(job.get("job_id"))
+            status = job.get("status")
+            if jid in printing and status != "in_progress":  # it's over: a cancel or failure gives back what it didn't use
+                share = moonraker.finished_share(job)
+                for uid in printing.pop(jid):
+                    r = db.one("SELECT * FROM usage WHERE id = ?", (uid,))
+                    if not r:
+                        continue
+                    db.update("usage", uid, {"data": {**(r["data"] or {}), "printer_status": status}})
+                    if share < 1 and r["status"] == "counted":
+                        edit_usage(uid, UsageEdit(status="failed" if share > 0 else "not_printed", percent=round(share * 100, 1)))
+                st["counted_now"].append({"job_id": jid, "how": "finished", "share": share})
+                continue
             ended = float(job.get("end_time") or 0)
-            if jid in counted or job.get("status") == "in_progress" or not ended or ended < since:
+            if status == "in_progress":
+                # counted as soon as it starts, so the spools are right while it prints (one that was already
+                # printing when Orbit first looked counts too: it's the print on the bed now)
+                if jid in counted:
+                    continue
+            elif jid in counted or not ended or ended < since:
                 continue
             try:
                 r = count_printer_job(pr, base, job, get)
@@ -2406,8 +2428,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             except (OSError, ValueError):
                 continue
             counted.add(jid)
+            if status == "in_progress" and r.get("rows"):
+                printing[jid] = r["rows"]
             st["counted_now"].append(r)
-        state[str(pr["id"])] = {"since": since, "counted": sorted(counted, key=lambda x: (len(x), x))[-400:]}
+        state[str(pr["id"])] = {"since": since, "counted": sorted(counted, key=lambda x: (len(x), x))[-400:], "printing": printing}
         db.set_setting("printer_jobs", state)
         st.update(ok=True, base=base, since=since, jobs=[job_view(j, counted) for j in jobs[:15]])
         return st
@@ -2753,54 +2777,110 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     # ------------------------------------------------ NASA backgrounds
     app.state.backgrounds = backgrounds.Library(DATA_DIR / "backgrounds")  # tests swap in a fake NASA
 
+    BG_EVERY = (0, 300, 600, 1800, 3600, 18000, 86400)  # 0 = each time Orbit starts; else seconds of real time
+
     def background_choice() -> dict:
-        return {"mode": "daily", "id": None, **(db.get_setting("background") or {})}
+        c = {"mode": "random", "id": None, "every": 0, **(db.get_setting("background") or {})}
+        if c["mode"] == "daily":  # older Orbit: "new picture every day" is now random, every 24 hours
+            c.update(mode="random", every=86400)
+        if c.get("every") not in BG_EVERY:
+            c["every"] = 0
+        return c
+
+    def bg_favourites() -> list[str]:
+        return list(db.get_setting("bg_favourites") or [])
+
+    def bg_pool(mode: str, items: list[dict]) -> list[dict]:
+        if mode == "favourites":
+            favs = set(bg_favourites())
+            return [x for x in items if x["id"] in favs]
+        return items
+
+    def bg_rotation(every: int) -> dict:
+        """The random picture now and when it was picked. Per launch: kept in memory; timed: saved,
+        so the clock keeps running while Orbit is closed (real time, not time spent in the app)."""
+        if every == 0:
+            return {"id": app.state.bg_launch_pick, "at": app.state.bg_launch_at}
+        return db.get_setting("bg_rotation") or {"id": None, "at": 0}
+
+    def set_bg_rotation(every: int, nid: str | None) -> None:
+        now = time.time()
+        app.state.bg_launch_pick, app.state.bg_launch_at = nid, now
+        db.set_setting("bg_rotation", {"id": nid, "at": now})
 
     @app.get("/api/backgrounds")
     def get_backgrounds():
-        """Hubble galaxy pictures from NASA, and which one is the background now."""
+        """Hubble and Webb pictures from NASA, your favourites, and which one is the background now."""
         lib, choice = app.state.backgrounds, background_choice()
         idx = lib.index()
         items = idx.get("items") or []
-        current = None
-        if choice["mode"] == "pick":
-            current = next((x for x in items if x["id"] == choice["id"]), None)
-        if choice["mode"] == "random":  # one picked when Orbit starts, kept until the next start (or Shuffle)
-            current = next((x for x in items if x["id"] == app.state.bg_launch_pick), None)
-            if not current:
-                current = lib.pick_random(items)
-                app.state.bg_launch_pick = current["id"] if current else None
-        if choice["mode"] == "daily" or (choice["mode"] == "pick" and not current):
-            current = lib.pick_for_today(items)
-        if choice["mode"] == "stars":
-            current = None
+        mode, every = choice["mode"], choice["every"]
+        current, next_at, note = None, None, None
+        if mode == "pick":
+            current = next((x for x in items if x["id"] == choice["id"]), None) or lib.pick_for_today(items)
+        elif mode in ("random", "favourites"):
+            pool = bg_pool(mode, items)
+            if mode == "favourites" and not pool:
+                pool, note = items, "No favourites yet: tap the heart on pictures you like. Showing all of them until then."
+            rot = bg_rotation(every)
+            current = next((x for x in pool if x["id"] == rot.get("id")), None)
+            if not current or (every and time.time() - float(rot.get("at") or 0) >= every):
+                current = lib.pick_random(pool, current["id"] if current else None)
+                set_bg_rotation(every, current["id"] if current else None)
+                rot = bg_rotation(every)
+            next_at = float(rot.get("at") or 0) + every if every and current else None
         saved = {x["id"] for x in items if lib.saved(x["id"]).is_file()}
-        return {**choice, "current": current, "fetched_at": idx.get("fetched_at"), "error": idx.get("error"),
-                "items": [{**x, "saved": x["id"] in saved} for x in items]}
+        favs = set(bg_favourites())
+        return {**choice, "current": current, "next_change_at": next_at, "note": note, "every_choices": list(BG_EVERY),
+                "favourites": [x for x in bg_favourites() if x in {i["id"] for i in items}],
+                "fetched_at": idx.get("fetched_at"), "error": idx.get("error"),
+                "items": [{**x, "saved": x["id"] in saved, "favourite": x["id"] in favs} for x in items]}
 
     app.state.bg_launch_pick = None
+    app.state.bg_launch_at = 0.0
 
     class BackgroundIn(BaseModel):
-        mode: str  # daily | random | pick | stars
+        mode: str  # random | favourites | pick | stars
         id: str | None = None
+        every: int | None = None
 
     @app.post("/api/backgrounds/shuffle")
     def shuffle_background():
-        """Another random picture now (and switch to "random every launch")."""
+        """Another random picture now (from your favourites when that's the mode)."""
+        choice = background_choice()
+        if choice["mode"] not in ("random", "favourites"):
+            choice = {**choice, "mode": "random"}
+            db.set_setting("background", {k: choice[k] for k in ("mode", "id", "every")})
         items = app.state.backgrounds.index().get("items") or []
-        nxt = app.state.backgrounds.pick_random(items, app.state.bg_launch_pick)
-        app.state.bg_launch_pick = nxt["id"] if nxt else None
-        if background_choice()["mode"] != "random":
-            db.set_setting("background", {"mode": "random", "id": None})
+        pool = bg_pool(choice["mode"], items) or items
+        cur = bg_rotation(choice["every"]).get("id")
+        nxt = app.state.backgrounds.pick_random(pool, cur)
+        set_bg_rotation(choice["every"], nxt["id"] if nxt else None)
+        return get_backgrounds()
+
+    @app.post("/api/backgrounds/favourites/{nid}")
+    def toggle_favourite(nid: str):
+        """Add a picture to your favourites, or take it off."""
+        if not backgrounds.ID_RE.match(nid):
+            raise HTTPException(400, "Not a NASA picture id")
+        favs = bg_favourites()
+        favs = [x for x in favs if x != nid] if nid in favs else favs + [nid]
+        db.set_setting("bg_favourites", favs)
         return get_backgrounds()
 
     @app.put("/api/settings/background")
     def set_background(body: BackgroundIn):
-        if body.mode not in ("daily", "random", "pick", "stars"):
-            raise HTTPException(400, "mode must be daily, random, pick or stars")
+        if body.mode not in ("random", "favourites", "pick", "stars"):
+            raise HTTPException(400, "mode must be random, favourites, pick or stars")
         if body.mode == "pick" and not body.id:
             raise HTTPException(400, "Pick an image")
-        db.set_setting("background", {"mode": body.mode, "id": body.id if body.mode == "pick" else None})
+        every = background_choice()["every"] if body.every is None else body.every
+        if every not in BG_EVERY:
+            raise HTTPException(400, "every must be 0 (each launch), 300, 600, 1800, 3600, 18000 or 86400 seconds")
+        old = background_choice()
+        db.set_setting("background", {"mode": body.mode, "id": body.id if body.mode == "pick" else None, "every": every})
+        if (old["mode"], old["every"]) != (body.mode, every) and body.mode in ("random", "favourites"):
+            set_bg_rotation(every, None)  # a new mode or interval starts a fresh pick, timed from now
         return get_backgrounds()
 
     @app.post("/api/backgrounds/refresh")

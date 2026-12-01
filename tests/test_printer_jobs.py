@@ -122,3 +122,29 @@ def test_printer_address_from_orca_and_friendly_errors(tmp_path):
         raise AssertionError("should fail")
     assert moonraker.finished_share({"status": "error", "filament_used": 50, "metadata": {"filament_total": 200}}) == 0.25
     assert moonraker.job_name({"filename": "sub/Benchy_PLA.gcode.3mf"}) == "Benchy_PLA"
+
+
+def test_a_print_counts_when_it_starts_and_a_cancel_gives_the_rest_back(client):
+    printer = FakePrinter()
+    sp = _setup(client, printer)
+    client.put("/api/printers/1/host", json={"host": "192.168.1.50"})
+    printer.add("0010", "rose plate.gcode", status="in_progress", used=100)
+    st = client.get("/api/printers/1/jobs").json()
+    assert st["counted_now"][0]["how"] == "printer" and _left(client, sp["id"]) == 487.66  # all of it, right away
+    assert client.get("/api/printers/1/jobs").json()["counted_now"] == []  # not twice while it prints
+    printer.jobs[0].update(status="cancelled", filament_used=5166.7 / 4, end_time=time.time())  # stopped a quarter way
+    st = client.get("/api/printers/1/jobs").json()
+    assert st["counted_now"] == [{"job_id": "0010", "how": "finished", "share": 0.25}]
+    assert _left(client, sp["id"]) == 496.92  # 12.34 g taken, 9.26 g given back
+
+
+def test_a_print_already_on_the_bed_counts_when_orbit_first_looks(client):
+    printer = FakePrinter()
+    sp = _setup(client, printer)
+    printer.add("0020", "already printing.gcode", status="in_progress", used=10, ended=time.time() - 7200)
+    printer.jobs[0]["end_time"] = None
+    st = client.put("/api/printers/1/host", json={"host": "192.168.1.50"}).json()
+    assert len(st["counted_now"]) == 1 and _left(client, sp["id"]) == 487.66
+    printer.jobs[0].update(status="completed", end_time=time.time())
+    client.get("/api/printers/1/jobs")
+    assert _left(client, sp["id"]) == 487.66  # finished: nothing more to change

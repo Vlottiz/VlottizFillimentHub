@@ -29,8 +29,7 @@ jobs:
         shell: pwsh
         run: |
           if ("${{ github.ref }}".StartsWith("refs/tags/v")) { $v = "${{ github.ref_name }}".TrimStart("v") }
-          elseif ("${{ github.event_name }}" -eq "push") { $v = "1.0.${{ github.run_number }}" }
-          else { $v = "1.0.0" }
+          else { $v = "1.0.${{ github.run_number }}" }  # test builds too, so they're never older than the last release
           $build = if ("${{ github.event_name }}" -eq "push") { "release" } else { "test" }
           Set-Content -Path forge/version.py -Value "VERSION = `"$v`"`nBUILD = `"$build`"`n"
           "ORBIT_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
@@ -78,8 +77,7 @@ jobs:
       - name: Version
         run: |
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"
-          elif [[ "${{ github.event_name }}" == "push" ]]; then v="1.0.${{ github.run_number }}"
-          else v="1.0.0"; fi
+          else v="1.0.${{ github.run_number }}"; fi
           if [[ "${{ github.event_name }}" == "push" ]]; then b=release; else b=test; fi
           printf 'VERSION = "%s"\nBUILD = "%s"\n' "$v" "$b" > forge/version.py
           echo "Orbit $v ($b)"

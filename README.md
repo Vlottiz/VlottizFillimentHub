@@ -323,7 +323,8 @@ prints (temperature tower, flow, ...) and prints started from the printer's scre
 weren't counted. For Klipper printers with Moonraker (the Snapmaker U1, Voron, Elegoo, ...) Orbit now reads the
 **printer's own print history** every minute instead:
 
-- Each finished print is taken off the loaded spools, per toolhead, from the G-code on the printer.
+- A print is taken off the loaded spools as soon as it starts (within a minute), per toolhead, from the G-code on
+  the printer.
 - A cancelled or failed print counts only the share it really used.
 - If Orca's hook already counted it, the two are linked, never counted twice.
 - The printer's address comes from Orca's printer settings, or type it in **Printers → (your printer) → Set up**
@@ -496,8 +497,10 @@ telescopes, from NASA's public image library (no account needed). Orbit runs sev
 240 pictures; ones it has shown are saved, so they work offline. Photos of telescope hardware, launches and talks are
 left out (NASA's captions for those mention galaxies too).
 
-- **Random every launch:** a different picture each time Orbit starts; **Shuffle** (bottom left) picks another now.
-- **New picture every day**, **My favourite** (click one in the gallery), or **Plain stars**.
+- **Random** or **Random favourites**, changing each time Orbit starts or every 5 min, 10 min, 30 min, 1 h, 5 h or 24 h
+  of real time (the clock keeps running while Orbit is closed). **Shuffle** (bottom left) picks another now.
+- **Favourites:** tap the heart on any picture in the gallery; the **Favourites** filter shows just those.
+- **One picture** (click it in the gallery) or **Plain stars**.
 - **View picture** (bottom left, next to the credit) hides Orbit so you can see the whole picture; click anywhere,
   press Esc or **Back to Orbit** to return. The credit links to the picture on images.nasa.gov.
 - Over a photo, cards and text get a darker backing so everything stays readable, even on bright pictures.
