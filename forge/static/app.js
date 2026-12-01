@@ -975,17 +975,26 @@ async function loadProfiles() {
     $("#bundle-btn").textContent = `Download ${g.name || "Orbit"} bundle for Orca`;
   }).catch(() => {});
   state.profiles = await api("/api/profiles");
+  listBar("profiles", $("#profile-controls"), "Search profiles…", drawProfileList);
+  drawProfileList();
+  if (state.current && state.profiles.some((p) => p.id === state.current)) renderProfile(state.current);
+}
+
+function drawProfileList() {
   const el = $("#profile-list");
+  const v = listView("profiles", state.profiles, { name: (p) => p.name, created: (p) => p.created || p.id,
+    text: (p) => [p.name, p.material, p.printer_name, p.brand, p.filament_name].join(" ") });
+  listPager("profiles", v, $("#profile-pager"), drawProfileList, "profiles");
   if (!state.profiles.length) {
     el.innerHTML = `<div class="empty">No profiles yet.</div>`;
     return;
   }
-  el.innerHTML = state.profiles.map((p) => `
+  if (!v.total) { el.innerHTML = `<div class="empty">Nothing matches that search.</div>`; return; }
+  el.innerHTML = v.items.map((p) => `
     <div class="item ${p.id === state.current ? "active" : ""}" data-id="${p.id}">
       <div class="name"><span class="swatch" style="background:${esc(p.colour_hex || "#ccc")}"></span>${esc(p.name)}</div>
       <div class="small muted">${p.trial_of ? `<span class="tag trial">trial</span> ` : ""}${esc(p.material || "")} · ${esc(p.printer_name || "no printer")} · ${p.confidence}% confident</div>
     </div>`).join("");
-  if (state.current && state.profiles.some((p) => p.id === state.current)) renderProfile(state.current);
 }
 $("#profile-list").onclick = (ev) => {
   const it = ev.target.closest(".item");

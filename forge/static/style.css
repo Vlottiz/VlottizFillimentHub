@@ -635,3 +635,5 @@ body.has-photo main { min-height: calc(100vh - 90px); }
 .foot { margin-top: 48px; text-align: center; font-size: 12.5px; color: var(--faint); }
 .foot a { color: var(--accent); }
 .coffee-card { margin-top: 18px; }
+.list-controls.stacked input[type=search] { flex-basis: 100%; max-width: none; }
+#profile-pager .pager-nav { margin-left: 0; }
