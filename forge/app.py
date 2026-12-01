@@ -2534,6 +2534,30 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         still_cache[pid] = {"base": base, "url": url, "at": time.time()}
         return url
 
+    app.state.camera_wake = None  # tests replace how Orbit wakes the camera
+    cam_wake: dict = {}           # printer id → {"at": last wake sent, "ok": bool, "error": str | None}
+
+    def keep_camera_awake(pid: int, base: str) -> dict:
+        """While someone's looking, ask the stock camera to keep renewing its picture: now, then every 50 s
+        (it renews for about a minute after each ask). Nobody looking: no asks, and it goes back to sleep."""
+        st = cam_wake.setdefault(pid, {"at": 0.0, "ok": None, "error": None, "busy": False})
+        if st["busy"] or time.time() - st["at"] < 50:
+            return st
+        st.update(at=time.time(), busy=True)
+
+        def work():
+            try:
+                (app.state.camera_wake or moonraker.wake_camera)(base)
+                st.update(ok=True, error=None)
+            except Exception as e:  # noqa: BLE001 - not a U1, or an older firmware: say so, try again later
+                st.update(ok=False, error=str(e))
+            finally:
+                st["busy"] = False
+
+        import threading
+        threading.Thread(target=work, name="camera-wake", daemon=True).start()
+        return st
+
     @app.get("/api/printers/{pid}/camera.jpg")
     def camera_still(pid: int):
         """The printer's latest camera picture, for printers whose camera Moonraker doesn't list."""
@@ -2541,6 +2565,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         url = camera_still_url(pid, base)
         if not url:
             raise HTTPException(404, "No camera picture on this printer")
+        wake = keep_camera_awake(pid, base) if url.endswith("/camera/monitor.jpg") else None
         try:
             data, age = moonraker.read_still(url, **_mk(app.state.printer_get))
         except (OSError, ValueError) as e:
@@ -2549,6 +2574,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         headers = {"Cache-Control": "no-store"}
         if age is not None:
             headers["X-Picture-Age"] = str(int(age))
+        if wake:
+            headers["X-Camera-Wake"] = "waking" if wake["busy"] or time.time() - wake["at"] < 12 and wake["ok"] is not False \
+                else "ok" if wake["ok"] else f"failed: {wake['error'] or ''}"[:200].encode("ascii", "replace").decode()
         return Response(data, media_type="image/jpeg", headers=headers)
 
     class ControlIn(BaseModel):

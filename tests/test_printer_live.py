@@ -157,3 +157,86 @@ def test_no_camera_at_all(client):
     client.put("/api/printers/1/host", json={"host": "192.168.1.50"})
     assert client.get("/api/printers/1/live").json()["still"] is False
     assert client.get("/api/printers/1/camera.jpg").status_code == 404
+
+
+def test_camera_is_woken_while_watched(client, monkeypatch):
+    from forge import app as app_mod
+    printer = StockU1(age_s=3 * 3600)
+    _connect(client, printer)
+    woke = []
+    client.app.state.camera_wake = lambda base: woke.append(base)
+    clock = [time.time()]
+    monkeypatch.setattr(app_mod.time, "time", lambda: clock[0])
+    r = client.get("/api/printers/1/camera.jpg")
+    assert r.headers["x-camera-wake"] == "waking"
+    for _ in range(50):
+        if woke:
+            break
+        time.sleep(0.01)
+    assert woke == ["http://192.168.1.50"]
+    clock[0] += 20
+    client.get("/api/printers/1/camera.jpg")
+    time.sleep(0.05)
+    assert len(woke) == 1  # not again within 50 s
+    clock[0] += 40
+    client.get("/api/printers/1/camera.jpg")
+    for _ in range(50):
+        if len(woke) == 2:
+            break
+        time.sleep(0.01)
+    assert len(woke) == 2  # every 50 s while you watch
+
+    def refuse(base):
+        raise moonraker.PrinterError("Method not found")
+    client.app.state.camera_wake = refuse
+    clock[0] += 60
+    client.get("/api/printers/1/camera.jpg")
+    time.sleep(0.1)
+    clock[0] += 15
+    assert client.get("/api/printers/1/camera.jpg").headers["x-camera-wake"].startswith("failed: Method not found")
+
+
+def test_websocket_call_against_a_tiny_moonraker():
+    """The built-in WebSocket client: handshake, a masked request, skip a status message, read the reply."""
+    import base64
+    import hashlib
+    import socket
+    import struct
+    import threading
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    got = {}
+
+    def serve():
+        c, _ = srv.accept()
+        req = b""
+        while b"\r\n\r\n" not in req:
+            req += c.recv(4096)
+        key = [l.split(b": ")[1] for l in req.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
+        acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+        c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc + b"\r\n\r\n")
+        hdr = c.recv(2)
+        n = hdr[1] & 0x7F
+        if n == 126:
+            n = struct.unpack(">H", c.recv(2))[0]
+        mask = c.recv(4)
+        data = b""
+        while len(data) < n:
+            data += c.recv(n - len(data))
+        msg = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+        got.update(msg)
+
+        def frame(obj):
+            body = json.dumps(obj).encode()
+            return (bytes([0x81, len(body)]) if len(body) < 126 else bytes([0x81, 126]) + struct.pack(">H", len(body))) + body
+
+        c.sendall(frame({"jsonrpc": "2.0", "method": "notify_status_update", "params": [{"x": "y" * 200}]}))  # long one first
+        c.sendall(frame({"jsonrpc": "2.0", "result": "ok", "id": msg["id"]}))
+        c.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    moonraker.wake_camera(f"http://127.0.0.1:{port}")
+    srv.close()
+    assert got["method"] == "camera.start_monitor" and got["params"] == {"domain": "lan", "interval": 0}

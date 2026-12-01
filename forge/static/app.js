@@ -1908,12 +1908,14 @@ async function drawLive(p) {
         const r = await fetch(`/api/printers/${p.id}/camera.jpg?t=${Date.now()}`);
         if (!r.ok) throw new Error();
         const age = Number(r.headers.get("X-Picture-Age"));
+        const wake = r.headers.get("X-Camera-Wake") || "";
         const url = URL.createObjectURL(await r.blob());
         const old = still.src; still.src = url; if (old.startsWith("blob:")) URL.revokeObjectURL(old);
         const stale = Number.isFinite(age) && age > 30;
         ageEl.hidden = !stale;
-        if (stale) ageEl.textContent = `Picture from ${age < 3600 ? `${Math.round(age / 60) || 1} min` : `${Math.round(age / 3600)} h`} ago:
-          the camera is asleep. Wake it in the Snapmaker app or Orca's Device tab (▶).`;
+        if (stale) ageEl.textContent = wake === "waking" || wake === "ok" ? "Waking the camera… a live picture follows in a few seconds."
+          : `Picture from ${age < 3600 ? `${Math.round(age / 60) || 1} min` : `${Math.round(age / 3600)} h`} ago: the camera is asleep`
+            + (wake.startsWith("failed") ? ` and didn't wake (${wake.slice(8)}). Wake it in the Snapmaker app or Orca's Device tab (▶).` : ".");
       } catch { ageEl.hidden = false; ageEl.textContent = "The camera picture didn't load."; }
     };
     load();
