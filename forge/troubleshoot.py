@@ -309,7 +309,7 @@ def schema() -> dict:
     }
 
 
-def user_prompt(description: str, material: str | None, settings: dict) -> str:
+def user_prompt(description: str, material: str | None, settings: dict, photos: int = 1) -> str:
     options = "\n".join(f"- {k}: {v['title']} — {v['looks_like']}" for k, v in ISSUES.items())
     keys = ("nozzle_temperature", "textured_plate_temp", "filament_flow_ratio", "pressure_advance",
             "filament_max_volumetric_speed", "filament_retraction_length", "fan_max_speed")
@@ -317,11 +317,14 @@ def user_prompt(description: str, material: str | None, settings: dict) -> str:
     return (f"What the user says about the print: \"{description.strip() or '(nothing)'}\"\n\n"
             f"Problems to choose from:\n{options}\n\n"
             f"Material: {material or 'unknown'}. Current settings: {current or 'unknown'}.\n"
-            "Look at the attached photo(s) and diagnose, giving the user's description the most weight.")
+            + ("Look at the attached photo(s) and diagnose, giving the user's description the most weight."
+               if photos else
+               "NO PHOTO IS ATTACHED. Diagnose only from the user's words: report only problems they name or "
+               "clearly describe, and never mention a photo or anything 'visible'."))
 
 
 def diagnose_with_ai(chat, description: str, images: list[bytes], material: str | None, settings: dict) -> dict:
-    msg = {"role": "user", "content": user_prompt(description, material, settings)}
+    msg = {"role": "user", "content": user_prompt(description, material, settings, photos=len(images))}
     if images:
         msg["images"] = [base64.b64encode(b).decode() for b in images]
     content = chat([{"role": "system", "content": SYSTEM_PROMPT}, msg], schema())
