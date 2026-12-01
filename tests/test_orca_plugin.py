@@ -54,8 +54,8 @@ def test_plugin_round_trip(client):
     assert client.post("/api/orca/plugin/poll", json={"done": []}).json()["commands"] == []  # not sent twice
     st = client.get("/api/orca/plugin").json()
     assert st["connected"] and st["version"] == "0.1.0" and st["commands"][-1]["state"] == "sent"
-    assert st["outdated"] is True and st["latest"] == "0.3.0"  # an old plugin: Orbit says to reinstall
-    client.post("/api/orca/plugin/poll", json={"version": "0.3.0", "how": "auto", "done": []})
+    assert st["outdated"] is True and st["latest"] == "0.3.1"  # an old plugin: Orbit says to reinstall
+    client.post("/api/orca/plugin/poll", json={"version": "0.3.1", "how": "auto", "done": []})
     st = client.get("/api/orca/plugin").json()
     assert st["outdated"] is False and st["how"] == "auto"
     # it reports back
@@ -86,3 +86,72 @@ def test_plugin_file_is_valid_python_with_orca_header():
     # starts by itself when Orca loads it; Run still works by hand
     cap = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "OrbitLink")
     assert {"on_load", "on_unload", "execute"} <= {f.name for f in cap.body if isinstance(f, ast.FunctionDef)}
+
+
+def _plugin_module(monkeypatch, presets, bundle_presets=(), ids=("vlottizff",)):
+    """Load the real plugin file against a fake 'orca' module."""
+    import importlib.util
+    import sys
+    import types
+    state = {"names": set(presets), "reloads": 0, "slot": None}
+
+    class Filaments:
+        def preset_names(self):
+            return sorted(state["names"])
+
+    class Tx:
+        def commit(self):
+            pass
+
+    def reload_local(bid):
+        state["reloads"] += 1
+        state["names"] |= set(bundle_presets)
+
+    fake = types.ModuleType("orca")
+    fake.host = types.SimpleNamespace(
+        preset_bundle=lambda: types.SimpleNamespace(filaments=Filaments()),
+        preset=types.SimpleNamespace(
+            bundles=types.SimpleNamespace(reload_local=reload_local, list_ids=lambda: list(ids)),
+            filament=types.SimpleNamespace(begin_update=lambda slot_number, preset_name: (
+                state.update(slot=(slot_number, preset_name)) or Tx()))))
+    fake.base = object
+    fake.script = types.SimpleNamespace(ScriptPluginCapabilityBase=object)
+    fake.plugin = lambda cls: cls
+    fake.ExecutionResult = types.SimpleNamespace(success=lambda msg: msg)
+    monkeypatch.setitem(sys.modules, "orca", fake)
+    spec = importlib.util.spec_from_file_location("orbit_link_test", orca.Path(__file__).resolve().parent.parent / "forge/orca_plugin/orbit_link.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    return mod, state
+
+
+def test_plugin_finds_the_preset_and_explains_when_it_cant(monkeypatch):
+    cmd = {"slot": 1, "bundle_id": "vlottizff", "label": "ELEGOO PLA Wood Walnut",
+           "names": ["Vlottiz ELEGOO PLA Wood Walnut @Snapmaker U1", "_local/vlottizff/ELEGOO PLA Wood Walnut @Snapmaker U1"]}
+    mod, st = _plugin_module(monkeypatch, ["Generic PLA"], ["_local/vlottizff/ELEGOO PLA Wood Walnut @Snapmaker U1"])
+    assert mod.load(cmd) == "_local/vlottizff/ELEGOO PLA Wood Walnut @Snapmaker U1" and st["slot"][0] == 1
+    # same preset, different case / folder: still found
+    mod, st = _plugin_module(monkeypatch, ["_local/other/elegoo pla wood walnut @snapmaker u1"])
+    assert mod.load(cmd) == "_local/other/elegoo pla wood walnut @snapmaker u1" and st["reloads"] == 0
+    # really missing: it reloads twice, then says what Orca has
+    mod, st = _plugin_module(monkeypatch, ["Generic PLA", "Vlottiz Elegoo Walnut old"], [], ids=("orbit",))
+    with pytest.raises(RuntimeError) as e:
+        mod.load(cmd)
+    assert st["reloads"] == 2 and "Bundles Orca sees: orbit" in str(e.value) and "Vlottiz Elegoo Walnut old" in str(e.value)
+
+
+def test_bundle_goes_into_every_orca_account_folder(tmp_path, monkeypatch):
+    root = tmp_path / "orca"
+    for acct in ("default", "1234567"):
+        (root / "user" / acct / "filament").mkdir(parents=True)
+    (root / "OrcaSlicer.conf").write_text(json.dumps({"app": {"preset_folder": "default"}}))
+    monkeypatch.setenv("ORCA_CONFIG_DIR", str(root))
+    assert [d.name for d in orca.account_dirs(root)] == ["1234567", "default"]
+    from forge.app import create_app
+    c = TestClient(create_app(tmp_path / "t.db", manage_ai=False))
+    f = c.post("/api/filaments", json={"brand": "Elegoo", "name": "Walnut", "material": "PLA", "spec": {}}).json()
+    p = c.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+    c.put("/api/printers/1/toolheads/1", json={"profile_id": p["id"], "push_to_orca": True})
+    for acct in ("default", "1234567"):
+        assert list((root / "user" / acct / "_local").glob("*/filament/*Walnut*.json")), acct

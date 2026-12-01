@@ -238,6 +238,15 @@ def active_user_dir(root: Path | None = None) -> Path | None:
     return root / "user" / folder / "filament"
 
 
+def account_dirs(root: Path | None = None) -> list[Path]:
+    """Every Orca account folder (user/default, and one per account you've signed in with)."""
+    root = root or config_dir()
+    user = (root / "user") if root else None
+    if not user or not user.is_dir():
+        return []
+    return sorted(d for d in user.iterdir() if d.is_dir() and re.fullmatch(r"[\w.-]+", d.name))
+
+
 def install_dirs(root: Path | None = None) -> list[Path]:
     """Folders the app may install into: the active one first, then any others."""
     out = []

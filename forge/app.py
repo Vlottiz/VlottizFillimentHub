@@ -1474,6 +1474,13 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         bundle_name = group.get("name", "").strip() or "Orbit"
         preset = preset_for(p, in_bundle=True)
         bid, local_names = orca.write_local_bundle([preset], bundle_name, target.parent)
+        # also into Orca's other account folders (signed in / not): whichever Orca is using right now has it
+        for other in orca.account_dirs():
+            if other != target.parent:
+                try:
+                    orca.write_local_bundle([preset], bundle_name, other)
+                except OSError:
+                    pass
         cmd = {"id": secrets.token_hex(4), "slot": int(slot), "profile_id": p["id"], "bundle_id": bid,
                "names": [preset_for(p)["name"], preset["name"], *local_names],
                "label": p["name"].split(" @")[0], "state": "queued", "error": None, "at": time.time()}
@@ -1509,7 +1516,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         todo = [c for c in plugin["commands"] if c["state"] == "queued"]
         for c in todo:
             c["state"] = "sent"
-        return {"commands": [{k: c[k] for k in ("id", "slot", "names", "bundle_id")} for c in todo]}
+        return {"commands": [{k: c[k] for k in ("id", "slot", "names", "bundle_id", "label")} for c in todo]}
 
     @app.get("/api/orca/plugin")
     def plugin_status():

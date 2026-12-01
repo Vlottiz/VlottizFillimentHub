@@ -5,7 +5,7 @@
 # name = "Orbit Link"
 # description = "Loads filaments into Orca's filament slots when you pick a toolhead in Orbit, without restarting Orca."
 # author = "VlottizFF"
-# version = "0.3.0"
+# version = "0.3.1"
 # ///
 """Orbit Link (OrcaSlicer 2.5.2 or newer).
 
@@ -33,7 +33,7 @@ import urllib.request
 import orca
 
 APP = "http://127.0.0.1:8765"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 POLL_SECONDS = 2
 
 _stop = threading.Event()
@@ -48,22 +48,47 @@ def call(path, body):
 
 
 def filament_names():
+    """Every filament preset Orca has (an error here is reported, not hidden)."""
+    return set(orca.host.preset_bundle().filaments.preset_names())
+
+
+def find(wanted, names):
+    """The first wanted name Orca has; else the same preset under another folder prefix or case."""
+    pick = next((n for n in wanted if n in names), None)
+    if pick:
+        return pick
+    bare = {w.rsplit("/", 1)[-1].lower() for w in wanted}
+    return next((n for n in sorted(names) if n.rsplit("/", 1)[-1].lower() in bare), None)
+
+
+def why_missing(cmd, names):
+    """What Orca has instead, so Orbit can say exactly what went wrong."""
     try:
-        return set(orca.host.preset_bundle().filaments.preset_names())
-    except Exception:  # noqa: BLE001
-        return set()
+        ids = list(orca.host.preset.bundles.list_ids())
+    except Exception as e:  # noqa: BLE001
+        ids = [f"(couldn't list: {e})"]
+    label = str(cmd.get("label") or "").lower()
+    similar = sorted(n for n in names if label and label.split(" ")[-1] in n.lower())[:6]
+    in_bundle = sorted(n for n in names if cmd.get("bundle_id") and n.startswith(f"_local/{cmd['bundle_id']}/"))[:6]
+    return (f"Orca doesn't have this filament preset after reloading Orbit's bundle '{cmd.get('bundle_id')}'. "
+            f"Bundles Orca sees: {', '.join(ids) or 'none'}. In that bundle: {', '.join(in_bundle) or 'nothing'}. "
+            f"Similar names: {', '.join(similar) or 'none'}. Looked for: {', '.join(cmd['names'][:3])}")
 
 
 def load(cmd):
     """Put one filament into one slot. Returns the preset name used."""
     names = filament_names()
-    pick = next((n for n in cmd["names"] if n in names), None)
+    pick = find(cmd["names"], names)
     if pick is None and cmd.get("bundle_id"):
-        orca.host.preset.bundles.reload_local(cmd["bundle_id"])
-        names = filament_names()
-        pick = next((n for n in cmd["names"] if n in names), None)
+        for attempt in range(2):  # the file may still be landing on disk: one more try a moment later
+            orca.host.preset.bundles.reload_local(cmd["bundle_id"])
+            names = filament_names()
+            pick = find(cmd["names"], names)
+            if pick or attempt:
+                break
+            time.sleep(1.0)
     if pick is None:
-        raise RuntimeError("Orca doesn't have this filament preset (is it made for the printer selected in Orca?)")
+        raise RuntimeError(why_missing(cmd, names))
     tx = orca.host.preset.filament.begin_update(slot_number=int(cmd["slot"]), preset_name=pick)
     try:
         tx.commit()  # nothing to change; selecting it for the slot is the whole job
