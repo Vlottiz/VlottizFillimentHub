@@ -42,7 +42,9 @@ NOT_SPACE = ("roman space telescope", "nancy grace roman", "transport", "arrival
              "technician", "lecture", "briefing", "ceremony", "conference", "award", "dr.", "illustration", "artist",
              "concept", "animation", "infographic", "chart", "logo", "portrait", "spectrum", "graphic", "servicing",
              "astronaut", "spacewalk", "mirror", "clean room", "hardware", "instrument", "unboxing", "poster",
-             "anniversary", "celebrat", "visit", "tour", "event", "media day", "compass", "diagram", "comparison", "weather")
+             "anniversary", "celebrat", " visit", "tour", "event", "media day", "compass", "diagram", "comparison", "weather",
+             # talks and panels about Hubble ("Beyond the Deep Field: Hubble's Legacy and the Future of ...")
+             "beyond the", "legacy", "future of", "panel", "discussion", "speaker", "audience", "lecture", "town hall")
 
 
 # SpaceX launches (NASA photographs the ones it flies on): the rocket in the title, SpaceX in the caption

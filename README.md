@@ -1,25 +1,94 @@
-# Orbit
+<div align="center">
 
-Orbit is free. If it saves you filament, you can [buy me a coffee](https://buymeacoffee.com/reyobu) ☕
+# 🪐 Orbit
 
-A small local app for building, calibrating and keeping track of OrcaSlicer filament profiles. It's tuned for the Snapmaker U1 but works with any Klipper printer.
+**Your filament, profiles and spools, all in one place for OrcaSlicer.**
 
-- **Filament log:** what you bought, where, the price, how many spools are left, and the specs printed on the box.
-- **Profile builder:** starts from sensible defaults for the material, applies the manufacturer's specs, then caps anything your printer can't do (from your `printer.cfg`).
-- **Confidence score:** every setting shows where it came from (material default, manufacturer, printer limit, you, or calibration) and a likely range. The score goes up as you calibrate.
-- **Calibration wizard:** step-by-step through Orca's built-in calibration prints. You enter what you read off the print (and optionally attach photos), and the app works out the new value and updates the profile.
-- **Export to Orca:** download a `.json` to import, or install it straight into Orca's user preset folder.
-- **History and backups:** every change is versioned and can be restored. You can also snapshot all your Orca filament presets, so an Orca update can't lose them.
+Build OrcaSlicer filament profiles that are dialled in for *your* printer, calibrate them step by step,
+and always know what's left on every spool. Everything runs on your own computer.
 
-- **AI fill-in (optional):** paste a store-page link, PDF data sheet, photo of the spool label, or product text, and a local AI model fills in the filament form. Every value is checked against the page before it's trusted.
+[**⬇ Download for Windows**](https://github.com/Vlottiz/VlottizFillimentHub/releases/latest/download/Orbit-Setup.exe) ·
+[Linux (AppImage)](https://github.com/Vlottiz/VlottizFillimentHub/releases/latest/download/Orbit-x86_64.AppImage) ·
+[All releases](https://github.com/Vlottiz/VlottizFillimentHub/releases) ·
+[☕ Buy me a coffee](https://buymeacoffee.com/reyobu)
 
-Everything runs on your computer. Nothing is uploaded anywhere, including the AI.
+Free, no account, no cloud. Updates itself.
 
-**Orbit used to be called Filament Forge.** Nothing is lost in the change:
+<img src="docs/screenshots/profile.jpg" alt="A filament profile in Orbit: confidence score, what to calibrate next, speed limits, spools and walls" width="760">
+
+</div>
+
+## What it does
+
+- 🧵 **Filaments:** a log of everything you've bought: brand, colour, price, store link, spools left and the specs on the box.
+  Paste a store link, a data sheet or a photo of the label and the optional AI fills the form in.
+- 🎛️ **Profiles:** OrcaSlicer filament presets built for your printer. Orbit starts from good defaults for the material,
+  applies the maker's specs and caps anything your printer can't do. Every setting shows where it came from and how
+  sure Orbit is, so you know what's worth calibrating.
+- 🎯 **Calibrate:** step-by-step through Orca's calibration prints (temperature, flow, pressure advance, retraction, max
+  flow, VFA). Type in what you read off the print, or let the AI read a photo, and the profile updates itself.
+  **Link similar filaments** (say, four woods) and one calibration updates them all.
+- 🚀 **Straight into Orca:** one click installs a profile into Orca. Pick what's in each toolhead in Orbit and the
+  **Orbit Link** plugin loads it into Orca's filament slot, no restart.
+- 🧮 **Spools:** what's left on every spool, taken off automatically as you print: read from the printer itself (Klipper
+  / Moonraker, like the Snapmaker U1) or from Orca. **Will it fit?** checks a sliced plate against the spools loaded.
+  Usage charts, costs per print, drying reminders and a "running low" list with buy-again links.
+- 🏷️ **Spool tags:** printable QR tags and NFC tags. Tap one with your phone to see the spool, weigh it or load it.
+- 🖨️ **Printers:** live camera, lights, home and bed levelling for Klipper printers, and what's loaded in each toolhead.
+- 🤝 **Friends:** send a calibrated profile to a friend; they choose their printer and it's added for them.
+- 🤖 **AI helper (optional):** runs a small AI model on your computer for reading spool labels, calibration photos and
+  answering questions like "what temperature for PETG?". Nothing is sent anywhere.
+- 🛟 **Safe:** every change is versioned, automatic daily and weekly backups, Orca preset snapshots, and a health check
+  that tells you what still needs setting up.
+- 🌌 **Pretty:** a space theme with Hubble, Webb and SpaceX pictures from NASA's public library.
+
+## A quick tour
+
+| | |
+|---|---|
+| <img src="docs/screenshots/filaments.jpg" alt="Filaments page" width="420"><br>**Filaments:** everything you own, with search, sort and pages. | <img src="docs/screenshots/add-filament.jpg" alt="Add filament form" width="420"><br>**Add a filament:** or paste a link / photo and let the AI fill it in. |
+| <img src="docs/screenshots/profile-settings.jpg" alt="Profile settings with where each value came from" width="420"><br>**Every setting labelled:** calibrated, from the maker, your own, or a material default. | <img src="docs/screenshots/calibrate.jpg" alt="Calibration steps" width="420"><br>**Calibrate step by step:** what to print, how to judge it, what to type in. |
+| <img src="docs/screenshots/spools.jpg" alt="Spools page with Will it fit and recent prints" width="420"><br>**Spools:** what's left, Will it fit?, running low and every print counted. | <img src="docs/screenshots/printers.jpg" alt="Printers page with toolheads and camera" width="420"><br>**Printers:** toolheads, live camera, lights, home and bed levelling. |
+| <img src="docs/screenshots/toolhead.jpg" alt="Choosing what's in a toolhead" width="420"><br>**Load a toolhead:** pick the filament and spool; it goes straight into Orca. | <img src="docs/screenshots/friends.jpg" alt="Friends page" width="420"><br>**Friends:** share profiles with people you trust. |
+| <img src="docs/screenshots/ai-helper.jpg" alt="AI helper with Ask the AI and computer requirements" width="420"><br>**AI helper:** ask questions; checks your computer can run it. | <img src="docs/screenshots/orca-and-backup.jpg" alt="Orca and backup settings" width="420"><br>**Orca & backups:** your group in Orca, snapshots and backups. |
+| <img src="docs/screenshots/backgrounds.jpg" alt="Background picker with NASA pictures" width="420"><br>**Backgrounds:** NASA pictures, random every few minutes or your favourites. | <img src="docs/screenshots/updates.jpg" alt="Updates and start with Windows" width="420"><br>**Updates:** Orbit updates itself and can start with Windows. |
+
+## Get started in 5 minutes
+
+1. **Install:** run [Orbit-Setup.exe](https://github.com/Vlottiz/VlottizFillimentHub/releases/latest/download/Orbit-Setup.exe).
+   Windows may say "Windows protected your PC" because the installer isn't signed: click **More info → Run anyway**.
+2. **Say who you are:** Orbit asks for a username. It's the name your presets get in Orca, so they're easy to find.
+3. **Add your printer:** type its name (there are hundreds in Orca's list, plus Orbit's own). Klipper printers can add
+   their `printer.cfg` for exact limits. If it's already in Orca, **Printers → Link from Orca** instead.
+4. **Add a filament → Make profile → Install into Orca.** Restart Orca once and it's in your filament list.
+5. **Count prints:** on **Printers**, Orbit picks up a Klipper printer's address from Orca (or type its IP), and every
+   print is taken off the spool in that toolhead. No printer link? **Spools** explains the Orca hook instead.
+6. **Optional:** install the **Orbit Link** plugin (Settings → Phone & plugin) so picking a toolhead in Orbit loads it in
+   Orca straight away, pair your phone, and turn on the AI helper.
+
+**Settings → Health check** shows anything that still needs doing, with a button to fix each.
+
+## What you need
+
+- **Windows 10 or 11** (64-bit), or **Linux** (Ubuntu 22.04+, Mint 21+, Fedora, Arch and most others).
+- **OrcaSlicer** (a recent version); **2.5.2 or newer** for the Orbit Link plugin (live slot loading).
+- **Printer:** any printer Orca supports. Counting prints from the printer itself, the camera and the controls need
+  Klipper with Moonraker (Snapmaker U1, Voron, Elegoo, Creality K1 with root, Qidi and many more).
+- **AI helper (optional):** 8 GB RAM and 10 GB free disk at least; a graphics card makes it fast. Orbit checks your
+  computer for you (Settings → AI helper).
+
+<details>
+<summary><b>Orbit used to be called Filament Forge</b> (nothing is lost)</summary>
+
 - **Your data:** the first time Orbit starts, it renames your old `FilamentForge` data folder to `Orbit`.
-- **The Orca hook:** the post-processing line in your process presets is updated to point at `Orbit.exe`.
+- **The Orca hook:** the post-processing line in your process presets is updated to point at Orbit.
 - **Friend and swatch links:** links you already made keep working.
 - **The Orca plugin:** remove the old **Filament Forge Link** in Orca's Plugins window, then install **Orbit Link** (Settings → Phone & plugin).
+</details>
+
+---
+
+# The full guide
 
 ## Run it
 
