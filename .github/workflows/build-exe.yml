@@ -58,10 +58,21 @@ jobs:
           (Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing).StatusCode
           Stop-Process -Id $p.Id
 
+      - name: Build installer (Orbit-Setup.exe)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc packaging\orbit.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item dist\Orbit-Setup.exe | Format-List Name, Length
+
       - uses: actions/upload-artifact@v4
         with:
           name: Orbit-windows
-          path: dist/Orbit.exe
+          path: |
+            dist/Orbit.exe
+            dist/Orbit-Setup.exe
 
   linux:
     # Built on the oldest supported Ubuntu, so the AppImage runs on Linux from 2022 on
@@ -131,6 +142,7 @@ jobs:
           name: Orbit ${{ env.ORBIT_VERSION }}
           target_commitish: ${{ github.sha }}
           files: |
+            dist/Orbit-Setup.exe
             dist/Orbit.exe
             dist/Orbit-x86_64.AppImage
           generate_release_notes: true

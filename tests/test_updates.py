@@ -94,3 +94,17 @@ def test_linux_source_checkout_cannot_self_update(monkeypatch):
     monkeypatch.delenv("APPIMAGE", raising=False)
     u = updates.Updater("1.0.0", get=fake_github(), linux=True)
     assert u.check()["can_install"] is False
+
+
+def test_restart_starts_a_separate_orbit(monkeypatch):
+    """The new exe must unpack its own files, not reuse the old Orbit's temporary folder."""
+    monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", r"C:\\Temp\\_MEI1234")
+    monkeypatch.setenv("_PYI_ARCHIVE_FILE", r"C:\\Orbit\\Orbit.exe")
+    monkeypatch.setenv("_MEIPASS2", r"C:\\Temp\\_MEI1234")
+    env = updates.fresh_env()
+    assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert not any(k.startswith(("_PYI_", "_MEI")) for k in env) and "PATH" in env
+    started = []
+    monkeypatch.setattr(updates.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
+    updates.Updater("1.0.0", exe=None, linux=False).restart(updates.Path("Orbit.exe"))
+    assert started[0][0][-1] == "--after-update" and started[0][1]["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
