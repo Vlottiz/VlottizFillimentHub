@@ -232,3 +232,38 @@ def run_gcode(base: str, script: str, post=_post, timeout: float = 900) -> None:
     """Send G-code; Moonraker answers when it's done (levelling can take minutes)."""
     with post(f"{base}/printer/gcode/script", {"script": script}, timeout=timeout) as r:
         r.read()
+
+
+# Cameras Moonraker doesn't list. The Snapmaker U1's stock camera saves a still picture while its camera
+# is active (the Snapmaker app and Orca's Device tab start it); community camera add-ons serve snapshots here.
+STILL_PATHS = ("/server/files/camera/monitor.jpg", "/webcam/?action=snapshot", "/webcam/snapshot.jpg")
+
+
+def read_still(url: str, get=_get) -> tuple[bytes, float | None]:
+    """A camera picture and how old it is (seconds, from Last-Modified; None if the printer doesn't say)."""
+    from email.utils import parsedate_to_datetime
+    import time as _time
+    with get(url, timeout=6) as r:
+        data = r.read(8_000_000)
+        modified = (r.headers or {}).get("Last-Modified") if hasattr(r, "headers") else None
+    if data[:3] != b"\xff\xd8\xff":
+        raise ValueError("not a JPEG")
+    age = None
+    if modified:
+        try:
+            age = max(0.0, _time.time() - parsedate_to_datetime(modified).timestamp())
+        except (TypeError, ValueError):
+            age = None
+    return data, age
+
+
+def find_still(base: str, get=_get) -> str | None:
+    """The first of STILL_PATHS (on Moonraker, then on the printer's web page) that gives a picture."""
+    for root in dict.fromkeys([base, web_base(base)]):
+        for path in STILL_PATHS:
+            try:
+                read_still(root + path, get)
+                return root + path
+            except (OSError, ValueError):
+                continue
+    return None

@@ -105,3 +105,55 @@ def test_recent_prints_in_pages(client):
     last = client.get("/api/usage/page?size=25&page=9").json()
     assert last["page"] == 2 and len(last["items"]) == 21
     assert client.get("/api/usage/page?size=7").status_code == 400
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"x" * 200
+
+
+class StockU1(LivePrinter):
+    """No webcams listed in Moonraker, but the stock camera's picture is a file Moonraker serves."""
+
+    def __init__(self, age_s=5):
+        super().__init__()
+        self.age_s = age_s
+
+    def __call__(self, url, timeout=5, headers=None):
+        if "/server/webcams/list" in url:
+            return Resp(json.dumps({"result": {"webcams": []}}).encode())
+        if url.endswith("/server/files/camera/monitor.jpg"):
+            from email.utils import formatdate
+            return Resp(JPEG, 200, {"Last-Modified": formatdate(time.time() - self.age_s, usegmt=True)})
+        if "/webcam/" in url:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        return super().__call__(url, timeout, headers)
+
+
+import urllib.error  # noqa: E402
+
+
+def test_stock_u1_camera_picture(client):
+    printer = StockU1()
+    _connect(client, printer)
+    live = client.get("/api/printers/1/live").json()
+    assert live["webcams"] == [] and live["still"] is True
+    r = client.get("/api/printers/1/camera.jpg")
+    assert r.status_code == 200 and r.content == JPEG and int(r.headers["x-picture-age"]) <= 7
+    printer.age_s = 900  # camera asleep: the picture is old, and the page says so
+    assert int(client.get("/api/printers/1/camera.jpg").headers["x-picture-age"]) >= 890
+
+
+def test_no_camera_at_all(client):
+    printer = LivePrinter()
+    printer_cams = printer.__call__
+
+    def no_cams(url, timeout=5, headers=None):
+        if "/server/webcams/list" in url:
+            return Resp(json.dumps({"result": {"webcams": []}}).encode())
+        if "monitor.jpg" in url or "/webcam/" in url:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        return printer_cams(url, timeout, headers)
+    client.app.state.printer_get = no_cams
+    client.app.state.printer_post = printer.post
+    client.put("/api/printers/1/host", json={"host": "192.168.1.50"})
+    assert client.get("/api/printers/1/live").json()["still"] is False
+    assert client.get("/api/printers/1/camera.jpg").status_code == 404

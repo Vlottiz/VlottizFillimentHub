@@ -1866,7 +1866,10 @@ async function drawLive(p) {
   const busy = live.action?.state === "running";
   const printing = live.state === "printing" || live.state === "paused";
   const flip = cam ? [cam.flip_h ? "scaleX(-1)" : "", cam.flip_v ? "scaleY(-1)" : "", cam.rotation ? `rotate(${cam.rotation}deg)` : ""].join(" ").trim() : "";
-  const camHtml = !cam ? `<div class="cam none"><span class="small muted">No camera found on the printer.</span></div>`
+  const camHtml = !cam && live.still ? `<div class="cam" data-cam><img alt="Camera" data-still>
+        <span class="cam-name">Camera picture</span><span class="cam-age" hidden></span>
+        <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`
+    : !cam ? `<div class="cam none"><span class="small muted">No camera found on the printer.</span></div>`
     : cam.service === "iframe" ? `<div class="cam" data-cam><iframe src="${esc(cam.stream)}" title="${esc(cam.name)}" loading="lazy"></iframe>
         <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`
     : `<div class="cam" data-cam><img alt="${esc(cam.name)}" ${flip ? `style="transform:${flip}"` : ""}
@@ -1888,12 +1891,33 @@ async function drawLive(p) {
       <button type="button" data-ctl="level" ${printing || busy || !live.level_steps.length ? "disabled" : ""}
         title="${!live.level_steps.length ? "No bed levelling in this printer's Klipper setup" : printing ? "Not while printing" : live.level_steps.join(" → ")}">▦ Level bed</button>
     </div>`;
-  const img = box.querySelector(".cam img");
+  const img = box.querySelector(".cam img:not([data-still])");
   if (img && cam && !cam.service.startsWith("mjpeg") && cam.snapshot) {  // no live stream: a fresh snapshot every second
     state.camTimers[p.id] = setInterval(() => {
       if (!document.body.contains(img)) return clearInterval(state.camTimers[p.id]);
       if (!document.hidden) img.src = `${cam.snapshot}${cam.snapshot.includes("?") ? "&" : "?"}t=${Date.now()}`;
     }, 1000);
+  }
+  const still = box.querySelector("img[data-still]");
+  if (still) {  // a still picture the printer keeps updating while its camera is on: fetch a fresh one every 2 s
+    const ageEl = box.querySelector(".cam-age");
+    const load = async () => {
+      if (!document.body.contains(still)) return clearInterval(state.camTimers[p.id]);
+      if (document.hidden) return;
+      try {
+        const r = await fetch(`/api/printers/${p.id}/camera.jpg?t=${Date.now()}`);
+        if (!r.ok) throw new Error();
+        const age = Number(r.headers.get("X-Picture-Age"));
+        const url = URL.createObjectURL(await r.blob());
+        const old = still.src; still.src = url; if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        const stale = Number.isFinite(age) && age > 30;
+        ageEl.hidden = !stale;
+        if (stale) ageEl.textContent = `Picture from ${age < 3600 ? `${Math.round(age / 60) || 1} min` : `${Math.round(age / 3600)} h`} ago:
+          the camera is asleep. Wake it in the Snapmaker app or Orca's Device tab (▶).`;
+      } catch { ageEl.hidden = false; ageEl.textContent = "The camera picture didn't load."; }
+    };
+    load();
+    state.camTimers[p.id] = setInterval(load, 2000);
   }
   if (img) img.onerror = () => { img.replaceWith(Object.assign(document.createElement("span"), { className: "small muted", textContent: "The camera didn't load (is the printer on?)" })); };
   box.querySelector("[data-cam-full]")?.addEventListener("click", () => {

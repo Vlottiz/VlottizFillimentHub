@@ -2517,8 +2517,39 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         except (OSError, ValueError) as e:
             raise HTTPException(502, f"The printer didn't answer: {e}") from e
         live.pop("objects")
-        return {**live, "base": base, "webcams": moonraker.webcams(base, **_mk(app.state.printer_get)),
+        cams = moonraker.webcams(base, **_mk(app.state.printer_get))
+        still = None
+        if not cams:  # not listed in Moonraker (the U1's stock camera): look for a camera picture instead
+            still = camera_still_url(pid, base)
+        return {**live, "base": base, "webcams": cams, "still": bool(still),
                 "action": app.state.printer_actions.get(pid)}
+
+    still_cache: dict = {}
+
+    def camera_still_url(pid: int, base: str) -> str | None:
+        hit = still_cache.get(pid)
+        if hit and hit["base"] == base and time.time() - hit["at"] < 300:
+            return hit["url"]
+        url = moonraker.find_still(base, **_mk(app.state.printer_get))
+        still_cache[pid] = {"base": base, "url": url, "at": time.time()}
+        return url
+
+    @app.get("/api/printers/{pid}/camera.jpg")
+    def camera_still(pid: int):
+        """The printer's latest camera picture, for printers whose camera Moonraker doesn't list."""
+        _pr, base = printer_base(pid)
+        url = camera_still_url(pid, base)
+        if not url:
+            raise HTTPException(404, "No camera picture on this printer")
+        try:
+            data, age = moonraker.read_still(url, **_mk(app.state.printer_get))
+        except (OSError, ValueError) as e:
+            still_cache.pop(pid, None)
+            raise HTTPException(502, f"The camera picture didn't load: {e}") from e
+        headers = {"Cache-Control": "no-store"}
+        if age is not None:
+            headers["X-Picture-Age"] = str(int(age))
+        return Response(data, media_type="image/jpeg", headers=headers)
 
     class ControlIn(BaseModel):
         action: str               # light | home | level
