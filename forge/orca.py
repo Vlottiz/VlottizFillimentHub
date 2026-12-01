@@ -238,6 +238,15 @@ def active_user_dir(root: Path | None = None) -> Path | None:
     return root / "user" / folder / "filament"
 
 
+def account_dirs(root: Path | None = None) -> list[Path]:
+    """Every Orca account folder (user/default, and one per account you've signed in with)."""
+    root = root or config_dir()
+    user = (root / "user") if root else None
+    if not user or not user.is_dir():
+        return []
+    return sorted(d for d in user.iterdir() if d.is_dir() and re.fullmatch(r"[\w.-]+", d.name))
+
+
 def install_dirs(root: Path | None = None) -> list[Path]:
     """Folders the app may install into: the active one first, then any others."""
     out = []
@@ -426,7 +435,7 @@ def write_local_bundle(presets: list[dict], name: str, account_dir: Path) -> tup
                  "updated_time": now, "print_presets": meta.get("print_presets", []),
                  "filament_presets": files, "printer_presets": meta.get("printer_presets", [])})
     meta_path.write_text(json.dumps(meta, indent=4), encoding="utf-8")
-    return bid, [f"_local/{bid}/{p['name']}" for p in presets]
+    return bid, [f"_local/{bid}/{safe_filename(p['name'])}" for p in presets]  # Orca names them after the file
 
 
 # ---------------------------------------------- where values came from
@@ -508,6 +517,7 @@ def name_variants(profile_name: str, group: dict | None) -> set[str]:
     g = (group or {}).get("name", "").strip()
     if g:
         names.add(f"{g} {plain}")
+    names |= {safe_filename(n) for n in names if n}  # as Orca has it: / : * ? become _
     return {n.lower() for n in names if n}
 
 

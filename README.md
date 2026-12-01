@@ -23,8 +23,20 @@ Everything runs on your computer. Nothing is uploaded anywhere, including the AI
 
 ## Run it
 
-### Windows: the .exe (easiest)
-Download **Orbit.exe** from the repo's **Releases** page (or from the latest run under **Actions → Build Orbit → Artifacts**) and double-click it. Orbit opens in **its own app window** (no browser tabs or address bar), and a **planet icon** appears in the tray next to the clock:
+### Windows: the installer (easiest)
+Download **Orbit-Setup.exe** from the repo's **Releases** page (or the latest run under **Actions → Build Orbit →
+Artifacts → Orbit-windows**) and run it. It installs Orbit just for you, with no admin password, in
+`%LOCALAPPDATA%\Programs\Orbit`, adds it to the Start menu (and the desktop, if you like), and can start it when you
+sign in. Uninstall it from **Windows Settings → Apps**. Updates from inside Orbit replace the installed copy in place.
+
+Your filaments, profiles, spools, history and settings are **not** in the program folder: they're in
+`%LOCALAPPDATA%\Orbit`. Installing, updating, moving or uninstalling Orbit never touches them, so switching from the
+plain `Orbit.exe` to the installer keeps everything. (To move them to another computer: **Settings → Orca & backup →
+Download backup**, then restore it there.)
+
+`Orbit.exe` on its own still works too: put it in a folder of its own and double-click it.
+
+Orbit opens in **its own app window** (no browser tabs or address bar), and a **planet icon** appears in the tray next to the clock:
 
 - **Open Orbit:** opens the window again (or double-click the icon).
 - **Start with Windows:** Orbit starts quietly in the tray when you sign in.

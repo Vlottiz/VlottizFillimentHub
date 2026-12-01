@@ -61,6 +61,20 @@ def latest_release(get=_get, asset_name_: str | None = None) -> dict:
             "url": asset.get("browser_download_url") if asset else None, "size": asset.get("size") if asset else None}
 
 
+def fresh_env(env: dict | None = None) -> dict:
+    """The environment for starting the new Orbit as a separate program.
+
+    The Windows exe unpacks itself to a temporary _MEI folder each time it runs. Started from a running
+    Orbit, it would otherwise see the old one's settings and reuse the OLD folder, which disappears as the
+    old Orbit quits ("Directory ...\\_MEI...\\forge\\static does not exist"). This makes it unpack its own."""
+    env = dict(os.environ if env is None else env)
+    for k in list(env):
+        if k.startswith(("_PYI_", "_MEI")) or k in ("_MEIPASS2", "TCL_LIBRARY", "TK_LIBRARY"):
+            env.pop(k)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 class Updater:
     def __init__(self, current: str, exe: Path | None = None, get=_get, linux: bool | None = None):
         self.current = current
@@ -122,12 +136,12 @@ class Updater:
     def restart(self, exe: Path) -> None:
         if os.name != "nt":
             from .desktop import clean_env
-            env = {k: v for k, v in clean_env().items() if k not in ("APPIMAGE", "APPDIR", "ARGV0", "OWD")}
+            env = {k: v for k, v in fresh_env(clean_env()).items() if k not in ("APPIMAGE", "APPDIR", "ARGV0", "OWD")}
             subprocess.Popen([str(exe), "--after-update"], env=env, start_new_session=True, close_fds=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
         flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen([str(exe), "--after-update"], creationflags=flags, close_fds=True)
+        subprocess.Popen([str(exe), "--after-update"], creationflags=flags, close_fds=True, env=fresh_env())
 
     @staticmethod
     def clean_up(exe: Path | None = None) -> None:
