@@ -234,7 +234,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         fields = printer_setup.details(name)
         if not fields:
             raise HTTPException(404, "That printer isn't in Orca's list")
-        return {"name": printer_setup.guess_model_name(name), "fields": fields}
+        builtin = name not in printer_setup.catalog()
+        return {"name": printer_setup.guess_model_name(name), "fields": fields, "builtin": builtin}
 
     class PrinterLookupIn(BaseModel):
         model: str
@@ -2278,6 +2279,17 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             rows = db.all("SELECT * FROM usage WHERE kind = 'print' ORDER BY id DESC LIMIT ?", (limit,))
         return [usage_view(r) for r in rows]
 
+    @app.get("/api/usage/page")
+    def usage_page(size: int = 10, page: int = 1):
+        """Recent prints a page at a time (10, 25, 50 or 100 a page), newest first."""
+        if size not in (10, 25, 50, 100):
+            raise HTTPException(400, "size must be 10, 25, 50 or 100")
+        total = db.one("SELECT COUNT(*) AS n FROM usage WHERE kind = 'print'")["n"]
+        pages = max(1, -(-total // size))
+        page = min(max(1, page), pages)
+        rows = db.all("SELECT * FROM usage WHERE kind = 'print' ORDER BY id DESC LIMIT ? OFFSET ?", (size, (page - 1) * size))
+        return {"items": [usage_view(r) for r in rows], "total": total, "page": page, "pages": pages, "size": size}
+
     class UsageEdit(BaseModel):
         status: str | None = None     # counted, not_printed, failed
         percent: float | None = None  # how far a failed print got
@@ -2466,6 +2478,101 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         host = (body.host or "").strip()
         db.update("printers", pid, {"data": {**pr["data"], "host": host or None}})
         return sync_printer_jobs(db.one("SELECT * FROM printers WHERE id = ?", (pid,)))
+
+    # ------------------------------------------------- live: camera, lights, home, level
+    app.state.printer_post = None     # tests replace how Orbit sends commands to the printer
+    app.state.printer_actions = {}    # printer id → the home / level running now (or just finished)
+
+    def printer_base(pid: int) -> tuple[dict, str]:
+        pr = db.one("SELECT * FROM printers WHERE id = ?", (pid,))
+        if not pr:
+            raise HTTPException(404, "Printer not found")
+        host, _ = printer_host(pr)
+        if not host:
+            raise HTTPException(400, "Set the printer's network address first (Printers → Set up)")
+        try:
+            return pr, moonraker.connect(host, **_mk(app.state.printer_get))
+        except moonraker.PrinterError as e:
+            raise HTTPException(502, f"Can't reach the printer: {e}") from e
+
+    def live_state(base: str) -> dict:
+        get = app.state.printer_get
+        objs = moonraker.objects(base, **_mk(get))
+        lights = moonraker.light_objects(objs)
+        st = moonraker.query(base, ["print_stats", "display_status", "toolhead"] + [l["object"] for l in lights], **_mk(get))
+        ps, disp = st.get("print_stats") or {}, st.get("display_status") or {}
+        return {"objects": objs, "lights": [{**l, "on": moonraker.light_on(l["kind"], st.get(l["object"]) or {}),
+                                            "channels": len(((st.get(l["object"]) or {}).get("color_data") or [[0, 0, 0]])[0])}
+                                           for l in lights],
+                "state": ps.get("state") or "standby", "file": ps.get("filename") or None,
+                "progress": round(float(disp.get("progress") or 0) * 100, 1),
+                "homed": (st.get("toolhead") or {}).get("homed_axes") or "", "level_steps": moonraker.level_steps(objs)}
+
+    @app.get("/api/printers/{pid}/live")
+    def printer_live(pid: int):
+        """Camera, lights, and what the printer is doing, for the Printers page."""
+        _pr, base = printer_base(pid)
+        try:
+            live = live_state(base)
+        except (OSError, ValueError) as e:
+            raise HTTPException(502, f"The printer didn't answer: {e}") from e
+        live.pop("objects")
+        return {**live, "base": base, "webcams": moonraker.webcams(base, **_mk(app.state.printer_get)),
+                "action": app.state.printer_actions.get(pid)}
+
+    class ControlIn(BaseModel):
+        action: str               # light | home | level
+        light: str | None = None  # which light (its Klipper object), for action light
+        on: bool | None = None
+
+    @app.post("/api/printers/{pid}/control")
+    def printer_control(pid: int, body: ControlIn):
+        """Turn a light on or off, home the printer, or level the bed (not while it prints)."""
+        _pr, base = printer_base(pid)
+        post = app.state.printer_post or moonraker._post
+        try:
+            live = live_state(base)
+        except (OSError, ValueError) as e:
+            raise HTTPException(502, f"The printer didn't answer: {e}") from e
+        if body.action == "light":
+            light = next((l for l in live["lights"] if l["object"] == body.light), None) or (live["lights"][0] if live["lights"] else None)
+            if not light:
+                raise HTTPException(404, "No lights found in this printer's Klipper setup")
+            on = (not light["on"]) if body.on is None else body.on
+            try:
+                moonraker.run_gcode(base, moonraker.light_gcode(light, on, light["channels"]), post, timeout=20)
+            except (OSError, ValueError) as e:
+                raise HTTPException(502, f"The printer didn't take it: {e}") from e
+            return {"ok": True, "light": light["object"], "on": on}
+        if body.action not in ("home", "level"):
+            raise HTTPException(400, "action is light, home or level")
+        if live["state"] in ("printing", "paused"):
+            raise HTTPException(409, "It's printing: home and bed levelling wait until the print is done")
+        running = app.state.printer_actions.get(pid)
+        if running and running["state"] == "running":
+            raise HTTPException(409, f"Still busy: {running['label']}")
+        if body.action == "home":
+            steps, label = ["G28"], "Homing"
+        else:
+            steps, label = live["level_steps"], "Levelling the bed"
+            if not steps:
+                raise HTTPException(400, "This printer's Klipper setup has no bed levelling (no bed_mesh, z_tilt or "
+                                    "quad_gantry_level). Use the printer's own screen.")
+        job = {"action": body.action, "label": label, "steps": steps, "state": "running", "started": time.time(), "message": None}
+        app.state.printer_actions[pid] = job
+
+        def work():
+            try:
+                for step in steps:
+                    job["message"] = step
+                    moonraker.run_gcode(base, step, post)
+                job.update(state="done", message="Done", ended=time.time())
+            except Exception as e:  # noqa: BLE001
+                job.update(state="error", message=f"Stopped at {job['message']}: {e}", ended=time.time())
+
+        import threading
+        threading.Thread(target=work, name=f"printer-{body.action}", daemon=True).start()
+        return {"ok": True, "action": job}
 
     @app.post("/api/printers/{pid}/jobs/{jid}/count")
     def count_old_job(pid: int, jid: str):
@@ -2790,11 +2897,15 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def bg_favourites() -> list[str]:
         return list(db.get_setting("bg_favourites") or [])
 
+    def bg_kinds() -> list[str]:
+        return [k for k in (db.get_setting("bg_kinds") or list(backgrounds.KINDS)) if k in backgrounds.KINDS] or ["space"]
+
     def bg_pool(mode: str, items: list[dict]) -> list[dict]:
         if mode == "favourites":
             favs = set(bg_favourites())
             return [x for x in items if x["id"] in favs]
-        return items
+        kinds = set(bg_kinds())
+        return [x for x in items if x.get("kind", "space") in kinds] or items
 
     def bg_rotation(every: int) -> dict:
         """The random picture now and when it was picked. Per launch: kept in memory; timed: saved,
@@ -2832,6 +2943,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         saved = {x["id"] for x in items if lib.saved(x["id"]).is_file()}
         favs = set(bg_favourites())
         return {**choice, "current": current, "next_change_at": next_at, "note": note, "every_choices": list(BG_EVERY),
+                "kinds": bg_kinds(),
                 "favourites": [x for x in bg_favourites() if x in {i["id"] for i in items}],
                 "fetched_at": idx.get("fetched_at"), "error": idx.get("error"),
                 "items": [{**x, "saved": x["id"] in saved, "favourite": x["id"] in favs} for x in items]}
@@ -2856,6 +2968,18 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         cur = bg_rotation(choice["every"]).get("id")
         nxt = app.state.backgrounds.pick_random(pool, cur)
         set_bg_rotation(choice["every"], nxt["id"] if nxt else None)
+        return get_backgrounds()
+
+    class KindsIn(BaseModel):
+        kinds: list[str]
+
+    @app.put("/api/settings/background-kinds")
+    def set_bg_kinds(body: KindsIn):
+        """Which pictures Random picks from: deep space (Hubble, Webb), rocket launches (SpaceX), or both."""
+        kinds = [k for k in body.kinds if k in backgrounds.KINDS]
+        if not kinds:
+            raise HTTPException(400, "Keep at least one kind of picture")
+        db.set_setting("bg_kinds", kinds)
         return get_backgrounds()
 
     @app.post("/api/backgrounds/favourites/{nid}")

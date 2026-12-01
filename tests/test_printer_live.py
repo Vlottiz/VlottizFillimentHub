@@ -1,0 +1,107 @@
+"""Printers page: camera, lights, home, level bed; the built-in printer list; recent prints in pages."""
+import json
+import time
+import urllib.parse
+
+from forge import moonraker, printer_setup
+from tests.test_printer_jobs import FakePrinter, Resp
+from tests.test_spools import GCODE, _profile, client  # noqa: F401 - pytest fixture
+
+
+class LivePrinter(FakePrinter):
+    def __init__(self, state="standby", objs=None):
+        super().__init__()
+        self.state, self.sent = state, []
+        self.objs = objs or ["print_stats", "toolhead", "bed_mesh", "z_tilt", "led chamber_light", "output_pin beeper"]
+        self.light = [[0.0, 0.0, 0.0, 0.0]]
+
+    def __call__(self, url, timeout=5, headers=None):
+        if "/printer/objects/list" in url:
+            return Resp(json.dumps({"result": {"objects": self.objs}}).encode())
+        if "/printer/objects/query" in url:
+            return Resp(json.dumps({"result": {"status": {
+                "print_stats": {"state": self.state, "filename": "rose.gcode"}, "display_status": {"progress": 0.42},
+                "toolhead": {"homed_axes": ""}, "led chamber_light": {"color_data": self.light}}}}).encode())
+        if "/server/webcams/list" in url:
+            return Resp(json.dumps({"result": {"webcams": [
+                {"name": "U1 camera", "service": "mjpegstreamer", "stream_url": "/webcam/?action=stream",
+                 "snapshot_url": "/webcam/?action=snapshot", "flip_horizontal": True}]}}).encode())
+        return super().__call__(url, timeout, headers)
+
+    def post(self, url, body, timeout=5):
+        self.sent.append(body["script"])
+        if body["script"].startswith("SET_LED"):
+            self.light = [[1.0, 1.0, 1.0, 1.0]] if "RED=1" in body["script"] else [[0.0, 0.0, 0.0, 0.0]]
+        return Resp(b'{"result": "ok"}')
+
+
+def _connect(client, printer):
+    client.app.state.printer_get = printer
+    client.app.state.printer_post = printer.post
+    client.put("/api/printers/1/host", json={"host": "192.168.1.50"})
+
+
+def _wait(client):
+    for _ in range(50):
+        a = client.get("/api/printers/1/live").json()["action"]
+        if a and a["state"] != "running":
+            return a
+        time.sleep(0.02)
+    raise AssertionError("still running")
+
+
+def test_camera_lights_home_and_level(client):
+    printer = LivePrinter()
+    _connect(client, printer)
+    live = client.get("/api/printers/1/live").json()
+    assert live["webcams"][0]["stream"] == "http://192.168.1.50/webcam/?action=stream" and live["webcams"][0]["flip_h"]
+    assert live["lights"] == [{"object": "led chamber_light", "kind": "led", "name": "chamber_light", "on": False, "channels": 4}]
+    assert live["level_steps"] == ["G28", "Z_TILT_ADJUST", "G28 Z", "BED_MESH_CALIBRATE"] and live["state"] == "standby"
+
+    r = client.post("/api/printers/1/control", json={"action": "light"}).json()
+    assert r["on"] is True and printer.sent[-1] == "SET_LED LED=chamber_light RED=1 GREEN=1 BLUE=1 WHITE=1"
+    assert client.get("/api/printers/1/live").json()["lights"][0]["on"] is True
+    client.post("/api/printers/1/control", json={"action": "light"})
+    assert printer.sent[-1].endswith("WHITE=0")
+
+    client.post("/api/printers/1/control", json={"action": "home"})
+    assert _wait(client)["state"] == "done" and printer.sent[-1] == "G28"
+    client.post("/api/printers/1/control", json={"action": "level"})
+    assert _wait(client)["state"] == "done" and printer.sent[-4:] == ["G28", "Z_TILT_ADJUST", "G28 Z", "BED_MESH_CALIBRATE"]
+
+    printer.state = "printing"  # never move it mid-print; the light is fine
+    assert client.post("/api/printers/1/control", json={"action": "home"}).status_code == 409
+    assert client.post("/api/printers/1/control", json={"action": "light"}).status_code == 200
+
+
+def test_no_levelling_no_lights_and_no_address(client):
+    printer = LivePrinter(objs=["print_stats", "toolhead", "output_pin beeper"])
+    assert client.get("/api/printers/1/live").status_code == 400  # no address yet
+    _connect(client, printer)
+    live = client.get("/api/printers/1/live").json()
+    assert live["lights"] == [] and live["level_steps"] == []
+    assert client.post("/api/printers/1/control", json={"action": "level"}).status_code == 400
+    assert client.post("/api/printers/1/control", json={"action": "light"}).status_code == 404
+    assert moonraker.light_gcode({"kind": "output_pin", "name": "caselight"}, True) == "SET_PIN PIN=caselight VALUE=1"
+    assert moonraker.web_base("http://10.0.0.5:7125") == "http://10.0.0.5" and moonraker.web_base("http://u1.local") == "http://u1.local"
+
+
+def test_built_in_printer_list(client):
+    names = [r["name"] for r in client.get("/api/printer-catalog?q=bambu").json()["results"]]
+    assert "Bambu Lab X1 Carbon" in names and "Bambu Lab A1 mini" in names
+    d = client.get("/api/printer-catalog/details", params={"name": "Sovol SV08"}).json()
+    assert d["builtin"] and d["fields"]["bed_x"] == 350 and d["fields"]["max_accel"] == 40000
+    # Orca's own preset wins when it has the printer
+    assert [r["name"] for r in printer_setup.search("snapmaker u1")][0] == "Snapmaker U1 (0.4 nozzle)"
+    assert not any(r.get("builtin") and r["name"] == "Snapmaker U1" for r in printer_setup.search("snapmaker u1"))
+
+
+def test_recent_prints_in_pages(client):
+    from forge import spools
+    for i in range(23):
+        client.post("/api/usage/report", json={"job": f"print {i}", "usage": spools.parse_usage(GCODE)})
+    r = client.get("/api/usage/page?size=10&page=1").json()
+    assert r["total"] == 46 and r["pages"] == 5 and len(r["items"]) == 10  # two toolheads per print
+    last = client.get("/api/usage/page?size=25&page=9").json()
+    assert last["page"] == 2 and len(last["items"]) == 21
+    assert client.get("/api/usage/page?size=7").status_code == 400

@@ -252,6 +252,12 @@ Tips: big stores like Amazon often block apps. The maker's own page, the technic
 
 ## Setting up your printer
 
+Typing your printer's name searches OrcaSlicer's own printer library (a few hundred presets, found wherever Orca is
+installed), then Orbit's built-in list of about 60 popular printers (Bambu Lab, Prusa, Creality, Elegoo, Anycubic, Qidi,
+Flashforge, Sovol, Snapmaker, Voron, RatRig and more), so setup works even without Orca. Built-in specs are the maker's
+published numbers: check them on the Details step.
+
+
 The first time you open Orbit (after your username), and whenever you click **Printers → Add printer**:
 
 1. **Find it:** start typing your printer's name, like *Centauri*, *X1 Carbon* or *U1*. Orbit searches OrcaSlicer's own
@@ -350,6 +356,17 @@ weren't counted. For Klipper printers with Moonraker (the Snapmaker U1, Voron, E
   watching have a **Count it** button, in case you didn't already fix the spool by hand.
 
 It doesn't need Orca open or the Orbit Link plugin running.
+
+### Camera, lights, home and level bed (Printers page)
+Once Orbit can reach your printer (see above), its card on **Printers** also shows:
+
+- **The camera**, if the printer has one set up in Moonraker, with **Full screen**. MJPEG cameras stream live;
+  others refresh a snapshot every second.
+- **Lights**: a button for each light in the printer's Klipper setup (LEDs, NeoPixels, or a pin named like a light).
+- **Home** (G28) and **Level bed**: homes, squares the gantry if the printer can (Z tilt / quad gantry), then probes a
+  bed mesh. Both ask first, and wait while the printer is printing.
+
+**Recent prints** (Spools page) shows 10, 25, 50 or 100 prints a page, with Newer / Older.
 
 ### Usage charts
 
@@ -515,6 +532,8 @@ telescopes, from NASA's public image library (no account needed). Orbit runs sev
 240 pictures; ones it has shown are saved, so they work offline. Photos of telescope hardware, launches and talks are
 left out (NASA's captions for those mention galaxies too).
 
+- **Pictures to use:** deep space (Hubble and Webb), rocket launches (SpaceX Falcon 9, Falcon Heavy, Dragon, Starship),
+  or both. The gallery can show each kind on its own.
 - **Random** or **Random favourites**, changing each time Orbit starts or every 5 min, 10 min, 30 min, 1 h, 5 h or 24 h
   of real time (the clock keeps running while Orbit is closed). **Shuffle** (bottom left) picks another now.
 - **Favourites:** tap the heart on any picture in the gallery; the **Favourites** filter shows just those.

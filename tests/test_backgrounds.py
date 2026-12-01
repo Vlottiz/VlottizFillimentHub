@@ -62,7 +62,7 @@ def test_library_refreshes_daily_saves_images_and_survives_offline(tmp_path):
     lib = backgrounds.Library(tmp_path / "bg", get=nasa)
     idx = lib.refresh()
     assert [x["id"] for x in idx["items"]] == ["jwst-thing", "hubble-crab", "hubble-ngc1300"] and idx["error"] is None
-    assert len(nasa.calls) == len(backgrounds.QUERIES)  # galaxies, nebulae, clusters, ... from Hubble and Webb
+    assert len(nasa.calls) == len(backgrounds.QUERIES) + len(backgrounds.LAUNCH_QUERIES)  # deep space, then launches
     n = len(nasa.calls)
     lib.refresh()
     assert len(nasa.calls) == n  # once a day
@@ -171,3 +171,39 @@ def test_old_daily_setting_becomes_random_every_24_hours(client):
     client.app.state.db.set_setting("background", {"mode": "daily", "id": None})
     r = client.get("/api/backgrounds").json()
     assert r["mode"] == "random" and r["every"] == 86400
+
+
+LAUNCHES = {"collection": {"items": [
+    _item("crew9", "NASA's SpaceX Crew-9 Launch", "2024-09-28", desc="A SpaceX Falcon 9 rocket lifts off.", keywords=("SpaceX",)),
+    _item("fh-rollout", "SpaceX Falcon Heavy Rollout for Europa Clipper", "2024-10-10", desc="At Launch Complex 39A.", keywords=("Falcon",)),
+    _item("presser", "Crew-9 Prelaunch News Conference", "2024-09-27", desc="SpaceX and NASA officials.", keywords=("SpaceX",)),
+    _item("walkout", "Crew-8 Walkout", "2024-03-03", desc="Astronauts walk to the SpaceX Dragon.", keywords=("SpaceX",)),
+]}}
+
+
+def test_spacex_launches_are_their_own_kind(tmp_path):
+    got = backgrounds.parse_search(LAUNCHES, "launch")
+    assert [x["id"] for x in got] == ["fh-rollout", "crew9"] and {x["kind"] for x in got} == {"launch"}  # no press or walkout photos
+    assert backgrounds.parse_search(LAUNCHES, "space") == []  # not deep space
+
+    class Nasa(FakeNasa):
+        def __call__(self, url, timeout=20):
+            if url.startswith(backgrounds.SEARCH) and "spacex" in url.lower().replace("%20", " "):
+                return json.dumps(LAUNCHES).encode()
+            return super().__call__(url, timeout)
+    idx = backgrounds.Library(tmp_path / "bg", get=Nasa()).refresh()
+    kinds = {x["id"]: x["kind"] for x in idx["items"]}
+    assert kinds["crew9"] == "launch" and kinds["hubble-crab"] == "space"
+
+
+def test_choose_which_kinds_random_uses(client):
+    client.app.state.backgrounds.get = type("N", (FakeNasa,), {"__call__": lambda self, url, timeout=20: (
+        json.dumps(LAUNCHES).encode() if url.startswith(backgrounds.SEARCH) and "spacex" in url.lower()
+        else FakeNasa.__call__(self, url, timeout))})()
+    r = client.post("/api/backgrounds/refresh").json()
+    assert r["kinds"] == ["space", "launch"] and {x["kind"] for x in r["items"]} == {"space", "launch"}
+    r = client.put("/api/settings/background-kinds", json={"kinds": ["launch"]}).json()
+    assert r["kinds"] == ["launch"]
+    for _ in range(6):
+        assert client.post("/api/backgrounds/shuffle").json()["current"]["kind"] == "launch"
+    assert client.put("/api/settings/background-kinds", json={"kinds": []}).status_code == 400

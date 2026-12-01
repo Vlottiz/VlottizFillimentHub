@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from statistics import median
 
-from . import lookup, orca, orca_link
+from . import lookup, orca, orca_link, printer_catalog
 
 # key: (label, low, high)
 SPECS = {
@@ -74,13 +74,16 @@ def search(query: str, limit: int = 25) -> list[dict]:
             out.append({"name": name, "vendor": path.parent.parent.name if not is_user else "yours", "user": is_user})
     # "0.4 nozzle" first: it's what most people have
     out.sort(key=lambda x: (x["user"] is False and "0.4" not in x["name"], len(x["name"]), x["name"]))
+    # Orbit's own list of popular printers, for any Orca doesn't have here (Orca's library not found, or not installed)
+    have = [x["name"].lower() for x in out]
+    out += [b for b in printer_catalog.search(words) if not any(h.startswith(b["name"].lower()) for h in have)]
     return out[:limit]
 
 
 def details(name: str) -> dict:
     files = catalog()
     if name not in files:
-        return {}
+        return printer_catalog.fields(name)
     return orca_link.printer_fields(orca_link.resolve(name, files))
 
 

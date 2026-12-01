@@ -54,6 +54,44 @@ FORUM_SITES = ("reddit.com", "forum.", "community.", "discord", "facebook.com")
 
 
 # ------------------------------------------------------------ Orca profiles
+def windows_install_dirs() -> list[Path]:
+    """Where Orca is installed on Windows, wherever you put it: its uninstall entry in the registry."""
+    if platform.system() != "Windows":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    found = []
+    keys = [(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")]
+    for hive, path in keys:
+        try:
+            with winreg.OpenKey(hive, path) as root:
+                for i in range(winreg.QueryInfoKey(root)[0]):
+                    try:
+                        with winreg.OpenKey(root, winreg.EnumKey(root, i)) as k:
+                            name = str(winreg.QueryValueEx(k, "DisplayName")[0])
+                            if "orca" not in name.lower() or "slicer" not in name.lower():
+                                continue
+                            for value in ("InstallLocation", "DisplayIcon", "UninstallString"):
+                                try:
+                                    raw = str(winreg.QueryValueEx(k, value)[0]).strip().strip('"').split('",')[0].split(",")[0]
+                                except OSError:
+                                    continue
+                                p = Path(raw)
+                                p = p if p.suffix.lower() != ".exe" else p.parent
+                                if (p / "resources").is_dir():
+                                    found.append(p)
+                                    break
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return found
+
+
 def resource_dirs() -> list[Path]:
     """Folders holding Orca's bundled vendor profiles: the install folder and the settings folder."""
     out = []
@@ -66,6 +104,7 @@ def resource_dirs() -> list[Path]:
                      os.environ.get("LOCALAPPDATA") and str(Path(os.environ["LOCALAPPDATA"]) / "Programs")):
             if base:
                 out.append(Path(base) / "OrcaSlicer" / "resources" / "profiles")
+        out += [d / "resources" / "profiles" for d in windows_install_dirs()]
     elif system == "Darwin":
         out.append(Path("/Applications/OrcaSlicer.app/Contents/Resources/profiles"))
     else:

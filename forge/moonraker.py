@@ -141,3 +141,94 @@ def host_from_orca(orca_printer: str | None, root: Path | None = None) -> str | 
     if port and not urllib.parse.urlsplit(host if "://" in host else "http://" + host).port:
         host = f"{host.rstrip('/')}:{port}"
     return host
+
+
+# ------------------------------------------------------------- camera, lights, home, level
+LIGHT_TYPES = ("led", "neopixel", "dotstar", "pca9533", "pca9632", "output_pin")
+LIGHT_WORDS = ("light", "lamp", "led", "caselight", "chamber", "illum")
+
+
+def _post(url: str, body: dict, timeout: float = TIMEOUT):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"User-Agent": "Orbit", "Content-Type": "application/json"})
+    return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 - a printer on your network
+
+
+def web_base(base: str) -> str:
+    """Where the printer's web page (and camera) lives: Moonraker's address without its own port."""
+    u = urllib.parse.urlsplit(base)
+    return f"{u.scheme}://{u.hostname}" if u.port == DEFAULT_PORT else base
+
+
+def webcams(base: str, get=_get) -> list[dict]:
+    try:
+        data = _json(f"{base}/server/webcams/list", get)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for w in data.get("webcams") or []:
+        if not isinstance(w, dict) or w.get("enabled") is False:
+            continue
+        stream, snap = str(w.get("stream_url") or ""), str(w.get("snapshot_url") or "")
+        absolute = lambda u: (web_base(base) + u) if u.startswith("/") else u  # noqa: E731
+        out.append({"name": w.get("name") or "Camera", "service": w.get("service") or "mjpegstreamer",
+                    "stream": absolute(stream) if stream else None, "snapshot": absolute(snap) if snap else None,
+                    "flip_h": bool(w.get("flip_horizontal")), "flip_v": bool(w.get("flip_vertical")),
+                    "rotation": int(w.get("rotation") or 0)})
+    return out
+
+
+def objects(base: str, get=_get) -> list[str]:
+    return [str(o) for o in _json(f"{base}/printer/objects/list", get).get("objects") or []]
+
+
+def light_objects(objs: list[str]) -> list[dict]:
+    out = []
+    for o in objs:
+        kind, _, name = o.partition(" ")
+        if kind in LIGHT_TYPES and name and (kind != "output_pin" or any(w in name.lower() for w in LIGHT_WORDS)):
+            out.append({"object": o, "kind": kind, "name": name})
+    return out
+
+
+def query(base: str, objs: list[str], get=_get) -> dict:
+    if not objs:
+        return {}
+    qs = "&".join(urllib.parse.quote(o) for o in objs)
+    return _json(f"{base}/printer/objects/query?{qs}", get).get("status") or {}
+
+
+def light_on(kind: str, st: dict) -> bool | None:
+    if kind == "output_pin":
+        v = st.get("value")
+        return None if v is None else float(v) > 0
+    data = st.get("color_data")
+    if not data:
+        return None
+    return any(float(c) > 0 for px in data for c in px)
+
+
+def light_gcode(light: dict, on: bool, channels: int = 3) -> str:
+    v = 1 if on else 0
+    if light["kind"] == "output_pin":
+        return f"SET_PIN PIN={light['name']} VALUE={v}"
+    return f"SET_LED LED={light['name']} RED={v} GREEN={v} BLUE={v}" + (f" WHITE={v}" if channels >= 4 else "")
+
+
+def level_steps(objs: list[str]) -> list[str]:
+    """Home, square the gantry if the printer can, then probe a bed mesh: Klipper's standard commands."""
+    names = {o.split(" ")[0] for o in objs}
+    steps = ["G28"]
+    if "quad_gantry_level" in names:
+        steps += ["QUAD_GANTRY_LEVEL", "G28 Z"]
+    elif "z_tilt" in names:
+        steps += ["Z_TILT_ADJUST", "G28 Z"]
+    if "bed_mesh" in names:
+        steps += ["BED_MESH_CALIBRATE"]
+    return steps if len(steps) > 1 else []
+
+
+def run_gcode(base: str, script: str, post=_post, timeout: float = 900) -> None:
+    """Send G-code; Moonraker answers when it's done (levelling can take minutes)."""
+    with post(f"{base}/printer/gcode/script", {"script": script}, timeout=timeout) as r:
+        r.read()
