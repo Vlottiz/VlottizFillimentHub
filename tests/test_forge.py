@@ -558,7 +558,7 @@ def test_install_keeps_exactly_one_copy_and_remove(client, tmp_path):
     (other / "Giantarm PLA Silk Silver @Snapmaker U1.json").write_bytes(raw)
 
     st = client.get(f"/api/profiles/{pid}/orca-status").json()
-    assert st["installed"] and len(st["copies"]) == 3 and not st["up_to_date"]
+    assert st["installed"] and len(st["copies"]) == 2 and not st["up_to_date"]  # the other account's copy isn't counted
 
     r = client.post(f"/api/profiles/{pid}/install", json={"target_dir": target}).json()
     assert r["status"] == "installed" and len(r["removed"]) == 2

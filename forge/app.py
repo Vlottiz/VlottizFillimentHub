@@ -155,6 +155,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if group.get("as_vendor") and group.get("name", "").strip():
                 settings["filament_vendor"] = group["name"].strip()
             name = profile["name"] if in_bundle else orca.group_name(profile["name"], group)
+        # Orca names a preset after its file, and a file name can't hold / : * ? and the like, so
+        # "CR-White (255/255/255)" is "CR-White (255_255_255)" in Orca: use that name everywhere
+        name = orca.safe_filename(name)
         return orca.to_preset(
             name, settings, material=profile.get("material"),
             inherits=profile.get("inherits"), compatible_printers=compat_for(profile),
@@ -797,8 +800,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         want = preset_for(p)
         copies = [{"path": c["path"], "name": c["name"], "kind": c["kind"], "account": c["account"],
                    "up_to_date": c["content"] == want} for c in _orca_copies(p)]
-        return {"copies": copies, "installed": bool(copies),
-                "up_to_date": any(c["up_to_date"] and c["kind"] == "user" for c in copies) and len(copies) == 1,
+        # only the Orca account in use counts: copies in your other Orca accounts don't show up in Orca
+        active = orca.active_user_dir()
+        counted = [c for c in copies if not active or c["account"] == active.parent.name]
+        return {"copies": counted, "installed": bool(counted),
+                "up_to_date": any(c["up_to_date"] and c["kind"] == "user" for c in counted) and len(counted) == 1,
                 "orca_running": orca.orca_running()}
 
     @app.post("/api/profiles/{pid}/install")
@@ -1547,6 +1553,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         p = _find_profile_for({"name": n})
         if p:
             return p
+        # Orca's name has _ where the profile's name has / : * ? (they can't be in a file name)
+        safe = orca.safe_filename(n).lower()
+        for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL ORDER BY id"):
+            if safe in {orca.safe_filename(v).lower() for v in orca.name_variants(p["name"], orca_group())}:
+                return p
         # made under an older username: 'VlottizFF Giantarm PLA @U1' is still your 'Giantarm PLA @U1'
         low = n.lower()
         for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL AND shared_from IS NULL ORDER BY id"):

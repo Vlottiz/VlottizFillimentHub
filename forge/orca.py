@@ -435,7 +435,7 @@ def write_local_bundle(presets: list[dict], name: str, account_dir: Path) -> tup
                  "updated_time": now, "print_presets": meta.get("print_presets", []),
                  "filament_presets": files, "printer_presets": meta.get("printer_presets", [])})
     meta_path.write_text(json.dumps(meta, indent=4), encoding="utf-8")
-    return bid, [f"_local/{bid}/{p['name']}" for p in presets]
+    return bid, [f"_local/{bid}/{safe_filename(p['name'])}" for p in presets]  # Orca names them after the file
 
 
 # ---------------------------------------------- where values came from
@@ -517,6 +517,7 @@ def name_variants(profile_name: str, group: dict | None) -> set[str]:
     g = (group or {}).get("name", "").strip()
     if g:
         names.add(f"{g} {plain}")
+    names |= {safe_filename(n) for n in names if n}  # as Orca has it: / : * ? become _
     return {n.lower() for n in names if n}
 
 

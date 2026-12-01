@@ -54,8 +54,8 @@ def test_plugin_round_trip(client):
     assert client.post("/api/orca/plugin/poll", json={"done": []}).json()["commands"] == []  # not sent twice
     st = client.get("/api/orca/plugin").json()
     assert st["connected"] and st["version"] == "0.1.0" and st["commands"][-1]["state"] == "sent"
-    assert st["outdated"] is True and st["latest"] == "0.3.1"  # an old plugin: Orbit says to reinstall
-    client.post("/api/orca/plugin/poll", json={"version": "0.3.1", "how": "auto", "done": []})
+    assert st["outdated"] is True and st["latest"] == "0.3.2"  # an old plugin: Orbit says to reinstall
+    client.post("/api/orca/plugin/poll", json={"version": "0.3.2", "how": "auto", "done": []})
     st = client.get("/api/orca/plugin").json()
     assert st["outdated"] is False and st["how"] == "auto"
     # it reports back
@@ -155,3 +155,24 @@ def test_bundle_goes_into_every_orca_account_folder(tmp_path, monkeypatch):
     c.put("/api/printers/1/toolheads/1", json={"profile_id": p["id"], "push_to_orca": True})
     for acct in ("default", "1234567"):
         assert list((root / "user" / acct / "_local").glob("*/filament/*Walnut*.json")), acct
+
+
+def test_names_with_slashes_load_and_match(client, monkeypatch):
+    """'CR-White (255/255/255)': a file name can't hold '/', so Orca knows it as '(255_255_255)'."""
+    f = client.post("/api/filaments", json={"brand": "Creality", "name": "PETG Basic CR-White (255/255/255)",
+                                            "material": "PETG", "spec": {}}).json()
+    p = client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+    r = client.put("/api/printers/1/toolheads/1", json={"profile_id": p["id"], "push_to_orca": True}).json()
+    got = client.post("/api/orca/plugin/poll", json={"version": "0.3.2", "done": []}).json()["commands"][0]
+    assert all("/255" not in n.rsplit("/", 1)[-1] and "255_255_255" in n for n in got["names"]), got["names"]
+    files = list((client.root / "user" / "default" / "_local").glob("*/filament/*255_255_255*.json"))
+    assert files and json.loads(files[0].read_text())["name"].endswith("(255_255_255) @Snapmaker U1")
+    # the plugin finds it under Orca's name, even if it was asked for the old one with slashes
+    mod, st = _plugin_module(monkeypatch, [], [f"_local/{got['bundle_id']}/Creality PETG Basic CR-White (255_255_255) @Snapmaker U1"])
+    old = {**got, "names": ["Vlottiz Creality PETG Basic CR-White (255/255/255) @Snapmaker U1",  # what Orbit 1.0.60 sent
+                            f"_local/{got['bundle_id']}/Creality PETG Basic CR-White (255/255/255) @Snapmaker U1"]}
+    assert mod.load(old).endswith("(255_255_255) @Snapmaker U1")
+    # and when Orca reports that name in a slot, Orbit knows which profile it is
+    client.post("/api/orca/plugin/poll", json={"version": "0.3.2", "done": [{"id": got["id"], "ok": True,
+                                                                           "name": mod.load(old)}]})
+    assert client.get(f"/api/profiles/{p['id']}").json()["loaded_in"][0]["toolhead"] == 1

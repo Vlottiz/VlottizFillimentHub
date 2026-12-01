@@ -5,7 +5,7 @@
 # name = "Orbit Link"
 # description = "Loads filaments into Orca's filament slots when you pick a toolhead in Orbit, without restarting Orca."
 # author = "VlottizFF"
-# version = "0.3.1"
+# version = "0.3.2"
 # ///
 """Orbit Link (OrcaSlicer 2.5.2 or newer).
 
@@ -26,6 +26,7 @@ If a filament preset has unsaved edits, Orca asks you what to do with them first
 normal and the plugin waits for your answer.
 """
 import json
+import re
 import threading
 import time
 import urllib.request
@@ -33,7 +34,7 @@ import urllib.request
 import orca
 
 APP = "http://127.0.0.1:8765"
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 POLL_SECONDS = 2
 
 _stop = threading.Event()
@@ -52,13 +53,20 @@ def filament_names():
     return set(orca.host.preset_bundle().filaments.preset_names())
 
 
+def same(name):
+    """A name the way Orca stores it: the part after _local/<bundle>/, with / : * ? etc. as _
+    (Orca names presets after their files), in any letter case."""
+    bare = re.sub(r"^_(local|subscribed)/[^/]+/", "", name)
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", bare).strip(" .").lower()
+
+
 def find(wanted, names):
-    """The first wanted name Orca has; else the same preset under another folder prefix or case."""
+    """The first wanted name Orca has; else the same preset under another folder, file-safe name or case."""
     pick = next((n for n in wanted if n in names), None)
     if pick:
         return pick
-    bare = {w.rsplit("/", 1)[-1].lower() for w in wanted}
-    return next((n for n in sorted(names) if n.rsplit("/", 1)[-1].lower() in bare), None)
+    keys = {same(w) for w in wanted}
+    return next((n for n in sorted(names) if same(n) in keys), None)
 
 
 def why_missing(cmd, names):
