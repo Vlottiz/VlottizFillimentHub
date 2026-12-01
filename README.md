@@ -57,7 +57,8 @@ Free, no account, no cloud. Updates itself.
 | <img src="docs/screenshots/toolhead.jpg" alt="Choosing what's in a toolhead" width="420"><br>**Load a toolhead:** pick the filament and spool; it goes straight into Orca. | <img src="docs/screenshots/friends.jpg" alt="Friends page" width="420"><br>**Friends:** share profiles with people you trust. |
 | <img src="docs/screenshots/ai-helper.jpg" alt="AI helper with Ask the AI and computer requirements" width="420"><br>**AI helper:** ask questions; checks your computer can run it. | <img src="docs/screenshots/orca-and-backup.jpg" alt="Orca and backup settings" width="420"><br>**Orca & backups:** your group in Orca, snapshots and backups. |
 | <img src="docs/screenshots/health-check.jpg" alt="Health check: what still needs setting up" width="420"><br>**Health check:** what still needs doing, with a fix button for each. | <img src="docs/screenshots/backgrounds.jpg" alt="Background picker with NASA pictures" width="420"><br>**Backgrounds:** NASA pictures, random every few minutes or your favourites. |
-| <img src="docs/screenshots/linked-profiles.jpg" alt="Linking similar profiles" width="420"><br>**Link similar filaments:** calibrate one wood, all four get the result. | <img src="docs/screenshots/updates.jpg" alt="Updates and start with Windows" width="420"><br>**Updates:** Orbit updates itself and can start with Windows. |
+| <img src="docs/screenshots/linked-profiles.jpg" alt="Linking similar profiles" width="420"><br>**Link similar filaments:** calibrate one wood, all four get the result. | <img src="docs/screenshots/fix-a-problem.jpg" alt="Fix a print problem" width="380"><br>**Fix a print problem:** describe it (or add a photo); get safe changes to try as a trial profile. |
+| <img src="docs/screenshots/updates.jpg" alt="Updates and start with Windows" width="420"><br>**Updates:** Orbit updates itself and can start with Windows. | |
 
 ## Get started in 5 minutes
 

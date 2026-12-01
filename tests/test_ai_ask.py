@@ -39,3 +39,14 @@ def test_computer_requirements(client):
     assert big["overall"] == "ok" and big["rows"]["vram"] == "ok"
     low = sysinfo.verdict({"x64": True, "ram_gb": 4, "disk_free_gb": 3, "cpus": 2, "gpu": "cpu"})
     assert low["overall"] == "low" and low["rows"]["disk"] == "low"
+
+
+def test_diagnose_without_a_photo_says_so():
+    from forge import troubleshoot
+    sent = []
+    chat = lambda msgs, schema=None: sent.append(msgs) or '{"issues": [{"id": "stringing", "confidence": 1, "evidence": "user said"}], "summary": "Stringing."}'
+    troubleshoot.diagnose_with_ai(chat, "stringing and VFA", [], "PLA", {})
+    text = sent[0][1]["content"]
+    assert "NO PHOTO IS ATTACHED" in text and "images" not in sent[0][1]
+    troubleshoot.diagnose_with_ai(chat, "stringing", [b"\xff\xd8x"], "PLA", {})
+    assert "Look at the attached photo" in sent[1][1]["content"] and sent[1][1]["images"]
