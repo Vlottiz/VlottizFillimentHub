@@ -3193,6 +3193,73 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         db.set_setting("ai", ai.settings)
         return ai_status()
 
+    @app.get("/api/ai/system")
+    def ai_system():
+        """This computer against what the AI helper needs (minimum and recommended)."""
+        from .ai import sysinfo
+        info = sysinfo.system_info(DATA_DIR)
+        return {"info": info, **sysinfo.verdict(info)}
+
+    ASK_GUIDE = """You are the helper inside Orbit, a desktop app for 3D-printing filament with OrcaSlicer.
+Answer the user's question briefly and plainly (a few sentences or a short list), for someone who isn't technical.
+You know 3D printing well: filament types (PLA, PETG, ABS, ASA, TPU, nylon, silk, matte, wood/rosewood, CF), temperatures,
+drying, storage, bed adhesion, stringing, warping, first layers, calibration (temperature tower, flow rate, pressure
+advance, retraction, max volumetric speed), and OrcaSlicer settings.
+If the question is about the user's own spools, printers or filaments, use ONLY the facts below; say so if they don't cover it.
+Never invent numbers about their spools. If you're not sure, say what to check instead.
+
+Where things are in Orbit:
+- Filaments: every filament you own. Profiles: your Orca filament presets, made from a filament + printer; "Export to Orca" or
+  the VlottizFF bundle puts them in Orca. Look up settings: finds manufacturer/community values for a profile.
+- Calibrate: step-by-step tests (temperature tower, flow, pressure advance, retraction, max flowrate), type in your result.
+- Spools: what's left on each spool, Weigh to correct it, Tag for QR/NFC spool tags, Usage for charts, "Will it fit?" after
+  slicing. Prints are counted from the printer's own history (Printers page) and from Orca's post-processing hook.
+- Printers: printer details, which filament/spool is in each toolhead (click a toolhead), link to Orca, printer address.
+- Friends: share filaments and profiles. Settings: Health check (what needs fixing), backups, phone, AI helper, background.
+"""
+
+    def ask_facts() -> str:
+        lines = []
+        for pr in db.all("SELECT * FROM printers ORDER BY id"):
+            d = pr["data"] or {}
+            loaded = d.get("loaded") or {}
+            heads = ", ".join(f"T{k}: {(v or {}).get('name', '?').split(' @')[0]}" for k, v in sorted(loaded.items()) if v) or "nothing loaded"
+            lines.append(f"Printer {pr['name']} ({d.get('toolheads') or 1} toolheads, {d.get('nozzle_diameter') or '?'} mm nozzle): {heads}")
+        for sp in db.all("SELECT * FROM spools WHERE status = 'active' ORDER BY id LIMIT 40"):
+            v = spool_view(sp)
+            left = f"{sp['remaining_g']:.0f} g left" if sp["remaining_g"] is not None else "amount unknown"
+            lines.append(f"Spool {v['label']}: {left}")
+        names = [r["name"] for r in db.all("SELECT name FROM profiles ORDER BY id DESC LIMIT 30")]
+        if names:
+            lines.append("Profiles: " + "; ".join(names))
+        recent = db.all("SELECT job, grams, created FROM usage WHERE kind = 'print' ORDER BY id DESC LIMIT 5")
+        if recent:
+            lines.append("Recent prints: " + "; ".join(f"{r['job']} ({r['grams']:.1f} g)" for r in recent))
+        return "\n".join(lines) or "No printers, spools or profiles yet."
+
+    class AskIn(BaseModel):
+        question: str
+        history: list[dict] = []  # earlier turns: [{"role": "user"|"assistant", "content": "..."}]
+
+    @app.post("/api/ai/ask")
+    def ai_ask(body: AskIn):
+        """Ask the AI helper a question: 3D printing, filament, OrcaSlicer, or your own spools and printers."""
+        q = body.question.strip()
+        if not q:
+            raise HTTPException(400, "Type a question first")
+        if not ai.ready():
+            raise HTTPException(409, "The AI helper isn't running yet. Start it in Settings → AI helper first.")
+        msgs = [{"role": "system", "content": ASK_GUIDE + "\nThe user's setup right now:\n" + ask_facts()}]
+        for h in body.history[-6:]:
+            if h.get("role") in ("user", "assistant") and isinstance(h.get("content"), str):
+                msgs.append({"role": h["role"], "content": h["content"][:2000]})
+        msgs.append({"role": "user", "content": q[:2000]})
+        try:
+            answer = ai.chat(msgs, timeout=240, temperature=0.3)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"The AI didn't answer: {e}") from e
+        return {"answer": answer.strip()}
+
     @app.post("/api/ai/extract")
     def ai_extract_route(
         url: str | None = Form(None),

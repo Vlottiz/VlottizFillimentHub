@@ -2991,7 +2991,10 @@ async function pollAI() {
   const st = await api("/api/ai/status").catch(() => null);
   if (!st) return;
   aiDot(st);
-  if (!$("#ai-body").hidden && $("#view-settings").classList.contains("active")) drawAIStatus(st);
+  if (!$("#ai-body").hidden && $("#view-settings").classList.contains("active")) {
+    drawAIStatus(st);
+    if ((st.state === "ready") !== drawAsk.ready) drawAsk(st);  // the box unlocks as soon as the AI is up
+  }
   if (BUSY.has(st.state) || st.busy) pollAI._t = setTimeout(pollAI, 1000);
 }
 
@@ -3029,6 +3032,7 @@ async function renderAI() {
   const sel = (name, opts) => `<select name="${name}">${opts.map(([v, l]) =>
     `<option value="${v}" ${s[name] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   $("#ai-body").innerHTML = `
+    <div class="card ask-card" id="ask-card"></div>
     <div class="cards wide">
       <div class="card" id="ai-status"></div>
       <div class="card">
@@ -3041,6 +3045,7 @@ async function renderAI() {
         </ul>
       </div>
     </div>
+    <div class="card" id="ai-spec"><div class="title">What your computer needs</div><p class="small muted">Checking this computer…</p></div>
     <h2>Settings</h2>
     <form id="ai-form" class="card">
       <div class="row">
@@ -3080,7 +3085,98 @@ async function renderAI() {
   });
   drawAIStatus(st);
   aiDot(st);
+  drawAsk(st);
+  drawSpec();
   if (BUSY.has(st.state) || st.busy) pollAI();
+}
+
+/* Ask the AI: plain questions about printing, filament, Orca, or your own spools and printers. */
+const ASK_EXAMPLES = ["What temperature should I print PETG at?", "How do I stop stringing?", "How much Rosewood do I have left?",
+  "Do I need to dry my PLA?", "What does pressure advance do?", "Why is my first layer not sticking?"];
+
+function askFormat(text) {
+  // light formatting: **bold**, `code`, bullet and numbered lists, paragraphs
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const out = []; let list = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const m = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (m) { if (!list) { list = []; out.push(list); } list.push(inline(m[1])); continue; }
+    list = null;
+    if (line) out.push(`<p>${inline(line.replace(/^#+\s*/, ""))}</p>`);
+  }
+  return out.map((x) => Array.isArray(x) ? `<ul>${x.map((i) => `<li>${i}</li>`).join("")}</ul>` : x).join("");
+}
+
+function drawAsk(st) {
+  const box = $("#ask-card");
+  if (!box) return;
+  const chat = state.aiChat || (state.aiChat = []);
+  const ready = st.state === "ready";
+  drawAsk.ready = ready;
+  box.innerHTML = `
+    <div class="title">Ask the AI</div>
+    <p class="small muted">Questions about printing, filament, OrcaSlicer or Orbit. It also knows your printers, what's loaded and
+      what's left on your spools. It runs on this computer: nothing is sent anywhere.</p>
+    <div class="ask-log" id="ask-log">${chat.map((m) => `<div class="ask-msg ${m.role}">${m.role === "user" ? esc(m.content)
+      : m.pending ? `<span class="ask-dots"><i></i><i></i><i></i></span> Thinking…` : m.error ? `<span class="warn-text" style="display:inline">${esc(m.content)}</span>`
+      : askFormat(m.content)}</div>`).join("") || `<div class="ask-empty">${ready ? "Try one of these:" : "Start the AI helper below, then ask away. For example:"}
+      <div class="ask-chips">${ASK_EXAMPLES.map((q) => `<button type="button" class="chip-btn" data-ask="${esc(q)}" ${ready ? "" : "disabled"}>${esc(q)}</button>`).join("")}</div></div>`}</div>
+    <form class="ask-form" id="ask-form">
+      <textarea name="q" rows="2" placeholder="${ready ? "Ask a question… (Enter to send, Shift+Enter for a new line)" : "The AI helper isn't running yet: start it below"}" ${ready ? "" : "disabled"}></textarea>
+      <div class="ask-actions">
+        <button class="primary" type="submit" ${ready ? "" : "disabled"}>Ask</button>
+        ${chat.length ? `<button type="button" class="link small" id="ask-clear">Clear</button>` : ""}
+      </div>
+    </form>`;
+  const log = $("#ask-log", box);
+  log.scrollTop = log.scrollHeight;
+  const form = $("#ask-form", box), ta = form.elements.q;
+  const send = guard(async (q) => {
+    q = (q || "").trim();
+    if (!q || chat.some((m) => m.pending)) return;
+    const history = chat.filter((m) => !m.pending && !m.error).map(({ role, content }) => ({ role, content }));
+    chat.push({ role: "user", content: q }, { role: "assistant", pending: true, content: "" });
+    drawAsk(st);
+    try {
+      const r = await api("/api/ai/ask", { json: { question: q, history } });
+      Object.assign(chat[chat.length - 1], { pending: false, content: r.answer });
+    } catch (e) {
+      Object.assign(chat[chat.length - 1], { pending: false, error: true, content: e.message });
+    }
+    if ($("#ask-card")) drawAsk(st);
+  });
+  form.onsubmit = (ev) => { ev.preventDefault(); send(ta.value); };
+  ta.onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(ta.value); } };
+  $$("[data-ask]", box).forEach((b) => (b.onclick = () => send(b.dataset.ask)));
+  $("#ask-clear", box)?.addEventListener("click", () => { state.aiChat = []; drawAsk(st); });
+}
+
+/* Minimum and recommended computer for the AI helper, against this computer. */
+async function drawSpec() {
+  const box = $("#ai-spec");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/ai/system"); } catch { box.innerHTML = `<div class="title">What your computer needs</div><p class="small muted">Couldn't check this computer.</p>`; return; }
+  const i = r.info, g = (n, u) => (n == null ? "unknown" : `${n} ${u}`);
+  const MARK = { ok: ["ok", "✓", "Great"], fine: ["fine", "✓", "Enough"], low: ["low", "!", "Too low"], unknown: ["unknown", "?", "Couldn't tell"] };
+  const rows = [
+    ["os", "System", "Windows 10/11, Linux or macOS 12+ (64-bit)", "Same", `${i.os} (${i.arch})`],
+    ["ram", "Memory (RAM)", "8 GB", "16 GB or more", g(i.ram_gb, "GB")],
+    ["disk", "Free disk space", "10 GB", "20 GB", g(i.disk_free_gb, "GB free")],
+    ["cpu", "Processor", "4 cores, 64-bit (any PC from about 2015)", "8 cores", g(i.cpus, "cores")],
+    ["vram", "Graphics card", "Not needed (slower without)", "NVIDIA or AMD with 8 GB", i.gpu === "cpu" ? "None found"
+      : `${esc(i.gpu_name || i.gpu.toUpperCase())}${i.vram_gb ? `, ${i.vram_gb} GB` : ""}`],
+  ];
+  box.innerHTML = `<div class="title">What your computer needs
+      <span class="tag ${r.overall === "low" ? "warn" : "live"}">${r.overall === "low" ? "Below the minimum" : r.overall === "ok" ? "Runs well here" : "Runs here"}</span></div>
+    <table class="spec">
+      <thead><tr><th></th><th>Minimum</th><th>Recommended</th><th>This computer</th></tr></thead>
+      <tbody>${rows.map(([k, label, min, rec, have]) => { const [cls, sym, word] = MARK[r.rows[k]] || MARK.unknown;
+        return `<tr><th>${label}</th><td>${min}</td><td>${rec}</td><td><span class="spec-mark ${cls}" title="${word}">${sym}</span> ${have}</td></tr>`; }).join("")}</tbody>
+    </table>
+    <p class="small muted">Expect it to be ${esc(r.speed)}. The first start downloads about 8 GB (the engine and the model).
+      ${r.suggest_light_model ? `<b>With this much memory, pick <code>gemma3:4b</code> in Settings below:</b> it needs about half as much.` : ""}</p>`;
 }
 
 /* A swatch or friend link opened while the app is already open in this tab. */

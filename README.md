@@ -213,6 +213,24 @@ Orca's folders:
 
 ## AI helper
 
+**Ask the AI** (Settings → AI helper): type a plain question, like "what temperature for PETG?", "how do I stop
+stringing?" or "how much Rosewood do I have left?". It knows 3D printing, OrcaSlicer and Orbit, and it's given your
+printers, what's loaded in each toolhead and what's left on your spools, so it can answer about your own setup. It runs
+on your computer like the rest of the AI helper.
+
+**What your computer needs** (shown in the same tab, checked against your computer):
+
+| | Minimum | Recommended |
+|---|---|---|
+| System | Windows 10/11, Linux or macOS 12+, 64-bit | Same |
+| Memory (RAM) | 8 GB | 16 GB or more |
+| Free disk space | 10 GB | 20 GB |
+| Processor | 4 cores, 64-bit (any PC from about 2015) | 8 cores |
+| Graphics card | Not needed (answers take 30-90 s) | NVIDIA or AMD with 8 GB (a few seconds) |
+
+With less than 12 GB of memory, choose the lighter `gemma3:4b` model.
+
+
 Open the **AI** tab and click **Download & start**. The app:
 
 1. Detects your graphics card (NVIDIA, AMD, or none).
