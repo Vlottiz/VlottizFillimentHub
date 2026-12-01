@@ -42,13 +42,14 @@
   <section id="view-filaments" class="view active">
     <div class="bar">
       <div class="heading"><h1>Filaments</h1><p>Every filament you own or have tried.</p></div>
-      <input id="fil-search" type="search" placeholder="Search brand, name, colour…">
       <button id="import-link" title="Read a QR swatch with your webcam or a photo, or paste its link">Scan swatch</button>
       <button id="import-json" title="Import OrcaSlicer filament presets (.json or a .zip of them)">Import</button>
       <input type="file" id="import-json-file" accept=".json,.zip,application/json" multiple hidden>
       <button class="primary" id="add-filament">Add filament</button>
     </div>
+    <div class="list-controls" id="fil-controls"></div>
     <div id="filament-list" class="cards"></div>
+    <div class="pager list-pager" id="fil-pager"></div>
   </section>
 
   <section id="view-profiles" class="view">
@@ -121,6 +122,8 @@
     <div class="stab" data-stab-pane="look" id="look-body" hidden></div>
     <div class="stab" data-stab-pane="updates" id="updates-body" hidden></div>
   </section>
+  <footer class="foot">Orbit is free. If it saves you filament, you can
+    <a href="https://buymeacoffee.com/reyobu" target="_blank" rel="noopener noreferrer">☕ buy me a coffee</a>.</footer>
 </main>
 
 <dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>

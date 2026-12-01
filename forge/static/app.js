@@ -347,6 +347,9 @@ async function renderUpdates(force = false) {
   $("#up-check").onclick = guard(() => renderUpdates(true));
   if ($("#up-go")) $("#up-go").onclick = guard(installUpdate);
   renderAppCard(box);
+  box.insertAdjacentHTML("beforeend", `<div class="card coffee-card"><div class="title">Enjoying Orbit?</div>
+    <p class="muted">Orbit is free and made by one person. If it's saved you a spool or two, a coffee keeps the updates coming.</p>
+    <div class="actions"><a class="btn primary" href="https://buymeacoffee.com/reyobu" target="_blank" rel="noopener noreferrer">☕ Buy me a coffee</a></div></div>`);
 }
 
 /* Settings → Updates: start at login, and Quit (Linux desktops without a tray icon need it). */
@@ -482,16 +485,77 @@ async function renderConnect() {
 /* ======================= FILAMENTS ======================= */
 async function loadFilaments() { state.filaments = await api("/api/filaments"); }
 
+/* Lists you can search, sort and page through (Filaments, Spools). Sort and page size are remembered. */
+const LIST_SORTS = [["new", "Newest first"], ["old", "Oldest first"], ["az", "Name A–Z"], ["za", "Name Z–A"]];
+const LIST_SIZES = [10, 25, 50, 100];
+
+function listPrefs(key) {
+  state.lists ||= {};
+  if (!state.lists[key]) {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(`orbit-list-${key}`) || "{}"); } catch {}
+    state.lists[key] = { q: "", sort: saved.sort || "new", size: LIST_SIZES.includes(saved.size) ? saved.size : 25, page: 1 };
+  }
+  return state.lists[key];
+}
+
+function listView(key, items, { name, created, text }) {
+  const p = listPrefs(key);
+  const words = p.q.toLowerCase().split(/\s+/).filter(Boolean);
+  let out = words.length ? items.filter((x) => { const t = text(x).toLowerCase(); return words.every((w) => t.includes(w)); }) : items.slice();
+  const byName = (a, b) => name(a).localeCompare(name(b), undefined, { sensitivity: "base", numeric: true });
+  const byDate = (a, b) => (created(a) || 0) - (created(b) || 0);
+  out.sort({ az: byName, za: (a, b) => byName(b, a), old: byDate, new: (a, b) => byDate(b, a) }[p.sort] || byName);
+  const pages = Math.max(1, Math.ceil(out.length / p.size));
+  p.page = Math.min(Math.max(1, p.page), pages);
+  return { items: out.slice((p.page - 1) * p.size, p.page * p.size), total: out.length, all: items.length, pages, page: p.page, size: p.size };
+}
+
+/* The bar: search, sort, how many a page. Drawn once, so typing never loses focus. */
+function listBar(key, box, placeholder, redraw) {
+  if (box.dataset.ready === key) return;
+  const p = listPrefs(key);
+  box.dataset.ready = key;
+  box.innerHTML = `<input type="search" data-l="q" placeholder="${esc(placeholder)}" value="${esc(p.q)}" autocomplete="off">
+    <label>Sort <select data-l="sort">${LIST_SORTS.map(([k, l]) => `<option value="${k}" ${p.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label>Show <select data-l="size">${LIST_SIZES.map((n) => `<option value="${n}" ${p.size === n ? "selected" : ""}>${n}</option>`).join("")}</select> a page</label>`;
+  const save = () => { try { localStorage.setItem(`orbit-list-${key}`, JSON.stringify({ sort: p.sort, size: p.size })); } catch {} };
+  let t = null;
+  box.querySelector("[data-l=q]").oninput = (ev) => { clearTimeout(t); t = setTimeout(() => { p.q = ev.target.value; p.page = 1; redraw(); }, 120); };
+  box.querySelector("[data-l=sort]").onchange = (ev) => { p.sort = ev.target.value; p.page = 1; save(); redraw(); };
+  box.querySelector("[data-l=size]").onchange = (ev) => { p.size = Number(ev.target.value); p.page = 1; save(); redraw(); };
+}
+
+function listPager(key, v, box, redraw, noun) {
+  box.innerHTML = v.all ? `<span class="small muted">${v.total ? `${(v.page - 1) * v.size + 1}–${(v.page - 1) * v.size + v.items.length} of ${v.total}` : "0"} ${noun}${v.total !== v.all ? ` (matching, of ${v.all})` : ""}</span>
+    ${v.pages > 1 ? `<div class="pager-nav">
+      <button type="button" class="small" data-lp="${v.page - 1}" ${v.page <= 1 ? "disabled" : ""}>‹ Previous</button>
+      <span class="small">Page ${v.page} of ${v.pages}</span>
+      <button type="button" class="small" data-lp="${v.page + 1}" ${v.page >= v.pages ? "disabled" : ""}>Next ›</button></div>` : ""}` : "";
+  box.querySelectorAll("[data-lp]").forEach((b) => (b.onclick = () => {
+    listPrefs(key).page = Number(b.dataset.lp); redraw();
+    box.closest("section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
+}
+
 async function renderFilaments() {
   await loadFilaments();
-  const q = $("#fil-search").value.toLowerCase();
-  const items = state.filaments.filter((f) =>
-    !q || [f.brand, f.name, f.material, f.colour_name, f.store].join(" ").toLowerCase().includes(q));
+  listBar("filaments", $("#fil-controls"), "Search brand, name, colour, material…", drawFilaments);
+  drawFilaments();
+}
+
+function drawFilaments() {
   const el = $("#filament-list");
+  const fname = (f) => [f.brand, f.name].filter(Boolean).join(" ");
+  const v = listView("filaments", state.filaments, { name: fname, created: (f) => f.created || f.id,
+    text: (f) => [f.brand, f.name, f.material, f.colour_name, f.store].join(" ") });
+  listPager("filaments", v, $("#fil-pager"), drawFilaments, "filaments");
   if (!state.filaments.length) {
     el.innerHTML = `<div class="empty" style="grid-column:1/-1">No filaments yet. Add the first spool you bought.</div>`;
     return;
   }
+  if (!v.total) { el.innerHTML = `<div class="empty" style="grid-column:1/-1">Nothing matches that search.</div>`; return; }
+  const items = v.items;
   el.innerHTML = items.map((f) => {
     const spec = f.spec || {};
     const temp = spec.nozzle_min || spec.nozzle_max ? `${spec.nozzle_min ?? "?"}–${spec.nozzle_max ?? "?"} °C` : "";
@@ -516,7 +580,6 @@ async function renderFilaments() {
   }).join("") || `<p class="muted">Nothing matches.</p>`;
 }
 
-$("#fil-search").oninput = () => renderFilaments();
 $("#add-filament").onclick = () => filamentForm();
 $("#filament-list").onclick = guard(async (ev) => {
   const b = ev.target.closest("button[data-act]");
@@ -2547,20 +2610,9 @@ async function openSpoolByTag(uid) {
   toast(`${sp.label}: ${spoolLeft(sp)}`);
 }
 
-async function renderSpools() {
-  const all = $("#spool-all").checked;
-  if (!state.useSize) { try { state.useSize = Number(localStorage.getItem("orbit-prints-per-page")) || 10; } catch { state.useSize = 10; } }
-  const [list, usePage, hook, restock] = await Promise.all([api(`/api/spools?include_done=${all}`),
-    api(`/api/usage/page?size=${state.useSize}&page=${state.usePage || 1}`), api("/api/usage/hook"), api("/api/restock")]);
-  const use = usePage.items;
-  state.usePage = usePage.page;
-  state.spools = list;
-  const groups = {};
-  list.forEach((sp) => (groups[sp.name] ||= []).push(sp));
-  $("#spools-body").innerHTML = `
-    <div class="cards">${Object.entries(groups).map(([name, sps]) => sps.map((sp) => `
-      <div class="card spool ${sp.status !== "active" ? "done" : ""}" data-spool-card="${sp.id}">
-        <div class="title"><span class="swatch" style="background:${esc(sp.colour || "#ccc")}"></span> ${esc(name)} <span class="muted">#${sp.number}</span>
+function spoolCard(sp) {
+  return `<div class="card spool ${sp.status !== "active" ? "done" : ""}" data-spool-card="${sp.id}">
+        <div class="title"><span class="swatch" style="background:${esc(sp.colour || "#ccc")}"></span> ${esc(sp.name)} <span class="muted">#${sp.number}</span>
           ${sp.status !== "active" ? `<span class="tag">${esc(sp.status)}</span>` : ""}</div>
         <div class="small muted">${esc(sp.material || "")}${sp.loaded_in.length ? ` · in ${sp.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}` : ""}</div>
         <div style="margin:8px 0">${spoolBar(sp)}</div>
@@ -2574,7 +2626,44 @@ async function renderSpools() {
           ${sp.status === "active" ? `<button type="button" data-spool="empty" data-id="${sp.id}">Used up</button>`
             : `<button type="button" data-spool="active" data-id="${sp.id}">Back in use</button>`}
           <button type="button" class="danger" data-spool="del" data-id="${sp.id}">Delete</button>
-        </div></div>`).join("")).join("") || `<div class="empty">No spools yet. Add one with <b>+ Add spool</b>, or pick a spool when you scan a swatch.</div>`}</div>
+        </div></div>`;
+}
+
+function drawSpoolCards() {
+  const box = $("#spool-cards");
+  if (!box) return;
+  const v = listView("spools", state.spools || [], { name: (sp) => `${sp.name} ${String(sp.number).padStart(4, "0")}`,
+    created: (sp) => sp.created || sp.id, text: (sp) => [sp.name, sp.label, sp.material, sp.colour_name, sp.notes, sp.uid].join(" ") });
+  listPager("spools", v, $("#spool-pager"), drawSpoolCards, "spools");
+  box.innerHTML = v.items.map(spoolCard).join("") || (state.spools?.length
+    ? `<div class="empty">Nothing matches that search.</div>`
+    : `<div class="empty">No spools yet. Add one with <b>+ Add spool</b>, or pick a spool when you scan a swatch.</div>`);
+  $$("[data-spool]").forEach((b) => (b.onclick = guard(async () => {
+    const sp = state.spools.find((x) => x.id == b.dataset.id), act = b.dataset.spool;
+    if (act === "weigh") return weighDialog(sp);
+    if (act === "tag") return tagDialog(sp);
+    if (act === "edit") return spoolForm(sp);
+    if (act === "dry") return dryDialog(sp);
+    if (act === "del") { if (!confirm(`Delete ${sp.label}? Its print history stays.`)) return; await api(`/api/spools/${sp.id}`, { method: "DELETE" }); }
+    if (act === "empty" || act === "active") await api(`/api/spools/${sp.id}`, { method: "PUT", json: { status: act } });
+    renderSpools();
+  })));
+}
+
+async function renderSpools() {
+  const all = $("#spool-all").checked;
+  if (!state.useSize) { try { state.useSize = Number(localStorage.getItem("orbit-prints-per-page")) || 10; } catch { state.useSize = 10; } }
+  const [list, usePage, hook, restock] = await Promise.all([api(`/api/spools?include_done=${all}`),
+    api(`/api/usage/page?size=${state.useSize}&page=${state.usePage || 1}`), api("/api/usage/hook"), api("/api/restock")]);
+  const use = usePage.items;
+  state.usePage = usePage.page;
+  state.spools = list;
+  const groups = {};
+  list.forEach((sp) => (groups[sp.name] ||= []).push(sp));
+  $("#spools-body").innerHTML = `
+    <div class="list-controls" id="spool-controls"></div>
+    <div class="cards" id="spool-cards"></div>
+    <div class="pager list-pager" id="spool-pager"></div>
 
     ${restock.length ? `<h2>Running low</h2><div class="card"><table class="settings">${restock.map((r) => `<tr>
         <td><span class="swatch" style="background:${esc(r.colour || "#ccc")}"></span> <b>${esc(r.name)}</b>
@@ -2642,16 +2731,8 @@ async function renderSpools() {
         Slicing alone counts nothing; only export or send does. If a print fails, mark it above so the spool gets the rest back.</p>
     </div>`;
 
-  $$("[data-spool]").forEach((b) => (b.onclick = guard(async () => {
-    const sp = list.find((x) => x.id == b.dataset.id), act = b.dataset.spool;
-    if (act === "weigh") return weighDialog(sp);
-    if (act === "tag") return tagDialog(sp);
-    if (act === "edit") return spoolForm(sp);
-    if (act === "dry") return dryDialog(sp);
-    if (act === "del") { if (!confirm(`Delete ${sp.label}? Its print history stays.`)) return; await api(`/api/spools/${sp.id}`, { method: "DELETE" }); }
-    if (act === "empty" || act === "active") await api(`/api/spools/${sp.id}`, { method: "PUT", json: { status: act } });
-    renderSpools();
-  })));
+  listBar("spools", $("#spool-controls"), "Search spools: name, material, colour, notes…", drawSpoolCards);
+  drawSpoolCards();
   $$("[data-use]").forEach((b) => (b.onclick = guard(async () => {
     const body = { status: b.dataset.use };
     if (body.status === "failed") {

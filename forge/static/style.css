@@ -624,3 +624,14 @@ body.has-photo main { min-height: calc(100vh - 90px); }
 .chip.linked { cursor: pointer; font: inherit; font-size: 12px; padding: 3px 10px; border-color: rgba(185, 168, 255, .4); color: var(--lavender); background: rgba(185, 168, 255, .1); }
 .chip.linked:hover { background: rgba(185, 168, 255, .2); }
 .link-picks { max-height: 46vh; overflow: auto; }
+
+/* search / sort / page bar on Filaments and Spools */
+.list-controls { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin: 0 0 14px; }
+.list-controls input[type=search] { flex: 1; min-width: 220px; max-width: 420px; }
+.list-controls label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: 13px; }
+.list-controls select { width: auto; padding: 6px 10px; }
+.list-pager { border-top: 0; margin-top: 14px; padding-top: 0; }
+.list-pager:empty { display: none; }
+.foot { margin-top: 48px; text-align: center; font-size: 12.5px; color: var(--faint); }
+.foot a { color: var(--accent); }
+.coffee-card { margin-top: 18px; }
