@@ -24,8 +24,10 @@ SEARCH = "https://images-api.nasa.gov/search"
 ASSETS = "https://images-assets.nasa.gov/image"
 REFRESH_SECONDS = 24 * 3600
 ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,120}$")
-INDEX_VERSION = 2  # bump when the filter changes: the saved list is fetched again
-MAX_ITEMS = 240
+INDEX_VERSION = 3  # bump when the filter changes: the saved list is fetched again
+MAX_ITEMS = 240         # deep space
+MAX_LAUNCHES = 120      # rocket launches
+KINDS = ("space", "launch")
 QUERIES = ("hubble galaxy", "hubble spiral galaxy", "hubble nebula", "hubble star cluster", "hubble supernova",
            "hubble deep field", "hubble interacting galaxies", "webb galaxy", "webb nebula", "webb star forming region",
            "webb deep field")
@@ -43,6 +45,29 @@ NOT_SPACE = ("roman space telescope", "nancy grace roman", "transport", "arrival
              "anniversary", "celebrat", "visit", "tour", "event", "media day", "compass", "diagram", "comparison", "weather")
 
 
+# SpaceX launches (NASA photographs the ones it flies on): the rocket in the title, SpaceX in the caption
+LAUNCH_QUERIES = ("spacex launch", "falcon 9 launch", "falcon heavy launch", "spacex dragon launch", "spacex crew launch",
+                  "starship launch", "spacex liftoff")
+LAUNCH = re.compile(r"launch|liftoff|lift-off|lifts off|rocket|falcon|starship|dragon|booster|static fire|rollout|roll out|"
+                    r"on the pad|pad 39a|slc-40|vertical")
+LAUNCH_MAKERS = ("spacex", "falcon", "dragon", "starship")
+NOT_LAUNCH = ("briefing", "conference", "press", "portrait", "interview", "suit up", "suit-up", "walkout", "walk out",
+              "meeting", "training", "media", "news", "dr.", "team", "celebrat", "award", "signing", "ceremony", "visit",
+              "tour", "illustration", "artist", "animation", "logo", "chart", "graphic", "diagram", "infographic",
+              "headshot", "speaks", "remarks", "panel", "webcast", "patch", "insignia")
+
+
+def is_launch_picture(title: str, text: str = "") -> bool:
+    t = title.lower()
+    return bool(LAUNCH.search(t)) and not any(w in t for w in NOT_LAUNCH) and \
+        any(m in (t + " " + text.lower()) for m in LAUNCH_MAKERS)
+
+
+def keep(item: dict) -> bool:
+    title = str(item.get("title") or "")
+    return is_launch_picture(title) if item.get("kind") == "launch" else is_space_picture(title)
+
+
 def is_space_picture(title: str, text: str = "") -> bool:
     t = title.lower()
     return bool(OBJECT.search(t)) and not any(w in t for w in NOT_SPACE) and \
@@ -55,7 +80,7 @@ def _get(url: str, timeout: float = 20) -> bytes:
         return r.read()
 
 
-def parse_search(payload: dict) -> list[dict]:
+def parse_search(payload: dict, kind: str = "space") -> list[dict]:
     """NASA search results -> backgrounds: Hubble and Webb pictures of galaxies, nebulae and more, newest first."""
     out = []
     for it in (payload.get("collection") or {}).get("items") or []:
@@ -65,11 +90,11 @@ def parse_search(payload: dict) -> list[dict]:
             continue
         title = str(d.get("title") or "").strip()
         text = " ".join([str(d.get("description") or ""), " ".join(d.get("keywords") or [])])
-        if not is_space_picture(title, text or title):
+        if not (is_launch_picture(title, text or title) if kind == "launch" else is_space_picture(title, text or title)):
             continue
         thumb = next((l.get("href") for l in it.get("links") or [] if l.get("render") == "image" or l.get("rel") == "preview"), None)
         credit = str(d.get("secondary_creator") or d.get("photographer") or "NASA, ESA").strip()
-        out.append({"id": nid, "title": title[:140] or "Hubble image", "date": str(d.get("date_created") or "")[:10],
+        out.append({"id": nid, "kind": kind, "title": title[:140] or "NASA image", "date": str(d.get("date_created") or "")[:10],
                     "credit": credit[:160], "thumb": thumb, "page": f"https://images.nasa.gov/details/{urllib.parse.quote(nid)}"})
     seen, unique = set(), []
     for x in sorted(out, key=lambda x: x["date"], reverse=True):
@@ -80,23 +105,27 @@ def parse_search(payload: dict) -> list[dict]:
 
 
 def fetch_latest(get=_get) -> list[dict]:
-    """Hubble and Webb pictures from every search above, merged (newest first, up to MAX_ITEMS)."""
-    items: list[dict] = []
+    """Hubble and Webb pictures, and SpaceX launches, from every search above (newest first)."""
+    found: dict[str, list[dict]] = {"space": [], "launch": []}
     failures = 0
-    for q in QUERIES:
+    searches = [(q, "space") for q in QUERIES] + [(q, "launch") for q in LAUNCH_QUERIES]
+    for q, kind in searches:
         qs = urllib.parse.urlencode({"q": q, "media_type": "image", "page_size": 100})
         try:
-            items += parse_search(json.loads(get(f"{SEARCH}?{qs}").decode("utf-8")))
+            found[kind] += parse_search(json.loads(get(f"{SEARCH}?{qs}").decode("utf-8")), kind)
         except (OSError, ValueError):
             failures += 1
-    if failures == len(QUERIES):
+    if failures == len(searches):
         raise OSError("NASA's image search didn't answer")
     seen, out = set(), []
-    for x in sorted(items, key=lambda x: x["date"], reverse=True):
-        if x["id"] not in seen:
-            seen.add(x["id"])
-            out.append(x)
-    return out[:MAX_ITEMS]
+    for kind, cap in (("space", MAX_ITEMS), ("launch", MAX_LAUNCHES)):
+        n = 0
+        for x in sorted(found[kind], key=lambda x: x["date"], reverse=True):
+            if x["id"] not in seen and n < cap:
+                seen.add(x["id"])
+                out.append(x)
+                n += 1
+    return sorted(out, key=lambda x: x["date"], reverse=True)
 
 
 class Library:
@@ -116,7 +145,7 @@ class Library:
         except (OSError, ValueError):
             return {"items": [], "fetched_at": 0, "error": None}
         # a list saved by an older Orbit may hold telescope and event photos: drop them straight away
-        idx["items"] = [x for x in idx.get("items") or [] if is_space_picture(str(x.get("title") or ""))]
+        idx["items"] = [x for x in idx.get("items") or [] if keep(x)]
         return idx
 
     def refresh(self, force: bool = False) -> dict:
@@ -129,7 +158,7 @@ class Library:
             if items:
                 idx = {"items": items, "fetched_at": time.time(), "error": None, "version": INDEX_VERSION}
             else:
-                idx = {**idx, "fetched_at": time.time(), "error": "NASA returned no Hubble or Webb pictures"}
+                idx = {**idx, "fetched_at": time.time(), "error": "NASA returned no pictures"}
         except Exception as e:  # noqa: BLE001 - offline, NASA down: keep what we have
             idx = {**idx, "fetched_at": time.time(), "error": "Couldn't reach NASA right now (no internet?); it tries again later"}
         self.dir.mkdir(parents=True, exist_ok=True)

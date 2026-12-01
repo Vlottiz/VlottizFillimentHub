@@ -213,6 +213,24 @@ Orca's folders:
 
 ## AI helper
 
+**Ask the AI** (Settings → AI helper): type a plain question, like "what temperature for PETG?", "how do I stop
+stringing?" or "how much Rosewood do I have left?". It knows 3D printing, OrcaSlicer and Orbit, and it's given your
+printers, what's loaded in each toolhead and what's left on your spools, so it can answer about your own setup. It runs
+on your computer like the rest of the AI helper.
+
+**What your computer needs** (shown in the same tab, checked against your computer):
+
+| | Minimum | Recommended |
+|---|---|---|
+| System | Windows 10/11, Linux or macOS 12+, 64-bit | Same |
+| Memory (RAM) | 8 GB | 16 GB or more |
+| Free disk space | 10 GB | 20 GB |
+| Processor | 4 cores, 64-bit (any PC from about 2015) | 8 cores |
+| Graphics card | Not needed (answers take 30-90 s) | NVIDIA or AMD with 8 GB (a few seconds) |
+
+With less than 12 GB of memory, choose the lighter `gemma3:4b` model.
+
+
 Open the **AI** tab and click **Download & start**. The app:
 
 1. Detects your graphics card (NVIDIA, AMD, or none).
@@ -233,6 +251,12 @@ Other ways to run it (AI tab → Settings):
 Tips: big stores like Amazon often block apps. The maker's own page, the technical data sheet PDF, or a screenshot work best. **Remove AI files** frees the disk space again.
 
 ## Setting up your printer
+
+Typing your printer's name searches OrcaSlicer's own printer library (a few hundred presets, found wherever Orca is
+installed), then Orbit's built-in list of about 60 popular printers (Bambu Lab, Prusa, Creality, Elegoo, Anycubic, Qidi,
+Flashforge, Sovol, Snapmaker, Voron, RatRig and more), so setup works even without Orca. Built-in specs are the maker's
+published numbers: check them on the Details step.
+
 
 The first time you open Orbit (after your username), and whenever you click **Printers → Add printer**:
 
@@ -323,7 +347,8 @@ prints (temperature tower, flow, ...) and prints started from the printer's scre
 weren't counted. For Klipper printers with Moonraker (the Snapmaker U1, Voron, Elegoo, ...) Orbit now reads the
 **printer's own print history** every minute instead:
 
-- Each finished print is taken off the loaded spools, per toolhead, from the G-code on the printer.
+- A print is taken off the loaded spools as soon as it starts (within a minute), per toolhead, from the G-code on
+  the printer.
 - A cancelled or failed print counts only the share it really used.
 - If Orca's hook already counted it, the two are linked, never counted twice.
 - The printer's address comes from Orca's printer settings, or type it in **Printers → (your printer) → Set up**
@@ -331,6 +356,17 @@ weren't counted. For Klipper printers with Moonraker (the Snapmaker U1, Voron, E
   watching have a **Count it** button, in case you didn't already fix the spool by hand.
 
 It doesn't need Orca open or the Orbit Link plugin running.
+
+### Camera, lights, home and level bed (Printers page)
+Once Orbit can reach your printer (see above), its card on **Printers** also shows:
+
+- **The camera**, if the printer has one set up in Moonraker, with **Full screen**. MJPEG cameras stream live;
+  others refresh a snapshot every second.
+- **Lights**: a button for each light in the printer's Klipper setup (LEDs, NeoPixels, or a pin named like a light).
+- **Home** (G28) and **Level bed**: homes, squares the gantry if the printer can (Z tilt / quad gantry), then probes a
+  bed mesh. Both ask first, and wait while the printer is printing.
+
+**Recent prints** (Spools page) shows 10, 25, 50 or 100 prints a page, with Newer / Older.
 
 ### Usage charts
 
@@ -496,8 +532,12 @@ telescopes, from NASA's public image library (no account needed). Orbit runs sev
 240 pictures; ones it has shown are saved, so they work offline. Photos of telescope hardware, launches and talks are
 left out (NASA's captions for those mention galaxies too).
 
-- **Random every launch:** a different picture each time Orbit starts; **Shuffle** (bottom left) picks another now.
-- **New picture every day**, **My favourite** (click one in the gallery), or **Plain stars**.
+- **Pictures to use:** deep space (Hubble and Webb), rocket launches (SpaceX Falcon 9, Falcon Heavy, Dragon, Starship),
+  or both. The gallery can show each kind on its own.
+- **Random** or **Random favourites**, changing each time Orbit starts or every 5 min, 10 min, 30 min, 1 h, 5 h or 24 h
+  of real time (the clock keeps running while Orbit is closed). **Shuffle** (bottom left) picks another now.
+- **Favourites:** tap the heart on any picture in the gallery; the **Favourites** filter shows just those.
+- **One picture** (click it in the gallery) or **Plain stars**.
 - **View picture** (bottom left, next to the credit) hides Orbit so you can see the whole picture; click anywhere,
   press Esc or **Back to Orbit** to return. The credit links to the picture on images.nasa.gov.
 - Over a photo, cards and text get a darker backing so everything stays readable, even on bright pictures.

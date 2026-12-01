@@ -487,9 +487,9 @@ class OllamaManager:
         return round(sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file()) / 1e9, 2)
 
     # ---- inference
-    def chat(self, messages: list[dict], schema: dict | None = None, timeout: float = 300) -> str:
+    def chat(self, messages: list[dict], schema: dict | None = None, timeout: float = 300, temperature: float = 0) -> str:
         body = {"model": self.settings["model"], "messages": messages, "stream": False,
-                "options": {"temperature": 0, "num_ctx": int(self.settings.get("context") or 16384)},
+                "options": {"temperature": temperature, "num_ctx": int(self.settings.get("context") or 16384)},
                 "keep_alive": "10m"}
         if schema:
             body["format"] = schema

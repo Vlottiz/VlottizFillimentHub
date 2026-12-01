@@ -90,7 +90,7 @@ $$("[data-stab]").forEach((b) => (b.onclick = () => { state.settingsTab = b.data
 /* ---------- NASA backgrounds: Hubble galaxy pictures behind everything ---------- */
 function applyBackground(bg) {
   const photo = $("#sky-photo"), tag = $("#nasa-tag"), bar = $("#nasa-bar"), cur = bg?.current;
-  $("#bg-shuffle").hidden = bg?.mode !== "random";
+  $("#bg-shuffle").hidden = !["random", "favourites"].includes(bg?.mode);
   if (!cur) { photo.classList.remove("on"); bar.hidden = true; document.body.classList.remove("has-photo"); viewPicture(false); return; }
   const url = `/api/backgrounds/image/${encodeURIComponent(cur.id)}`;
   if (photo.dataset.id === cur.id) return;
@@ -374,38 +374,79 @@ async function renderAppCard(box) {
 }
 
 /* Settings → Background: newest Hubble pictures, one of your choice, or plain stars. */
+const BG_EVERY = { 0: "Each time Orbit starts", 300: "Every 5 minutes", 600: "Every 10 minutes", 1800: "Every 30 minutes",
+  3600: "Every hour", 18000: "Every 5 hours", 86400: "Every 24 hours" };
+
 async function renderLook() {
   const bg = await api("/api/backgrounds");
   const box = $("#look-body");
-  const mode = bg.mode;
+  const mode = bg.mode, random = mode === "random" || mode === "favourites";
+  const filter = state.bgFilter || "all";
+  const shown = bg.items.filter((x) => filter === "all" || (filter === "fav" ? x.favourite : (x.kind || "space") === filter));
+  const count = (k) => bg.items.filter((x) => (x.kind || "space") === k).length;
   box.innerHTML = `<div class="card">
       <div class="title">Background</div>
-      <p class="muted">Galaxies, nebulae and star clusters from the Hubble and Webb space telescopes, from NASA's public image library.
+      <p class="muted">Galaxies, nebulae and star clusters from the Hubble and Webb space telescopes, and SpaceX rocket launches, from NASA's public image library.
         Orbit checks for new ones once a day, and keeps the ones it has shown so they work offline.</p>
       <div class="choice-row">
-        ${[["random", "Random every launch", "A different picture each time Orbit starts"],
-           ["daily", "New picture every day", "The same one all day, a new one tomorrow"],
-           ["pick", "My favourite", "Pick one below and keep it"],
+        ${[["random", "Random", "Any of the pictures below"],
+           ["favourites", "Random favourites", `Only the ones you've hearted (${bg.favourites.length})`],
+           ["pick", "One picture", "Click one below and keep it"],
            ["stars", "Plain stars", "No photo, just the starfield"]].map(([k, t, d]) => `
           <label class="choice"><input type="radio" name="bg-mode" value="${k}" ${mode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
       </div>
+      <div class="bg-kinds"><span class="small muted">Pictures to use:</span>
+        <label class="opt"><input type="checkbox" data-kind="space" ${bg.kinds.includes("space") ? "checked" : ""}> Deep space
+          <span class="small muted">(Hubble and Webb: galaxies, nebulae, star clusters)</span></label>
+        <label class="opt"><input type="checkbox" data-kind="launch" ${bg.kinds.includes("launch") ? "checked" : ""}> Rocket launches
+          <span class="small muted">(SpaceX Falcon 9, Falcon Heavy, Dragon, Starship)</span></label></div>
+      ${random ? `<div class="bg-timer">
+        <label>Change the picture <select id="bg-every">${bg.every_choices.map((s) =>
+          `<option value="${s}" ${bg.every === s ? "selected" : ""}>${BG_EVERY[s] || `Every ${s} s`}</option>`).join("")}</select></label>
+        <button type="button" id="bg-shuffle-now">Shuffle now</button>
+        <span class="small muted">${bg.next_change_at ? `Next one at ${esc(new Date(bg.next_change_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}
+          · real time, so it keeps counting while Orbit is closed` : bg.every === 0 ? "A new one each time you start Orbit" : ""}</span>
+      </div>` : ""}
+      ${bg.note ? `<p class="small warn-text">${esc(bg.note)}</p>` : ""}
       <p class="small muted">${bg.items.length ? `${bg.items.length} picture${bg.items.length === 1 ? "" : "s"} from NASA` : "No pictures yet"}${bg.fetched_at ? `, checked ${fmtDate(bg.fetched_at)}` : ""}.
         ${bg.error ? `<span class="warn-text" style="display:inline">${esc(bg.error)}.</span>` : ""}
         <button type="button" class="link" id="bg-refresh">Check NASA now</button></p>
     </div>
-    ${bg.items.length ? `<div class="gallery">${bg.items.map((x) => `
-      <button type="button" class="shot ${bg.current?.id === x.id ? "on" : ""}" data-bg="${esc(x.id)}" title="${esc(x.title)} · ${esc(x.credit)}">
-        <img loading="lazy" alt="" src="${esc(x.saved ? `/api/backgrounds/image/${encodeURIComponent(x.id)}` : x.thumb || "")}">
-        <span>${esc(x.title)}<small>${esc(x.date)}</small></span>
-      </button>`).join("")}</div>` : `<div class="empty-state"><b>No NASA pictures yet</b>Orbit needs the internet once to fetch them. Click <i>Check NASA now</i>.</div>`}`;
+    ${bg.items.length ? `<div class="gallery-bar">
+        <div class="seg">${[["all", `All (${bg.items.length})`], ["space", `Deep space (${count("space")})`], ["launch", `Launches (${count("launch")})`],
+          ["fav", `&#9829; Favourites (${bg.favourites.length})`]].map(([k, l]) =>
+          `<button type="button" data-bg-filter="${k}" class="${filter === k ? "active" : ""}">${l}</button>`).join("")}</div>
+        <span class="small muted">Click a picture to show it now · tap the heart to add it to your favourites</span>
+      </div>
+      <div class="gallery">${shown.map((x) => `
+      <div class="shot ${bg.current?.id === x.id ? "on" : ""}" title="${esc(x.title)} · ${esc(x.credit)}">
+        <button type="button" class="shot-pick" data-bg="${esc(x.id)}" aria-label="Show ${esc(x.title)}">
+          <img loading="lazy" alt="" src="${esc(x.saved ? `/api/backgrounds/image/${encodeURIComponent(x.id)}` : x.thumb || "")}">
+          <span>${esc(x.title)}<small>${esc(x.date)}</small></span>
+        </button>
+        <button type="button" class="heart ${x.favourite ? "on" : ""}" data-fav="${esc(x.id)}" aria-pressed="${x.favourite}"
+          title="${x.favourite ? "Remove from favourites" : "Add to favourites"}">${x.favourite ? "&#9829;" : "&#9825;"}</button>
+      </div>`).join("") || (filter === "fav" ? `<div class="empty-state"><b>No favourites yet</b>Tap the heart on pictures you like.</div>`
+        : `<div class="empty-state"><b>None of these yet</b>Click <i>Check NASA now</i> to fetch them.</div>`)}</div>`
+      : `<div class="empty-state"><b>No NASA pictures yet</b>Orbit needs the internet once to fetch them. Click <i>Check NASA now</i>.</div>`}`;
+  const save = async (json) => { const res = await api("/api/settings/background", { method: "PUT", json }); applyBackground(res); renderLook(); };
   $$("[name=bg-mode]", box).forEach((r) => (r.onchange = guard(async () => {
     if (r.value === "pick" && !bg.current) return toast("Click a picture below to choose it", true);
-    const res = await api("/api/settings/background", { method: "PUT", json: { mode: r.value, id: r.value === "pick" ? bg.current?.id : null } });
+    await save({ mode: r.value, id: r.value === "pick" ? bg.current?.id : null });
+  })));
+  if ($("#bg-every")) $("#bg-every").onchange = guard(async (e) => save({ mode, every: Number(e.target.value) }));
+  if ($("#bg-shuffle-now")) $("#bg-shuffle-now").onclick = guard(async () => { applyBackground(await api("/api/backgrounds/shuffle", { json: {} })); renderLook(); });
+  $$("[data-bg]", box).forEach((b) => (b.onclick = guard(async () => save({ mode: "pick", id: b.dataset.bg }))));
+  $$("[data-fav]", box).forEach((b) => (b.onclick = guard(async () => {
+    const res = await api(`/api/backgrounds/favourites/${encodeURIComponent(b.dataset.fav)}`, { json: {} });
     applyBackground(res); renderLook();
   })));
-  $$("[data-bg]", box).forEach((b) => (b.onclick = guard(async () => {
-    const res = await api("/api/settings/background", { method: "PUT", json: { mode: "pick", id: b.dataset.bg } });
-    $("#sky-photo").dataset.id = ""; applyBackground(res); renderLook();
+  $$("[data-bg-filter]", box).forEach((b) => (b.onclick = () => { state.bgFilter = b.dataset.bgFilter; renderLook(); }));
+  $$("[data-kind]", box).forEach((c) => (c.onchange = guard(async () => {
+    const kinds = $$("[data-kind]", box).filter((x) => x.checked).map((x) => x.dataset.kind);
+    if (!kinds.length) { c.checked = true; return toast("Keep at least one kind of picture", true); }
+    const res = await api("/api/settings/background-kinds", { method: "PUT", json: { kinds } });
+    applyBackground(res); renderLook();
   })));
   $("#bg-refresh").onclick = guard(async () => {
     const res = await api("/api/backgrounds/refresh", { json: {} });
@@ -1778,6 +1819,7 @@ async function renderPrinters() {
             ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in Orbit"}</span>` : ""}
             ${v ? `<button type="button" class="link small" data-unload="${p.id}:${i + 1}">unload</button>` : ""}</div>`; }).join("")}</div>` : ""}
       <div class="print-sync" data-sync="${p.id}"><span class="muted small">Checking the printer…</span></div>
+      <div class="live" data-live="${p.id}" hidden></div>
       <details class="quiet"><summary>All printer details</summary>
         <dl class="kv">${PRINTER_FIELDS.map(([k, l]) => `<dt>${esc(l)}</dt><dd>${val(p, k) ?? `<span class="muted">not set</span>`}</dd>`).join("")}</dl>
         ${p.data.notes ? `<p class="small muted">${esc(p.data.notes)}</p>` : ""}
@@ -1807,6 +1849,70 @@ async function drawPrintSync(p) {
          <span class="small muted">${esc(st.host ? st.error : "Add its network address so every print is counted, even ones Orca's hook misses.")}</span></span>
        <button type="button" class="link small" data-jobs="${p.id}">${st.host ? "Fix" : "Set up"}</button>`;
   box.querySelector("[data-jobs]").onclick = guard(() => printerJobsDialog(p, st));
+  if (st.ok) drawLive(p);
+}
+
+/* Live: the printer's camera (full screen on request), its lights, Home and Level bed. */
+const PRINT_STATE = { printing: "Printing", paused: "Paused", complete: "Finished", cancelled: "Cancelled", error: "Error", standby: "Ready" };
+state.camTimers = state.camTimers || {};
+
+async function drawLive(p) {
+  const box = document.querySelector(`[data-live="${p.id}"]`);
+  if (!box) return;
+  let live;
+  try { live = await api(`/api/printers/${p.id}/live`); } catch (e) { box.hidden = true; return; }
+  clearInterval(state.camTimers[p.id]);
+  const cam = live.webcams[0];
+  const busy = live.action?.state === "running";
+  const printing = live.state === "printing" || live.state === "paused";
+  const flip = cam ? [cam.flip_h ? "scaleX(-1)" : "", cam.flip_v ? "scaleY(-1)" : "", cam.rotation ? `rotate(${cam.rotation}deg)` : ""].join(" ").trim() : "";
+  const camHtml = !cam ? `<div class="cam none"><span class="small muted">No camera found on the printer.</span></div>`
+    : cam.service === "iframe" ? `<div class="cam" data-cam><iframe src="${esc(cam.stream)}" title="${esc(cam.name)}" loading="lazy"></iframe>
+        <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`
+    : `<div class="cam" data-cam><img alt="${esc(cam.name)}" ${flip ? `style="transform:${flip}"` : ""}
+          src="${esc(cam.service.startsWith("mjpeg") || !cam.snapshot ? cam.stream || cam.snapshot : cam.snapshot)}">
+        <span class="cam-name">${esc(cam.name)}</span>
+        <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`;
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="live-head"><b>${esc(PRINT_STATE[live.state] || live.state)}</b>
+      ${printing && live.file ? `<span class="small muted">${esc(live.file)} · ${live.progress}%</span>` : ""}
+      ${live.action ? `<span class="small ${live.action.state === "error" ? "warn-text" : "muted"}" style="display:inline">
+        ${live.action.state === "running" ? `${esc(live.action.label)}… (${esc(live.action.message || "")})`
+          : live.action.state === "done" ? `${esc(live.action.label)}: done` : esc(live.action.message)}</span>` : ""}</div>
+    ${camHtml}
+    <div class="live-controls">
+      ${live.lights.map((l) => `<button type="button" class="${l.on ? "on" : ""}" data-light="${esc(l.object)}" title="${esc(l.object)}">
+        💡 ${esc(l.name.replace(/_/g, " "))}: ${l.on ? "on" : l.on === false ? "off" : "?"}</button>`).join("")}
+      <button type="button" data-ctl="home" ${printing || busy ? "disabled" : ""} title="${printing ? "Not while printing" : "Move every axis home (G28)"}">⌂ Home</button>
+      <button type="button" data-ctl="level" ${printing || busy || !live.level_steps.length ? "disabled" : ""}
+        title="${!live.level_steps.length ? "No bed levelling in this printer's Klipper setup" : printing ? "Not while printing" : live.level_steps.join(" → ")}">▦ Level bed</button>
+    </div>`;
+  const img = box.querySelector(".cam img");
+  if (img && cam && !cam.service.startsWith("mjpeg") && cam.snapshot) {  // no live stream: a fresh snapshot every second
+    state.camTimers[p.id] = setInterval(() => {
+      if (!document.body.contains(img)) return clearInterval(state.camTimers[p.id]);
+      if (!document.hidden) img.src = `${cam.snapshot}${cam.snapshot.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    }, 1000);
+  }
+  if (img) img.onerror = () => { img.replaceWith(Object.assign(document.createElement("span"), { className: "small muted", textContent: "The camera didn't load (is the printer on?)" })); };
+  box.querySelector("[data-cam-full]")?.addEventListener("click", () => {
+    const el = box.querySelector("[data-cam]");
+    if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen?.();
+  });
+  box.querySelectorAll("[data-light]").forEach((b) => (b.onclick = guard(async () => {
+    await api(`/api/printers/${p.id}/control`, { json: { action: "light", light: b.dataset.light } });
+    drawLive(p);
+  })));
+  box.querySelectorAll("[data-ctl]").forEach((b) => (b.onclick = guard(async () => {
+    const what = b.dataset.ctl;
+    if (what === "level" && !confirm(`Level the bed on ${p.name}? It homes, then probes the bed:\n${live.level_steps.join(" → ")}\n\nMake sure the bed is clear.`)) return;
+    if (what === "home" && !confirm(`Home ${p.name}? Every axis moves to its end stop. Make sure nothing is in the way.`)) return;
+    await api(`/api/printers/${p.id}/control`, { json: { action: what } });
+    toast(what === "home" ? "Homing…" : "Levelling the bed…");
+    drawLive(p);
+  })));
+  if (busy) setTimeout(() => { if (document.body.contains(box)) drawLive(p); }, 3000);
 }
 
 const JOB_STATUS = { completed: "Finished", cancelled: "Cancelled", error: "Failed", klippy_shutdown: "Stopped",
@@ -2044,7 +2150,7 @@ async function linkOrcaDialog(target) {
    1. Find it in Orca's own printer list (instant, offline).  2. Klipper? Add printer.cfg for the real limits.
    3. Check the details; the AI can look up anything still missing on the web.  */
 const SETUP_FIELDS = PRINTER_FIELDS.filter(([k]) => !["orca_printer", "square_corner_velocity", "max_extrude_cross_section"].includes(k));
-const SRC_NAME = { orca: "Orca", cfg: "printer.cfg", web: "web", you: "you" };
+const SRC_NAME = { orca: "Orca", builtin: "maker specs", cfg: "printer.cfg", web: "web", you: "you" };
 
 async function printerSetupDialog(first = false) {
   const status = await api("/api/settings/printer-setup").catch(() => ({ example_id: null }));
@@ -2075,7 +2181,8 @@ async function printerSetupDialog(first = false) {
       const list = () => {
         $("#ps-results", box).innerHTML = st.results.length ? st.results.map((r) => `<label class="pick">
             <input type="radio" name="ps-pick" value="${esc(r.name)}" ${st.pick === r.name ? "checked" : ""}>
-            <span><b>${esc(r.name)}</b><span class="small muted" style="display:block">${r.user ? "your own preset in Orca" : `${esc(r.vendor)} · from Orca's printer list`}</span></span></label>`).join("")
+            <span><b>${esc(r.name)}</b><span class="small muted" style="display:block">${r.user ? "your own preset in Orca"
+              : r.builtin ? `${esc(r.vendor)} · from Orbit's list (maker's specs: check them on the next steps)` : `${esc(r.vendor)} · from Orca's printer list`}</span></span></label>`).join("")
           : st.q ? `<p class="small muted">Nothing in Orca's list matches “${esc(st.q)}”.${st.orcaFound === false ? " (OrcaSlicer wasn't found on this computer.)" : ""} Try fewer words, or use <b>My printer isn't listed</b>.</p>` : "";
         $$("[name=ps-pick]", box).forEach((r) => (r.onchange = () => { st.pick = r.value; $("#ps-next", box).disabled = false; }));
       };
@@ -2093,8 +2200,9 @@ async function printerSetupDialog(first = false) {
       $("#ps-next", box).onclick = guard(async () => {
         const d = await api(`/api/printer-catalog/details?name=${encodeURIComponent(st.pick)}`);
         st.fields = {}; st.src = {};
-        merge(d.fields, "orca");
-        st.name = d.name; st.fields.orca_printer = st.pick;
+        merge(d.fields, d.builtin ? "builtin" : "orca");
+        st.name = d.name;
+        if (!d.builtin) st.fields.orca_printer = st.pick;
         st.stage = "klipper"; draw();
       });
       $("#ps-manual", box).onclick = () => { st.pick = null; st.fields = {}; st.src = {}; st.name = st.q || ""; st.stage = "klipper"; draw(); };
@@ -2411,8 +2519,11 @@ async function openSpoolByTag(uid) {
 
 async function renderSpools() {
   const all = $("#spool-all").checked;
-  const [list, use, hook, restock] = await Promise.all([api(`/api/spools?include_done=${all}`), api("/api/usage?limit=30"),
-    api("/api/usage/hook"), api("/api/restock")]);
+  if (!state.useSize) { try { state.useSize = Number(localStorage.getItem("orbit-prints-per-page")) || 10; } catch { state.useSize = 10; } }
+  const [list, usePage, hook, restock] = await Promise.all([api(`/api/spools?include_done=${all}`),
+    api(`/api/usage/page?size=${state.useSize}&page=${state.usePage || 1}`), api("/api/usage/hook"), api("/api/restock")]);
+  const use = usePage.items;
+  state.usePage = usePage.page;
   state.spools = list;
   const groups = {};
   list.forEach((sp) => (groups[sp.name] ||= []).push(sp));
@@ -2459,7 +2570,16 @@ async function renderSpools() {
       </tr>`).join("")}</table>
       ${(() => { const c = use.filter((u) => u.cost != null && u.status !== "not_printed"); return c.length
         ? `<p class="small muted" style="margin-bottom:0">${c.length === 1 ? "This print" : `These ${c.length} prints`}: <b>${money(c.reduce((a, u) => a + u.cost, 0), c[0].currency)}</b> of filament.</p>`
-        : `<p class="small muted" style="margin-bottom:0">Add a price on the filament (or the spool) to see what each print costs.</p>`; })()}` : `<p class="small muted" style="margin:0">No prints counted yet. Set up the Orca hook below, then slice and export or send a print.</p>`}
+        : `<p class="small muted" style="margin-bottom:0">Add a price on the filament (or the spool) to see what each print costs.</p>`; })()}
+      <div class="pager">
+        <label class="small">Show <select id="use-size">${[10, 25, 50, 100].map((n) => `<option value="${n}" ${usePage.size === n ? "selected" : ""}>${n}</option>`).join("")}</select> a page</label>
+        <span class="small muted">${(usePage.page - 1) * usePage.size + 1}–${(usePage.page - 1) * usePage.size + use.length} of ${usePage.total}</span>
+        ${usePage.pages > 1 ? `<div class="pager-nav">
+          <button type="button" class="small" data-use-page="${usePage.page - 1}" ${usePage.page <= 1 ? "disabled" : ""}>‹ Newer</button>
+          <span class="small">Page ${usePage.page} of ${usePage.pages}</span>
+          <button type="button" class="small" data-use-page="${usePage.page + 1}" ${usePage.page >= usePage.pages ? "disabled" : ""}>Older ›</button>
+        </div>` : ""}
+      </div>` : `<p class="small muted" style="margin:0">No prints counted yet. Link your printer on the Printers page (or set up the Orca hook below), then print.</p>`}
     </div>
 
     <h2>Count prints from Orca automatically</h2>
@@ -2512,6 +2632,12 @@ async function renderSpools() {
     await api(`/api/usage/${b.dataset.id}`, { method: "PUT", json: body });
     renderSpools();
   })));
+  $$("[data-use-page]").forEach((b) => (b.onclick = () => { state.usePage = Number(b.dataset.usePage); renderSpools(); }));
+  if ($("#use-size")) $("#use-size").onchange = (ev) => {
+    state.useSize = Number(ev.target.value); state.usePage = 1;
+    try { localStorage.setItem("orbit-prints-per-page", String(state.useSize)); } catch {}
+    renderSpools();
+  };
   $$("[data-use-spool]").forEach((sel) => (sel.onchange = guard(async () => {
     await api(`/api/usage/${sel.dataset.useSpool}`, { method: "PUT", json: { spool_id: sel.value ? Number(sel.value) : null } });
     renderSpools();
@@ -2964,7 +3090,10 @@ async function pollAI() {
   const st = await api("/api/ai/status").catch(() => null);
   if (!st) return;
   aiDot(st);
-  if (!$("#ai-body").hidden && $("#view-settings").classList.contains("active")) drawAIStatus(st);
+  if (!$("#ai-body").hidden && $("#view-settings").classList.contains("active")) {
+    drawAIStatus(st);
+    if ((st.state === "ready") !== drawAsk.ready) drawAsk(st);  // the box unlocks as soon as the AI is up
+  }
   if (BUSY.has(st.state) || st.busy) pollAI._t = setTimeout(pollAI, 1000);
 }
 
@@ -3002,6 +3131,7 @@ async function renderAI() {
   const sel = (name, opts) => `<select name="${name}">${opts.map(([v, l]) =>
     `<option value="${v}" ${s[name] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   $("#ai-body").innerHTML = `
+    <div class="card ask-card" id="ask-card"></div>
     <div class="cards wide">
       <div class="card" id="ai-status"></div>
       <div class="card">
@@ -3014,6 +3144,7 @@ async function renderAI() {
         </ul>
       </div>
     </div>
+    <div class="card" id="ai-spec"><div class="title">What your computer needs</div><p class="small muted">Checking this computer…</p></div>
     <h2>Settings</h2>
     <form id="ai-form" class="card">
       <div class="row">
@@ -3053,7 +3184,98 @@ async function renderAI() {
   });
   drawAIStatus(st);
   aiDot(st);
+  drawAsk(st);
+  drawSpec();
   if (BUSY.has(st.state) || st.busy) pollAI();
+}
+
+/* Ask the AI: plain questions about printing, filament, Orca, or your own spools and printers. */
+const ASK_EXAMPLES = ["What temperature should I print PETG at?", "How do I stop stringing?", "How much Rosewood do I have left?",
+  "Do I need to dry my PLA?", "What does pressure advance do?", "Why is my first layer not sticking?"];
+
+function askFormat(text) {
+  // light formatting: **bold**, `code`, bullet and numbered lists, paragraphs
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const out = []; let list = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const m = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (m) { if (!list) { list = []; out.push(list); } list.push(inline(m[1])); continue; }
+    list = null;
+    if (line) out.push(`<p>${inline(line.replace(/^#+\s*/, ""))}</p>`);
+  }
+  return out.map((x) => Array.isArray(x) ? `<ul>${x.map((i) => `<li>${i}</li>`).join("")}</ul>` : x).join("");
+}
+
+function drawAsk(st) {
+  const box = $("#ask-card");
+  if (!box) return;
+  const chat = state.aiChat || (state.aiChat = []);
+  const ready = st.state === "ready";
+  drawAsk.ready = ready;
+  box.innerHTML = `
+    <div class="title">Ask the AI</div>
+    <p class="small muted">Questions about printing, filament, OrcaSlicer or Orbit. It also knows your printers, what's loaded and
+      what's left on your spools. It runs on this computer: nothing is sent anywhere.</p>
+    <div class="ask-log" id="ask-log">${chat.map((m) => `<div class="ask-msg ${m.role}">${m.role === "user" ? esc(m.content)
+      : m.pending ? `<span class="ask-dots"><i></i><i></i><i></i></span> Thinking…` : m.error ? `<span class="warn-text" style="display:inline">${esc(m.content)}</span>`
+      : askFormat(m.content)}</div>`).join("") || `<div class="ask-empty">${ready ? "Try one of these:" : "Start the AI helper below, then ask away. For example:"}
+      <div class="ask-chips">${ASK_EXAMPLES.map((q) => `<button type="button" class="chip-btn" data-ask="${esc(q)}" ${ready ? "" : "disabled"}>${esc(q)}</button>`).join("")}</div></div>`}</div>
+    <form class="ask-form" id="ask-form">
+      <textarea name="q" rows="2" placeholder="${ready ? "Ask a question… (Enter to send, Shift+Enter for a new line)" : "The AI helper isn't running yet: start it below"}" ${ready ? "" : "disabled"}></textarea>
+      <div class="ask-actions">
+        <button class="primary" type="submit" ${ready ? "" : "disabled"}>Ask</button>
+        ${chat.length ? `<button type="button" class="link small" id="ask-clear">Clear</button>` : ""}
+      </div>
+    </form>`;
+  const log = $("#ask-log", box);
+  log.scrollTop = log.scrollHeight;
+  const form = $("#ask-form", box), ta = form.elements.q;
+  const send = guard(async (q) => {
+    q = (q || "").trim();
+    if (!q || chat.some((m) => m.pending)) return;
+    const history = chat.filter((m) => !m.pending && !m.error).map(({ role, content }) => ({ role, content }));
+    chat.push({ role: "user", content: q }, { role: "assistant", pending: true, content: "" });
+    drawAsk(st);
+    try {
+      const r = await api("/api/ai/ask", { json: { question: q, history } });
+      Object.assign(chat[chat.length - 1], { pending: false, content: r.answer });
+    } catch (e) {
+      Object.assign(chat[chat.length - 1], { pending: false, error: true, content: e.message });
+    }
+    if ($("#ask-card")) drawAsk(st);
+  });
+  form.onsubmit = (ev) => { ev.preventDefault(); send(ta.value); };
+  ta.onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(ta.value); } };
+  $$("[data-ask]", box).forEach((b) => (b.onclick = () => send(b.dataset.ask)));
+  $("#ask-clear", box)?.addEventListener("click", () => { state.aiChat = []; drawAsk(st); });
+}
+
+/* Minimum and recommended computer for the AI helper, against this computer. */
+async function drawSpec() {
+  const box = $("#ai-spec");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/ai/system"); } catch { box.innerHTML = `<div class="title">What your computer needs</div><p class="small muted">Couldn't check this computer.</p>`; return; }
+  const i = r.info, g = (n, u) => (n == null ? "unknown" : `${n} ${u}`);
+  const MARK = { ok: ["ok", "✓", "Great"], fine: ["fine", "✓", "Enough"], low: ["low", "!", "Too low"], unknown: ["unknown", "?", "Couldn't tell"] };
+  const rows = [
+    ["os", "System", "Windows 10/11, Linux or macOS 12+ (64-bit)", "Same", `${i.os} (${i.arch})`],
+    ["ram", "Memory (RAM)", "8 GB", "16 GB or more", g(i.ram_gb, "GB")],
+    ["disk", "Free disk space", "10 GB", "20 GB", g(i.disk_free_gb, "GB free")],
+    ["cpu", "Processor", "4 cores, 64-bit (any PC from about 2015)", "8 cores", g(i.cpus, "cores")],
+    ["vram", "Graphics card", "Not needed (slower without)", "NVIDIA or AMD with 8 GB", i.gpu === "cpu" ? "None found"
+      : `${esc(i.gpu_name || i.gpu.toUpperCase())}${i.vram_gb ? `, ${i.vram_gb} GB` : ""}`],
+  ];
+  box.innerHTML = `<div class="title">What your computer needs
+      <span class="tag ${r.overall === "low" ? "warn" : "live"}">${r.overall === "low" ? "Below the minimum" : r.overall === "ok" ? "Runs well here" : "Runs here"}</span></div>
+    <table class="spec">
+      <thead><tr><th></th><th>Minimum</th><th>Recommended</th><th>This computer</th></tr></thead>
+      <tbody>${rows.map(([k, label, min, rec, have]) => { const [cls, sym, word] = MARK[r.rows[k]] || MARK.unknown;
+        return `<tr><th>${label}</th><td>${min}</td><td>${rec}</td><td><span class="spec-mark ${cls}" title="${word}">${sym}</span> ${have}</td></tr>`; }).join("")}</tbody>
+    </table>
+    <p class="small muted">Expect it to be ${esc(r.speed)}. The first start downloads about 8 GB (the engine and the model).
+      ${r.suggest_light_model ? `<b>With this much memory, pick <code>gemma3:4b</code> in Settings below:</b> it needs about half as much.` : ""}</p>`;
 }
 
 /* A swatch or friend link opened while the app is already open in this tab. */
@@ -3131,7 +3353,8 @@ async function usernameDialog(first, after) {
     }
     pollAI();
     loadBackground();
-    setInterval(loadBackground, 30 * 60 * 1000);  // a new day's picture without reloading
+    // a timed random background changes on its own: look every minute (only the list; the photo is cached)
+    setInterval(() => { if (!document.hidden && !document.body.classList.contains("viewing")) loadBackground(); }, 60 * 1000);
     setTimeout(checkHealth, 4000);
     setInterval(checkHealth, 5 * 60 * 1000);
     const askPrinter = async () => {
