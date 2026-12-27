@@ -12,7 +12,7 @@ const srcTag = (src) => {
   return `<span class="src ${esc(kind)}">${esc(label)}</span>`;
 };
 const SRC_LABEL = { community: "Looked up", calibrated: "Calibrated", tested: "Proven in a print", manual: "You set", imported: "Imported", printer: "Printer limit",
-  manufacturer: "Manufacturer", baseline: "Material default" };
+  manufacturer: "Manufacturer", baseline: "Material default", estimate: "Estimate" };
 
 const state = { meta: null, printers: [], filaments: [], profiles: [], current: null,
   calTest: null, calProfile: null };
@@ -1167,6 +1167,53 @@ function wallsCard(p) {
     </div>`;
 }
 
+const HF_SRC = { calibrated: ["Calibrated", "calibrated"], set: ["You set", "manual"], estimate: ["Estimate", "imported"] };
+
+function highFlowCard(p) {
+  const hf = p.high_flow;
+  if (!hf) return "";
+  const using = hf.toolheads?.length;
+  const rows = hf.rows.map((r) => {
+    const src = HF_SRC[r.source];
+    const mine = r.source === "calibrated" || r.source === "set";
+    return `<tr><td>${esc(r.label)} ${r.unit ? `<span class="muted small">(${esc(r.unit)})</span>` : ""}</td>
+      <td class="muted">${esc(r.standard ?? "—")}</td>
+      <td><input data-hf="${esc(r.key)}" type="text" inputmode="decimal" value="${esc(mine ? r.high_flow : "")}"
+        data-orig="${esc(mine ? r.high_flow : "")}" placeholder="${esc(r.high_flow ?? "same")}"></td>
+      <td>${src ? `<span class="src ${src[1]}">${esc(src[0])}</span>` : `<span class="small muted">same as standard</span>`}</td></tr>`;
+  }).join("");
+  const body = `
+      <p class="small muted" style="margin-top:0">A high-flow hotend (like the Phaetus Liber) melts plastic faster, so this filament
+        gets its own values there. Orca gets a second preset, <b>${esc(hf.orca_name)}</b>, and a toolhead marked High flow on the
+        Printers page loads that one. Max flow starts as an estimate from the maker's lab results; calibrate on a high-flow
+        toolhead (pick <b>High flow</b> on the Calibrate page) to replace the estimates. Leave a box empty to use the estimate
+        or the standard value.</p>
+      ${hf.warning ? `<p class="note bad">⚠ ${esc(hf.warning)}</p>` : ""}
+      ${using ? `<p class="small">High-flow toolheads: ${hf.toolheads.map((t) => `<span class="chip">${esc(t.printer.split(" (")[0])} T${t.toolhead}</span>`).join(" ")}</p>` : ""}
+      <table class="walls-table hf-table"><tr><th></th><th>Standard</th><th>High flow</th><th></th></tr>${rows}</table>
+      <div class="actions"><button type="button" id="pf-hf-save">Save high flow values</button></div>`;
+  return using || hf.calibrated
+    ? `<h2>High flow hotend</h2><div class="card walls-card">${body}</div>`
+    : `<details class="quiet hf-details"><summary>High flow hotend values</summary><div class="card walls-card">${body}</div></details>`;
+}
+
+function wireHighFlow(p, el) {
+  const btn = $("#pf-hf-save", el);
+  if (!btn) return;
+  btn.onclick = guard(async () => {
+    const values = {};
+    for (const i of $$("input[data-hf]", el)) {
+      const v = i.value.trim().replace(",", ".");
+      if (v === i.dataset.orig) continue;
+      if (v && !Number.isFinite(Number(v))) throw new Error(`${v} isn't a number`);
+      values[i.dataset.hf] = v ? Number(v) : null;
+    }
+    await api(`/api/profiles/${p.id}/high-flow`, { method: "PUT", json: { values } });
+    toast("High flow values saved. Load it into a high-flow toolhead again to update Orca's (HF) preset.");
+    renderProfile(p.id);
+  });
+}
+
 function wireWalls(p, el) {
   const btn = $("#pf-walls-save", el);
   if (!btn) return;
@@ -1459,6 +1506,7 @@ const renderProfile = guard(async (id) => {
       </div>
       ${spoolsCard(p)}
       ${wallsCard(p)}
+      ${highFlowCard(p)}
       ${p.notes?.length ? `<div class="notes"><ul>${p.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
     </div>
 
@@ -1545,6 +1593,7 @@ const renderProfile = guard(async (id) => {
   $("#pf-share").onclick = () => shareDialog(p);
   $("#pf-add-spool") && ($("#pf-add-spool").onclick = () => spoolForm({ profile_id: p.id }, () => renderProfile(p.id)));
   wireWalls(p, el);
+  wireHighFlow(p, el);
   $("#pf-fix").onclick = () => fixDialog(p);
   $("#pf-lookup").onclick = () => lookupDialog(p);
   $$("[data-trial]", el).forEach((b) => (b.onclick = guard(async () => {
@@ -1715,7 +1764,11 @@ const renderCalTest = guard(async () => {
   const done = new Set(p.calibrations.filter((c) => c.applied || c.test === "vfa").map((c) => c.test));
   if (!state.calTest) state.calTest = (tests.find((t) => !done.has(t.id) && !t.alt) || tests[0]).id;
   const t = tests.find((x) => x.id === state.calTest);
-  const cur = t.setting ? p.settings[t.setting] : null;
+  const hfRows = Object.fromEntries((p.high_flow?.rows || []).map((r) => [r.key, r]));
+  const hfOn = !!(p.high_flow?.toolheads?.length) || state.calNozzle === "high_flow";
+  if (!hfOn) state.calNozzle = "standard";
+  const onHf = state.calNozzle === "high_flow";
+  const cur = !t.setting ? null : onHf ? (hfRows[t.setting]?.high_flow ?? p.settings[t.setting]) : p.settings[t.setting];
   const label = state.meta.fields.find((f) => f.key === t.setting)?.label || t.setting;
 
   const inputHtml = (i) => {
@@ -1736,8 +1789,14 @@ const renderCalTest = guard(async () => {
       <div class="n">${x.alt ? esc(x.alt) : "Step " + x.order}</div><div>${esc(x.title)}</div></div>`).join("")}</div>
     <div class="detail">
       <h2 style="margin-top:0">${esc(t.title)}</h2>
-      ${t.setting ? `<p class="small muted">Current ${esc(label)}: <b>${esc(cur ?? "not set")}</b>
-        ${p.sources[t.setting] ? srcTag(p.sources[t.setting]) : ""}</p>` : ""}
+      ${hfOn ? `<div class="hf-pick"><label>Printed on</label>
+        <div class="seg">${[["standard", "Standard hotend"], ["high_flow", "High flow hotend"]].map(([v, l]) =>
+          `<button type="button" data-cal-nozzle="${v}" class="${(state.calNozzle || "standard") === v ? "active" : ""}">${l}</button>`).join("")}</div>
+        <p class="small muted">${onHf ? `The result goes into this filament's <b>High flow</b> values (its "(HF)" preset in Orca); the standard ones stay as they are.
+          Print the test on a high-flow toolhead with the (HF) preset selected.` : "The result goes into this filament's normal values."}</p></div>` : ""}
+      ${t.setting ? `<p class="small muted">Current ${esc(label)}${onHf ? " on high flow" : ""}: <b>${esc(cur ?? "not set")}</b>
+        ${onHf ? (hfRows[t.setting] && hfRows[t.setting].source !== "same" ? srcTag({ estimate: "estimate", set: "manual" }[hfRows[t.setting].source] || hfRows[t.setting].source) : "")
+          : p.sources[t.setting] ? srcTag(p.sources[t.setting]) : ""}</p>` : ""}
 
       <div class="guide">
         <div class="gstep"><span class="num">1</span><div><b>Print it</b>
@@ -1776,6 +1835,7 @@ const renderCalTest = guard(async () => {
   `;
 
   $$(".step").forEach((s) => (s.onclick = () => { state.calTest = s.dataset.test; renderCalTest(); }));
+  $$("[data-cal-nozzle]").forEach((b) => (b.onclick = () => { state.calNozzle = b.dataset.calNozzle; renderCalTest(); }));
   const form = $("#cal-form");
   const visible = (i) => !i.show_if || form.elements[i.show_if[0]].value === i.show_if[1];
   const syncVisible = () => $$("[data-show-if]", form).forEach((el) => {
@@ -1791,7 +1851,7 @@ const renderCalTest = guard(async () => {
       box.className = "result muted"; box.textContent = "Enter your reading to see the new value."; return;
     }
     try {
-      const r = await api(`/api/profiles/${p.id}/calibrations/preview`, { json: { test: t.id, inputs: readInputs() } });
+      const r = await api(`/api/profiles/${p.id}/calibrations/preview`, { json: { test: t.id, inputs: readInputs(), nozzle: state.calNozzle || "standard" } });
       box.className = "result";
       box.innerHTML = (r.setting
         ? `New ${esc(label)}: <b>${esc(r.new)}</b> <span class="muted">(was ${esc(r.old ?? "not set")})</span><br><span class="small muted">${esc(r.explanation)}</span>`
@@ -1844,6 +1904,7 @@ const renderCalTest = guard(async () => {
     fd.append("inputs", JSON.stringify(readInputs()));
     fd.append("notes", form.elements.notes.value);
     fd.append("apply", form.elements.unsure.checked ? "false" : "true");
+    fd.append("nozzle", state.calNozzle || "standard");
     for (const f of form.elements.photos.files) fd.append("photos", f);
     await api(`/api/profiles/${p.id}/calibrations`, { method: "POST", body: fd });
     toast(form.elements.unsure.checked || !t.setting ? "Logged (profile unchanged)"
@@ -1867,6 +1928,7 @@ const PRINTER_FIELDS = [
   ["nozzle_max_temp", "Hotend max temp (°C)", "number"],
   ["bed_max_temp", "Bed max temp (°C)", "number"],
   ["hotend_max_flow", "Hotend max flow (mm³/s)", "number"],
+  ["hf_max_flow", "High flow hotend max flow (mm³/s)", "number"],
   ["max_extrude_cross_section", "Max extrude cross-section", "number"],
   ["bed_x", "Bed X (mm)", "number"], ["bed_y", "Bed Y (mm)", "number"], ["bed_z", "Height (mm)", "number"],
 ];
@@ -1889,10 +1951,12 @@ async function renderPrinters() {
       ${(p.data.toolheads || 0) > 0 ? `<h3>Loaded now <span class="small muted" style="text-transform:none;letter-spacing:0">· click a toolhead to change it</span></h3><div class="toolheads">${
         [...Array(Number(p.data.toolheads)).keys()].map((i) => { const v = (p.data.loaded || {})[String(i + 1)];
           return `<div class="toolhead static pickable" data-pick-th="${p.id}:${i + 1}" title="Choose what's in T${i + 1}">
-            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}T${i + 1}</b>
+            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}T${i + 1}${
+              (p.data.nozzles || {})[String(i + 1)] === "high_flow" ? ` <span class="tag hf" title="High flow hotend">HF</span>` : ""}</b>
             <span class="small">${v ? esc(v.name.split(" @")[0]) : `<span class="muted">empty</span>`}</span>
             ${v?.spool_id ? `<span class="small muted">${esc(state.spoolNames?.[v.spool_id] || "")}</span>` : ""}
             ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in Orbit"}</span>` : ""}
+            ${v && (p.data.nozzles || {})[String(i + 1)] === "high_flow" && hfNotFor(v.name) ? `<span class="small hf-warn" title="${esc(hfNotFor(v.name))}">⚠ not for high flow</span>` : ""}
             ${v ? `<button type="button" class="link small" data-unload="${p.id}:${i + 1}">unload</button>` : ""}</div>`; }).join("")}</div>` : ""}
       <div class="print-sync" data-sync="${p.id}"><span class="muted small">Checking the printer…</span></div>
       <div class="live" data-live="${p.id}" hidden></div>
@@ -2102,11 +2166,17 @@ async function toolheadDialog(pr, n) {
   const form = openDialog(`<h2>${esc(pr.name.split(" (")[0])}: what's in T${n}?</h2>
     ${!profs.length ? `<p>You don't have any filament profiles yet. Make one from a filament on the Filaments page, or import your
       Orca presets (Filaments → Import .json).</p><div class="actions"><button value="cancel" formnovalidate>Close</button></div>` : `
-    <div><label>Filament</label><select name="profile">
+    <div class="row two">
+      <div><label>Hotend in T${n}</label><select name="nozzle">
+        <option value="standard">Standard</option>
+        <option value="high_flow" ${(pr.data.nozzles || {})[String(n)] === "high_flow" ? "selected" : ""}>High flow (e.g. Phaetus Liber)</option>
+      </select></div>
+      <div><label>Filament</label><select name="profile">
       <option value="">— empty —</option>
       ${inOrca.length ? `<optgroup label="Already in Orca">${inOrca.map(opt).join("")}</optgroup>` : ""}
       ${notIn.length ? `<optgroup label="Not in Orca yet">${notIn.map(opt).join("")}</optgroup>` : ""}
-    </select></div>
+    </select></div></div>
+    <p id="th-hf" class="small" hidden></p>
     <div id="th-spool" style="margin-top:10px"></div>
     <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:10px">
       <input type="checkbox" name="push" checked>
@@ -2119,6 +2189,10 @@ async function toolheadDialog(pr, n) {
   async (fd) => {
     const pid = Number(fd.get("profile")) || null;
     const sp = fd.get("spool");
+    const nozzle = fd.get("nozzle") || "standard";
+    if (nozzle !== ((pr.data.nozzles || {})[String(n)] || "standard")) {
+      await api(`/api/printers/${pr.id}/toolheads/${n}/nozzle`, { method: "PUT", json: { type: nozzle } });
+    }
     const r = await api(`/api/printers/${pr.id}/toolheads/${n}`, { method: "PUT", json: {
       profile_id: pid, spool_id: sp && sp !== "new" ? Number(sp) : null, push_to_orca: !!pid && fd.get("push") === "on" } });
     if (pid && sp === "new") {
@@ -2127,7 +2201,8 @@ async function toolheadDialog(pr, n) {
     }
     renderPrinters();
     const o = r.orca;
-    if (!o) toast(pid ? `T${n} set` : `T${n} emptied`);
+    if (r.nozzle_warning) toast(r.nozzle_warning, true);
+    else if (!o) toast(pid ? `T${n} set` : `T${n} emptied`);
     else if (o.how === "plugin") followOrcaCommand(o.command.id, (msg) => toast(msg, msg.startsWith("Orca couldn't") || msg.startsWith("Orca hasn't")));
     else toast(`T${n} set. ${o.message}`, o.how !== "file");
   });
@@ -2141,8 +2216,30 @@ async function toolheadDialog(pr, n) {
       ${sps.map((x) => `<option value="${x.id}" ${cur?.spool_id === x.id || sps.length === 1 ? "selected" : ""}>${esc(x.label)} · ${spoolLeft(x)}</option>`).join("")}
       <option value="new">+ a new spool</option></select>`;
   };
-  form.elements.profile.onchange = guard(spoolBox);
+  const hfBox = () => {
+    const box = $("#th-hf", form);
+    const x = profs.find((y) => y.id === Number(form.elements.profile.value));
+    const hf = form.elements.nozzle.value === "high_flow";
+    const why = hf && x ? hfNotFor(`${x.name} ${x.material || ""}`) : null;
+    box.hidden = !hf;
+    box.className = why ? "small note bad" : "small muted";
+    box.innerHTML = why ? `⚠ ${esc(why)}`
+      : `A high-flow toolhead gets this filament's <b>High flow</b> values (its own preset in Orca, ending in "(HF)").
+         Calibrate on this toolhead and pick <b>High flow</b> on the Calibrate page to fine-tune them.`;
+  };
+  form.elements.profile.onchange = guard(async () => { hfBox(); await spoolBox(); });
+  form.elements.nozzle.onchange = hfBox;
+  hfBox();
   spoolBox();
+}
+
+/* Filaments the hotend maker says not to run in a high-flow hotend (same list as the server's). */
+function hfNotFor(text) {
+  const t = String(text || "");
+  if (/\b(tpu|tpe|flex\w*)\b/i.test(t)) return "The hotend maker doesn't recommend TPU and other flexible filaments in a high-flow hotend: they can clog it or feed badly. Use a standard toolhead for this one.";
+  if (/wood|\bbamboo\b|\bcork\b/i.test(t)) return "The hotend maker doesn't recommend wood-filled filaments in a high-flow hotend: they can clog it. Use a standard toolhead for this one.";
+  if (/(\b|[-_ ])(cf|gf)\d*\b|carbon|glass[- ]?fib|fibre|fiber/i.test(t)) return "The hotend maker doesn't recommend carbon or glass fibre filaments in a high-flow hotend: they can clog it. Use a standard toolhead for this one.";
+  return null;
 }
 
 async function pluginDialog() {
@@ -2251,7 +2348,7 @@ async function linkOrcaDialog(target) {
 /* ======================= PRINTER SETUP (first start, or Printers → Add printer) =======================
    1. Find it in Orca's own printer list (instant, offline).  2. Klipper? Add printer.cfg for the real limits.
    3. Check the details; the AI can look up anything still missing on the web.  */
-const SETUP_FIELDS = PRINTER_FIELDS.filter(([k]) => !["orca_printer", "square_corner_velocity", "max_extrude_cross_section"].includes(k));
+const SETUP_FIELDS = PRINTER_FIELDS.filter(([k]) => !["orca_printer", "square_corner_velocity", "max_extrude_cross_section", "hf_max_flow"].includes(k));
 const SRC_NAME = { orca: "Orca", builtin: "maker specs", cfg: "printer.cfg", web: "web", you: "you" };
 
 async function printerSetupDialog(first = false) {

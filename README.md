@@ -405,6 +405,27 @@ changing a slot in Orca also updates it here.
 doesn't know if you cancel. On **Spools → Recent prints**, click **failed part way** (and say how far it got) or
 **didn't print**, and the spool gets the filament back.
 
+### High flow hotends (e.g. Phaetus Liber for the U1)
+
+A high-flow hotend melts plastic faster, so the same filament wants different values on it: a higher max flow,
+usually more pressure advance, sometimes a hotter nozzle. Orbit keeps both sets.
+
+- **Say which toolheads have one:** on **Printers**, click a toolhead and set **Hotend** to **High flow**. It gets an
+  **HF** tag.
+- **Each profile gets High flow values** (profile page → **High flow hotend**). Max flow starts as an estimate from
+  the maker's lab results for the Liber (PLA +66 %, ABS +87 %, PETG +43 % over the stock U1 hotend, never above
+  55 mm³/s). Everything else stays the same as the standard value until you change it. Type a value to set it
+  yourself; leave a box empty to go back to the estimate.
+- **Calibrate on the high-flow toolhead:** on **Calibrate**, pick **Printed on → High flow hotend**. The result goes
+  into the High flow values only; the standard ones stay as they are. Linked profiles get it too.
+- **In Orca it's a second preset**, e.g. *VlottizFF Matte Black (HF) @Snapmaker U1*. Loading a filament into a
+  high-flow toolhead puts the (HF) preset in that slot. **Install into Orca** adds it too once you have a high-flow
+  toolhead, and **Remove from Orca** removes both.
+- **Filaments not to use in one:** the maker says CF/GF-filled filaments, wood PLA and TPU can clog a high-flow hotend.
+  Orbit warns you when you load one into a high-flow toolhead, and marks the toolhead **⚠ not for high flow**.
+- Set **High flow hotend max flow** on the printer (Edit) if yours isn't 55 mm³/s. A max-flow test on high flow raises
+  it for you.
+
 ## Spools
 
 Each filament can have several spools, numbered **#1, #2, #3…**. Add them from **Spools → + Add spool** (or from the
