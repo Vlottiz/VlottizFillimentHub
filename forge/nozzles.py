@@ -11,7 +11,8 @@ import re
 
 STANDARD, HIGH_FLOW = "standard", "high_flow"
 TYPES = {STANDARD: "Standard", HIGH_FLOW: "High flow"}
-SUFFIX = " (HF)"  # the Orca preset for a high-flow toolhead: "<name> (HF)"
+PREFIX = "HF "  # the Orca preset for a high-flow toolhead: "HF <name>", so it shows in Orca's narrow slot box
+SUFFIX = " (HF)"  # older Orbit put it at the end: "<name> (HF) @printer" (cleaned up when the new one goes in)
 
 # The values that change with the hotend, shown on the profile page.
 KEYS = [

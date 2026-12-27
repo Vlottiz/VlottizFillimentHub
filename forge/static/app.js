@@ -1190,11 +1190,11 @@ function highFlowCard(p) {
         or the standard value.</p>
       ${hf.warning ? `<p class="note bad">⚠ ${esc(hf.warning)}</p>` : ""}
       ${using ? `<p class="small">High-flow toolheads: ${hf.toolheads.map((t) => `<span class="chip">${esc(t.printer.split(" (")[0])} T${t.toolhead}</span>`).join(" ")}</p>` : ""}
-      <table class="walls-table hf-table"><tr><th></th><th>Standard</th><th>High flow</th><th></th></tr>${rows}</table>
+      <table class="walls-table hf-table"><tr><th></th><th class="with-icon">${nozzleIcon("standard", 16)} Standard</th><th class="with-icon">${nozzleIcon("high_flow", 16)} High flow</th><th></th></tr>${rows}</table>
       <div class="actions"><button type="button" id="pf-hf-save">Save high flow values</button></div>`;
   return using || hf.calibrated
-    ? `<h2>High flow hotend</h2><div class="card walls-card">${body}</div>`
-    : `<details class="quiet hf-details"><summary>High flow hotend values</summary><div class="card walls-card">${body}</div></details>`;
+    ? `<h2 class="with-icon">${nozzleIcon("high_flow", 22)} High flow hotend</h2><div class="card walls-card">${body}</div>`
+    : `<details class="quiet hf-details"><summary class="with-icon">${nozzleIcon("high_flow", 18)} High flow hotend values</summary><div class="card walls-card">${body}</div></details>`;
 }
 
 function wireHighFlow(p, el) {
@@ -1209,7 +1209,7 @@ function wireHighFlow(p, el) {
       values[i.dataset.hf] = v ? Number(v) : null;
     }
     await api(`/api/profiles/${p.id}/high-flow`, { method: "PUT", json: { values } });
-    toast("High flow values saved. Load it into a high-flow toolhead again to update Orca's (HF) preset.");
+    toast("High flow values saved. Load it into a high-flow toolhead again to update its HF preset in Orca.");
     renderProfile(p.id);
   });
 }
@@ -1791,9 +1791,9 @@ const renderCalTest = guard(async () => {
       <h2 style="margin-top:0">${esc(t.title)}</h2>
       ${hfOn ? `<div class="hf-pick"><label>Printed on</label>
         <div class="seg">${[["standard", "Standard hotend"], ["high_flow", "High flow hotend"]].map(([v, l]) =>
-          `<button type="button" data-cal-nozzle="${v}" class="${(state.calNozzle || "standard") === v ? "active" : ""}">${l}</button>`).join("")}</div>
-        <p class="small muted">${onHf ? `The result goes into this filament's <b>High flow</b> values (its "(HF)" preset in Orca); the standard ones stay as they are.
-          Print the test on a high-flow toolhead with the (HF) preset selected.` : "The result goes into this filament's normal values."}</p></div>` : ""}
+          `<button type="button" data-cal-nozzle="${v}" class="with-icon ${(state.calNozzle || "standard") === v ? "active" : ""}">${nozzleIcon(v, 20)} ${l}</button>`).join("")}</div>
+        <p class="small muted">${onHf ? `The result goes into this filament's <b>High flow</b> values (its "HF …" preset in Orca); the standard ones stay as they are.
+          Print the test on a high-flow toolhead with the HF preset selected.` : "The result goes into this filament's normal values."}</p></div>` : ""}
       ${t.setting ? `<p class="small muted">Current ${esc(label)}${onHf ? " on high flow" : ""}: <b>${esc(cur ?? "not set")}</b>
         ${onHf ? (hfRows[t.setting] && hfRows[t.setting].source !== "same" ? srcTag({ estimate: "estimate", set: "manual" }[hfRows[t.setting].source] || hfRows[t.setting].source) : "")
           : p.sources[t.setting] ? srcTag(p.sources[t.setting]) : ""}</p>` : ""}
@@ -1951,8 +1951,7 @@ async function renderPrinters() {
       ${(p.data.toolheads || 0) > 0 ? `<h3>Loaded now <span class="small muted" style="text-transform:none;letter-spacing:0">· click a toolhead to change it</span></h3><div class="toolheads">${
         [...Array(Number(p.data.toolheads)).keys()].map((i) => { const v = (p.data.loaded || {})[String(i + 1)];
           return `<div class="toolhead static pickable" data-pick-th="${p.id}:${i + 1}" title="Choose what's in T${i + 1}">
-            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}T${i + 1}${
-              (p.data.nozzles || {})[String(i + 1)] === "high_flow" ? ` <span class="tag hf" title="High flow hotend">HF</span>` : ""}</b>
+            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}T${i + 1}${nozzleIcon((p.data.nozzles || {})[String(i + 1)] || "standard", 20)}</b>
             <span class="small">${v ? esc(v.name.split(" @")[0]) : `<span class="muted">empty</span>`}</span>
             ${v?.spool_id ? `<span class="small muted">${esc(state.spoolNames?.[v.spool_id] || "")}</span>` : ""}
             ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in Orbit"}</span>` : ""}
@@ -2167,7 +2166,7 @@ async function toolheadDialog(pr, n) {
     ${!profs.length ? `<p>You don't have any filament profiles yet. Make one from a filament on the Filaments page, or import your
       Orca presets (Filaments → Import .json).</p><div class="actions"><button value="cancel" formnovalidate>Close</button></div>` : `
     <div class="row two">
-      <div><label>Hotend in T${n}</label><select name="nozzle">
+      <div><label class="with-icon">Hotend in T${n} <span id="th-noz-icon">${nozzleIcon((pr.data.nozzles || {})[String(n)] || "standard", 22)}</span></label><select name="nozzle">
         <option value="standard">Standard</option>
         <option value="high_flow" ${(pr.data.nozzles || {})[String(n)] === "high_flow" ? "selected" : ""}>High flow (e.g. Phaetus Liber)</option>
       </select></div>
@@ -2222,15 +2221,30 @@ async function toolheadDialog(pr, n) {
     const hf = form.elements.nozzle.value === "high_flow";
     const why = hf && x ? hfNotFor(`${x.name} ${x.material || ""}`) : null;
     box.hidden = !hf;
+    $("#th-noz-icon", form).innerHTML = nozzleIcon(form.elements.nozzle.value, 22);
     box.className = why ? "small note bad" : "small muted";
     box.innerHTML = why ? `⚠ ${esc(why)}`
-      : `A high-flow toolhead gets this filament's <b>High flow</b> values (its own preset in Orca, ending in "(HF)").
+      : `A high-flow toolhead gets this filament's <b>High flow</b> values (its own preset in Orca, starting with "HF").
          Calibrate on this toolhead and pick <b>High flow</b> on the Calibrate page to fine-tune them.`;
   };
   form.elements.profile.onchange = guard(async () => { hfBox(); await spoolBox(); });
   form.elements.nozzle.onchange = hfBox;
   hfBox();
   spoolBox();
+}
+
+/* A hotend nozzle with plastic flowing out: a few arrows for Standard, lots for High flow. */
+function nozzleIcon(kind, size = 20) {
+  const hf = kind === "high_flow";
+  const arrow = (x, y, h) => `<path d="M${x} ${y}v${h}m-2.2 -2.4l2.2 2.4l2.2 -2.4"/>`;
+  // Standard: two arrows. High flow: five, longer in the middle, a stream of plastic.
+  const arrows = hf ? [[6, 23, 7], [11, 23, 10], [16, 23, 12], [21, 23, 10], [26, 23, 7]] : [[12, 23, 8], [20, 23, 8]];
+  const label = hf ? "High flow hotend" : "Standard hotend";
+  return `<svg class="nozzle-icon ${hf ? "hf" : "std"}" viewBox="0 0 32 37" width="${size}" height="${Math.round(size * 37 / 32)}"
+    role="img" aria-label="${label}"><title>${label}</title>
+    <path class="body" d="M8 1h16v5h-3v4h6v4l-7 6h-8l-7-6v-4h6V6H8z"/>
+    <g class="flow" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">${arrows.map((a) => arrow(...a)).join("")}</g>
+  </svg>`;
 }
 
 /* Filaments the hotend maker says not to run in a high-flow hotend (same list as the server's). */

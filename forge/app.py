@@ -165,9 +165,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if group.get("as_vendor") and group.get("name", "").strip():
                 settings["filament_vendor"] = group["name"].strip()
             name = profile["name"] if in_bundle else orca.group_name(profile["name"], group)
-        if hf:  # "Matte Black (HF) @Snapmaker U1": Orca's names keep the printer at the end
-            head, at, printer = name.rpartition(" @")
-            name = f"{head}{nozzles.SUFFIX}{at}{printer}" if at else name + nozzles.SUFFIX
+        if hf:  # "HF Matte Black @Snapmaker U1": at the front, so it shows in Orca's narrow slot box
+            name = nozzles.PREFIX + name
         # Orca names a preset after its file, and a file name can't hold / : * ? and the like, so
         # "CR-White (255/255/255)" is "CR-White (255_255_255)" in Orca: use that name everywhere
         name = orca.safe_filename(name)
@@ -840,11 +839,24 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def _orca_copies(p: dict) -> list[dict]:
         return orca.find_copies(orca.name_variants(p["name"], orca_group()))
 
-    def _hf_copies(p: dict) -> list[dict]:
-        """This profile's "(HF)" presets for high-flow toolheads, wherever they are in Orca."""
-        names = {preset_for(p, nozzle=nozzles.HIGH_FLOW)["name"].lower(),
-                 preset_for(p, in_bundle=True, nozzle=nozzles.HIGH_FLOW)["name"].lower()}
+    def _hf_copies(p: dict, old_only: bool = False) -> list[dict]:
+        """This profile's High flow presets for high-flow toolheads, wherever they are in Orca.
+        old_only: just the ones named the old way ("<name> (HF) @printer")."""
+        names = set()
+        for in_bundle in (False, True):
+            new = preset_for(p, in_bundle=in_bundle, nozzle=nozzles.HIGH_FLOW)["name"]
+            plain = new[len(nozzles.PREFIX):]
+            head, at, printer = plain.rpartition(" @")
+            names.add((f"{head}{nozzles.SUFFIX}{at}{printer}" if at else plain + nozzles.SUFFIX).lower())
+            if not old_only:
+                names.add(new.lower())
         return orca.find_copies(names)
+
+    def drop_old_hf(p: dict) -> None:
+        """Remove High flow presets an older Orbit named "<name> (HF) @printer" (backed up first)."""
+        for c in _hf_copies(p, old_only=True):
+            _snapshot_file(c["path"], c["name"])
+            orca.remove_copy(Path(c["path"]))
 
     def any_high_flow() -> bool:
         return any(nozzles.normalise(t) == nozzles.HIGH_FLOW
@@ -899,6 +911,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             except (OSError, ValueError):
                 same = False
             if not same:
+                drop_old_hf(p)
                 orca.install(hf_preset, Path(body.target_dir))
                 hf_note = f" Also added {hf_preset['name']} for your high-flow toolheads."
         if len(copies) == 1 and Path(copies[0]["path"]) == target and copies[0]["content"] == preset:
@@ -1604,6 +1617,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 if nozzle == nozzles.HIGH_FLOW:
                     preset = preset_for(p, nozzle=nozzle)
                     if target:
+                        drop_old_hf(p)
                         orca.install(preset, target)
                 else:
                     if target and not orca_status(p["id"])["installed"]:
@@ -1645,6 +1659,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         group = orca_group()
         bundle_name = group.get("name", "").strip() or "Orbit"
         preset = preset_for(p, in_bundle=True, nozzle=nozzle)
+        if nozzle == nozzles.HIGH_FLOW:
+            try:
+                drop_old_hf(p)
+            except OSError:
+                pass
         bid, local_names = orca.write_local_bundle([preset], bundle_name, target.parent)
         # also into Orca's other account folders (signed in / not): whichever Orca is using right now has it
         for other in orca.account_dirs():
@@ -1655,7 +1674,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     pass
         cmd = {"id": secrets.token_hex(4), "slot": int(slot), "profile_id": p["id"], "bundle_id": bid,
                "names": [preset_for(p, nozzle=nozzle)["name"], preset["name"], *local_names],
-               "label": p["name"].split(" @")[0] + (nozzles.SUFFIX if nozzle == nozzles.HIGH_FLOW else ""), "state": "queued", "error": None, "at": time.time()}
+               "label": (nozzles.PREFIX if nozzle == nozzles.HIGH_FLOW else "") + p["name"].split(" @")[0], "state": "queued", "error": None, "at": time.time()}
         plugin["commands"] = [c for c in plugin["commands"] if time.time() - c["at"] < 600][-20:] + [cmd]
         return {k: cmd[k] for k in ("id", "slot", "state", "label")} | {"plugin_connected": plugin_connected()}
 
