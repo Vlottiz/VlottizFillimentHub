@@ -153,7 +153,7 @@ def _locked(fn):
     return wrapper
 
 
-JSON_COLS = {"data", "spec", "settings", "sources", "notes", "inputs", "photos", "diagnosis", "changes", "walls"}
+JSON_COLS = {"data", "spec", "settings", "sources", "notes", "inputs", "photos", "diagnosis", "changes", "walls", "high_flow"}
 
 
 def new_spool_uid() -> str:
@@ -184,6 +184,8 @@ class DB:
             self.conn.execute("ALTER TABLE profiles ADD COLUMN walls TEXT NOT NULL DEFAULT '{}'")
         if "shared_from" not in cols:  # a friend's filament: their username
             self.conn.execute("ALTER TABLE profiles ADD COLUMN shared_from TEXT")
+        if "high_flow" not in cols:  # the profile's values for a high-flow hotend
+            self.conn.execute("ALTER TABLE profiles ADD COLUMN high_flow TEXT NOT NULL DEFAULT '{}'")
         scols = {r[1] for r in self.conn.execute("PRAGMA table_info(spools)")}
         if "price" not in scols:
             self.conn.execute("ALTER TABLE spools ADD COLUMN price REAL")

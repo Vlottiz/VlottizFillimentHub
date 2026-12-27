@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ask, backgrounds, moonraker, cal_photo, fit, printer_setup, updates, calibration, klipper, lookup, materials, orca, orca_link, paths, phone, share, spools, swatch, troubleshoot, tuning
+from . import ask, backgrounds, cal_photo, calibration, fit, klipper, lookup, materials, moonraker, nozzles, orca, orca_link, paths, phone, printer_setup, share, spools, swatch, troubleshoot, tuning, updates
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -139,14 +139,24 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def orca_group() -> dict:
         return {**orca.DEFAULT_GROUP, **(db.get_setting("orca_group") or {})}
 
-    def preset_for(profile: dict, in_bundle: bool = False) -> dict:
+    def hf_rated(profile: dict) -> float:
+        """The most a high-flow hotend on this profile's printer can melt (mm³/s)."""
+        pr = printer_dict(profile.get("printer_id")) or {}
+        try:
+            return float(pr.get("hf_max_flow") or nozzles.RATED_MAX)
+        except (TypeError, ValueError):
+            return nozzles.RATED_MAX
+
+    def preset_for(profile: dict, in_bundle: bool = False, nozzle: str = nozzles.STANDARD) -> dict:
         """The Orca preset for a profile, named and grouped under your group (VlottizFF).
 
         Inside a bundle the bundle itself carries the group name, so the
-        preset name isn't prefixed again.
+        preset name isn't prefixed again. For a high-flow toolhead it's a second
+        preset, "<name> (HF)", with the profile's High flow values.
         """
         group = orca_group()
-        settings = dict(profile["settings"])
+        hf = nozzles.normalise(nozzle) == nozzles.HIGH_FLOW
+        settings = nozzles.effective(profile, hf_rated(profile)) if hf else dict(profile["settings"])
         if profile.get("shared_from"):  # a friend's filament: their name, not yours
             if group.get("as_vendor"):
                 settings["filament_vendor"] = profile["shared_from"]
@@ -155,6 +165,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if group.get("as_vendor") and group.get("name", "").strip():
                 settings["filament_vendor"] = group["name"].strip()
             name = profile["name"] if in_bundle else orca.group_name(profile["name"], group)
+        if hf:  # "Matte Black (HF) @Snapmaker U1": Orca's names keep the printer at the end
+            head, at, printer = name.rpartition(" @")
+            name = f"{head}{nozzles.SUFFIX}{at}{printer}" if at else name + nozzles.SUFFIX
         # Orca names a preset after its file, and a file name can't hold / : * ? and the like, so
         # "CR-White (255/255/255)" is "CR-White (255_255_255)" in Orca: use that name everywhere
         name = orca.safe_filename(name)
@@ -392,8 +405,16 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def linked_to(pid: int) -> list[int]:
         return next(([i for i in g if i != pid] for g in link_groups() if pid in g), [])
 
-    def copy_calibrated(src: dict, dst_id: int, keys: list[str], reason: str) -> list[str]:
+    def copy_calibrated(src: dict, dst_id: int, keys: list[str], reason: str, nozzle: str = "standard") -> list[str]:
         """Give another profile these calibrated values (it keeps everything else of its own)."""
+        if nozzle == nozzles.HIGH_FLOW:
+            got = (src.get("high_flow") or {}).get("settings") or {}
+            dst_hf = (get_profile(dst_id).get("high_flow") or {}).get("settings") or {}
+            vals = {k: got[k] for k in keys if k in got}
+            changed = [k for k, v in vals.items() if dst_hf.get(k) != v]
+            if changed:
+                set_high_flow(dst_id, vals, "calibrated")
+            return changed
         dst = get_profile(dst_id)
         settings, sources = dict(dst["settings"]), dict(dst["sources"])
         changed = [k for k in keys if k in src["settings"] and settings.get(k) != src["settings"][k]]
@@ -431,11 +452,47 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         p["calibrations"] = db.all(
             "SELECT * FROM calibrations WHERE profile_id = ? ORDER BY id DESC", (pid,))
         p["orca_name"] = preset_for(p)["name"]
+        p["high_flow"] = nozzles.view(p, hf_rated(p))
+        p["high_flow"]["orca_name"] = preset_for(p, nozzle=nozzles.HIGH_FLOW)["name"]
+        p["high_flow"]["toolheads"] = [{"printer_id": pr["id"], "printer": pr["name"], "toolhead": int(n)}
+                                       for pr in db.all("SELECT * FROM printers ORDER BY id")
+                                       for n, t in (pr["data"].get("nozzles") or {}).items()
+                                       if nozzles.normalise(t) == nozzles.HIGH_FLOW]
+        for li in p["loaded_in"]:
+            li["nozzle"] = nozzle_of(db.one("SELECT * FROM printers WHERE id = ?", (li["printer_id"],)), li["toolhead"])
         p["linked"] = [{"id": r["id"], "name": r["name"]} for i in linked_to(pid)
                        for r in [db.one("SELECT id, name FROM profiles WHERE id = ?", (i,))] if r]
         p["exports"] = db.all(
             "SELECT id, preset_name, target, created FROM exports WHERE profile_id = ? ORDER BY id DESC", (pid,))
         return p
+
+    def set_high_flow(pid: int, changes: dict, source: str) -> dict:
+        """Save High flow values; a value of None goes back to the estimate (or the standard value)."""
+        p = get_profile(pid)
+        hf = dict(p.get("high_flow") or {})
+        settings, sources = dict(hf.get("settings") or {}), dict(hf.get("sources") or {})
+        before = {k: settings.get(k) for k in changes}
+        for k, v in changes.items():
+            if v is None:
+                settings.pop(k, None)
+                sources.pop(k, None)
+            else:
+                settings[k] = v
+                sources[k] = source
+        db.update("profiles", pid, {"high_flow": {"settings": settings, "sources": sources}, "updated": time.time()})
+        return before
+
+    class HighFlowIn(BaseModel):
+        values: dict[str, float | None]
+
+    @app.put("/api/profiles/{pid}/high-flow")
+    def edit_high_flow(pid: int, body: HighFlowIn):
+        """Type in this profile's values for a high-flow hotend (empty = back to the estimate)."""
+        bad = set(body.values) - nozzles.KEY_NAMES
+        if bad:
+            raise HTTPException(400, f"Not a high-flow setting: {', '.join(sorted(bad))}")
+        set_high_flow(pid, body.values, "set")
+        return profile_detail(pid)
 
     class LinksIn(BaseModel):
         members: list[int]        # the other profiles to link with this one ([] unlinks it)
@@ -783,6 +840,16 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def _orca_copies(p: dict) -> list[dict]:
         return orca.find_copies(orca.name_variants(p["name"], orca_group()))
 
+    def _hf_copies(p: dict) -> list[dict]:
+        """This profile's "(HF)" presets for high-flow toolheads, wherever they are in Orca."""
+        names = {preset_for(p, nozzle=nozzles.HIGH_FLOW)["name"].lower(),
+                 preset_for(p, in_bundle=True, nozzle=nozzles.HIGH_FLOW)["name"].lower()}
+        return orca.find_copies(names)
+
+    def any_high_flow() -> bool:
+        return any(nozzles.normalise(t) == nozzles.HIGH_FLOW
+                   for pr in db.all("SELECT * FROM printers") for t in (pr["data"].get("nozzles") or {}).values())
+
     def _snapshot_file(path: str, name: str) -> None:
         """Keep a copy in Orca snapshots before the app changes or removes an Orca file."""
         try:
@@ -823,9 +890,20 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         target = Path(body.target_dir) / (orca.safe_filename(preset["name"]) + ".json")
         account = Path(body.target_dir).parent.name
         copies = [c for c in _orca_copies(p) if c["account"] == account]  # other Orca accounts are left alone
+        hf_note = ""
+        if any_high_flow():  # you have high-flow toolheads: its (HF) preset goes in too, ready to pick
+            hf_preset = preset_for(p, nozzle=nozzles.HIGH_FLOW)
+            hf_file = Path(body.target_dir) / (orca.safe_filename(hf_preset["name"]) + ".json")
+            try:
+                same = json.loads(hf_file.read_text(encoding="utf-8")) == hf_preset
+            except (OSError, ValueError):
+                same = False
+            if not same:
+                orca.install(hf_preset, Path(body.target_dir))
+                hf_note = f" Also added {hf_preset['name']} for your high-flow toolheads."
         if len(copies) == 1 and Path(copies[0]["path"]) == target and copies[0]["content"] == preset:
-            return {"path": str(target), "status": "up_to_date", "removed": [],
-                    "message": "Already in Orca and up to date. Nothing to do."}
+            return {"path": str(target), "status": "updated" if hf_note else "up_to_date", "removed": [],
+                    "message": hf_note.strip() if hf_note else "Already in Orca and up to date. Nothing to do."}
         removed = []
         for c in copies:
             _snapshot_file(c["path"], c["name"])
@@ -836,7 +914,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         path = orca.install(preset, Path(body.target_dir))
         db.insert("exports", {"profile_id": pid, "preset_name": p["name"],
                               "content": json.dumps(preset, indent=4), "target": str(path)})
-        msg = ("Updated in Orca." if updated else "Installed.") + \
+        msg = ("Updated in Orca." if updated else "Installed.") + hf_note + \
             (f" Removed {len(removed)} older cop{'y' if len(removed) == 1 else 'ies'}." if removed else "") + \
             (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
         return {"path": str(path), "status": "updated" if updated else "installed", "removed": removed, "message": msg}
@@ -846,7 +924,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         """Remove this profile from Orca (every copy). Each file is backed up to the Orca snapshots first."""
         p = get_profile(pid)
         removed = []
-        for c in _orca_copies(p):
+        for c in _orca_copies(p) + _hf_copies(p):
             _snapshot_file(c["path"], c["name"])
             orca.remove_copy(Path(c["path"]))
             removed.append({"name": c["name"], "kind": c["kind"], "path": c["path"]})
@@ -960,6 +1038,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     class CalPreview(BaseModel):
         test: str
         inputs: dict = {}
+        nozzle: str = "standard"
 
     @app.post("/api/profiles/{pid}/calibrations/read-photo")
     def read_cal_photo(pid: int, test: str = Form(...), photos: list[UploadFile] = File(...)):
@@ -988,7 +1067,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def calibration_preview(pid: int, body: CalPreview):
         p = get_profile(pid)
         try:
-            return calibration.compute(body.test, body.inputs, p["settings"])
+            current = nozzles.effective(p, hf_rated(p)) if nozzles.normalise(body.nozzle) == nozzles.HIGH_FLOW \
+                else p["settings"]
+            return calibration.compute(body.test, body.inputs, current)
         except ValueError as e:
             raise HTTPException(400, str(e))
 
@@ -999,12 +1080,14 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         inputs: str = Form("{}"),
         notes: str = Form(""),
         apply: bool = Form(True),
+        nozzle: str = Form("standard"),
         photos: list[UploadFile] | None = File(None),
     ):
         p = get_profile(pid)
+        hf = nozzles.normalise(nozzle) == nozzles.HIGH_FLOW
         try:
             inp = json.loads(inputs or "{}")
-            res = calibration.compute(test, inp, p["settings"])
+            res = calibration.compute(test, inp, nozzles.effective(p, hf_rated(p)) if hf else p["settings"])
         except (ValueError, json.JSONDecodeError) as e:
             raise HTTPException(400, str(e))
 
@@ -1024,7 +1107,30 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             saved_photos.append(name)
 
         do_apply = apply and res["setting"] and res["new"] is not None
-        if do_apply:
+        if hf:
+            inp = {**inp, "nozzle": nozzles.HIGH_FLOW}
+        if do_apply and hf:
+            # a test printed on a high-flow toolhead: its result is this profile's High flow value
+            vals = {res["setting"]: res["new"], **{k: v for k, v in res["extra"].items() if not k.startswith("_")}}
+            inp["_hf_before"] = set_high_flow(pid, vals, "calibrated")
+            inp["_hf_after"] = vals
+            fresh = get_profile(pid)
+            for other in linked_to(pid):
+                changed = copy_calibrated(fresh, other, list(vals),
+                                          f"High flow calibration from linked {p['name']}", nozzles.HIGH_FLOW)
+                if changed:
+                    db.insert("calibrations", {
+                        "profile_id": other, "test": test, "inputs": {"nozzle": nozzles.HIGH_FLOW},
+                        "setting": res["setting"], "old_value": None, "new_value": str(res["new"]),
+                        "applied": 1, "notes": f"From the linked profile {p['name']}", "photos": []})
+            if test == "max_flow" and p.get("printer_id"):
+                pr = db.one("SELECT * FROM printers WHERE id = ?", (p["printer_id"],))
+                measured = res["extra"].get("_measured")
+                cur = pr["data"].get("hf_max_flow")
+                if measured and (not cur or measured > cur):
+                    pr["data"]["hf_max_flow"] = measured
+                    db.update("printers", pr["id"], {"data": pr["data"]})
+        elif do_apply:
             settings, sources = dict(p["settings"]), dict(p["sources"])
             settings[res["setting"]] = res["new"]
             sources[res["setting"]] = "calibrated"
@@ -1054,7 +1160,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     db.update("printers", pr["id"], {"data": pr["data"]})
 
         # VFA: the smoothest speed becomes this filament's outer wall speed (unless "not sure").
-        if test == "vfa" and apply and res["extra"].get("_speed"):
+        if test == "vfa" and apply and res["extra"].get("_speed") and not hf:
             w, changed = wallmod.apply(p.get("walls"), {"outer_wall_speed": res["extra"]["_speed"]}, "vfa")
             if changed:
                 db.update("profiles", pid, {"walls": w})
@@ -1080,7 +1186,21 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not c:
             raise HTTPException(404, "Calibration entry not found")
         reverted, kept = [], []
-        if undo and c["applied"]:
+        hf_after = (c["inputs"] or {}).get("_hf_after") if isinstance(c["inputs"], dict) else None
+        if undo and c["applied"] and hf_after is not None:
+            p = get_profile(c["profile_id"])
+            now = (p.get("high_flow") or {}).get("settings") or {}
+            before = c["inputs"].get("_hf_before") or {}
+            back = {}
+            for k, v in hf_after.items():
+                if now.get(k) != v:
+                    kept.append(k)
+                else:
+                    back[k] = before.get(k)
+                    reverted.append(k)
+            if back:  # a value that was an estimate before (None) goes back to being an estimate
+                set_high_flow(p["id"], back, "calibrated")
+        elif undo and c["applied"]:
             pid = c["profile_id"]
             # The version saved by this calibration, and the one just before it.
             after = db.one("""SELECT * FROM profile_versions WHERE profile_id = ? AND reason LIKE 'Calibration:%'
@@ -1401,6 +1521,45 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         spool_id: int | None = None
         push_to_orca: bool = False  # also select it in that Orca filament slot (needs the plugin)
 
+    def nozzle_of(pr: dict | None, n: int) -> str:
+        """Standard or high_flow: the hotend in this printer's toolhead n."""
+        return nozzles.normalise(((pr or {}).get("data") or {}).get("nozzles", {}).get(str(n)))
+
+    def nozzle_warning(pr: dict, n: int, profile_id: int | None) -> str | None:
+        if profile_id is None or nozzle_of(pr, n) != nozzles.HIGH_FLOW:
+            return None
+        p = db.one("SELECT * FROM profiles WHERE id = ?", (profile_id,))
+        if not p:
+            return None
+        p["filament"] = db.one("SELECT * FROM filaments WHERE id = ?", (p["filament_id"],)) if p.get("filament_id") else None
+        why = nozzles.not_recommended(p)
+        return f"Toolhead {n} has a high-flow hotend. {why}" if why else None
+
+    class NozzleIn(BaseModel):
+        type: str
+
+    @app.put("/api/printers/{prid}/toolheads/{n}/nozzle")
+    def set_nozzle(prid: int, n: int, body: NozzleIn):
+        """Say which hotend a toolhead has: Standard or High flow."""
+        pr = db.one("SELECT * FROM printers WHERE id = ?", (prid,))
+        if not pr:
+            raise HTTPException(404, "Printer not found")
+        count = int(pr["data"].get("toolheads") or 1)
+        if not 1 <= n <= count:
+            raise HTTPException(400, f"This printer has toolheads 1 to {count}")
+        kind = nozzles.normalise(body.type)
+        types = dict(pr["data"].get("nozzles") or {})
+        if kind == nozzles.STANDARD:
+            types.pop(str(n), None)
+        else:
+            types[str(n)] = kind
+        pr["data"]["nozzles"] = types
+        db.update("printers", prid, {"data": pr["data"]})
+        out = db.one("SELECT * FROM printers WHERE id = ?", (prid,))
+        loaded = (out["data"].get("loaded") or {}).get(str(n)) or {}
+        out["nozzle_warning"] = nozzle_warning(out, n, loaded.get("profile_id"))
+        return out
+
     @app.put("/api/printers/{prid}/toolheads/{n}")
     def set_toolhead(prid: int, n: int, body: ToolheadIn):
         """Record which filament is loaded in a toolhead (or clear it)."""
@@ -1427,6 +1586,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if a["data"].get("printer_id") == prid and a["data"].get("slot") == n:
                 db.update("alerts", a["id"], {"seen": 1})  # you've said what's in it: the question is answered
         out = db.one("SELECT * FROM printers WHERE id = ?", (prid,))
+        out["nozzle_warning"] = nozzle_warning(out, n, body.profile_id)
         if body.push_to_orca and body.profile_id is not None:
             out["orca"] = put_in_orca_slot(out, n, get_profile(body.profile_id))
             if out["orca"].get("command"):
@@ -1436,20 +1596,26 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def put_in_orca_slot(pr: dict, n: int, p: dict) -> dict:
         """Make Orca's filament slot n match: live with the plugin, or in Orca's settings while it's closed."""
         machine = pr["data"].get("orca_printer") if pr["data"].get("orca_link") else None
+        nozzle = nozzle_of(pr, n)
         file_error = None
         if not plugin_connected() and machine and not orca.orca_running():
             try:
                 target = orca.active_user_dir()
-                if target and not orca_status(p["id"])["installed"]:
-                    install_profile(p["id"], InstallIn(target_dir=str(target)))
-                preset = preset_for(p)
+                if nozzle == nozzles.HIGH_FLOW:
+                    preset = preset_for(p, nozzle=nozzle)
+                    if target:
+                        orca.install(preset, target)
+                else:
+                    if target and not orca_status(p["id"])["installed"]:
+                        install_profile(p["id"], InstallIn(target_dir=str(target)))
+                    preset = preset_for(p)
                 orca_link.set_slot(machine, n, preset["name"], p["settings"].get("default_filament_colour"))
                 return {"how": "file", "message": f"Set in Orca: filament {n} on {machine.split(' (')[0]} will be "
                                                   f"{preset['name']} when you open Orca."}
             except (OSError, ValueError, HTTPException) as e:
                 file_error = f"Couldn't change Orca's settings: {getattr(e, 'detail', e)}. "
         try:
-            cmd = queue_orca_load(p, n)  # the plugin picks it up (now, or when it next starts)
+            cmd = queue_orca_load(p, n, nozzle)  # the plugin picks it up (now, or when it next starts)
         except HTTPException as e:
             return {"how": "none", "message": str(e.detail)}
         if plugin_connected():
@@ -1470,7 +1636,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def plugin_connected() -> bool:
         return time.time() - plugin["last_seen"] < 8
 
-    def queue_orca_load(p: dict, slot: int) -> dict:
+    def queue_orca_load(p: dict, slot: int, nozzle: str = nozzles.STANDARD) -> dict:
         """Ask the Orca plugin to put this filament in a slot. The preset goes into the
         VlottizFF local bundle first, so Orca can load it without a restart."""
         target = orca.active_user_dir()
@@ -1478,7 +1644,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             raise HTTPException(409, "Orca's settings folder wasn't found on this computer")
         group = orca_group()
         bundle_name = group.get("name", "").strip() or "Orbit"
-        preset = preset_for(p, in_bundle=True)
+        preset = preset_for(p, in_bundle=True, nozzle=nozzle)
         bid, local_names = orca.write_local_bundle([preset], bundle_name, target.parent)
         # also into Orca's other account folders (signed in / not): whichever Orca is using right now has it
         for other in orca.account_dirs():
@@ -1488,8 +1654,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 except OSError:
                     pass
         cmd = {"id": secrets.token_hex(4), "slot": int(slot), "profile_id": p["id"], "bundle_id": bid,
-               "names": [preset_for(p)["name"], preset["name"], *local_names],
-               "label": p["name"].split(" @")[0], "state": "queued", "error": None, "at": time.time()}
+               "names": [preset_for(p, nozzle=nozzle)["name"], preset["name"], *local_names],
+               "label": p["name"].split(" @")[0] + (nozzles.SUFFIX if nozzle == nozzles.HIGH_FLOW else ""), "state": "queued", "error": None, "at": time.time()}
         plugin["commands"] = [c for c in plugin["commands"] if time.time() - c["at"] < 600][-20:] + [cmd]
         return {k: cmd[k] for k in ("id", "slot", "state", "label")} | {"plugin_connected": plugin_connected()}
 

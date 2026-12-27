@@ -304,7 +304,7 @@ def test_swatch_check_flow(client, tmp_path):
     pr = client.put(f"/api/printers/{u1['id']}/toolheads/2", json={"profile_id": pid}).json()
     assert pr["data"]["loaded"]["2"]["profile_id"] == pid
     assert client.get(f"/api/profiles/{pid}").json()["loaded_in"] == [
-        {"printer_id": u1["id"], "printer": u1["name"], "toolhead": 2}]
+        {"printer_id": u1["id"], "printer": u1["name"], "toolhead": 2, "nozzle": "standard"}]
     c = client.post("/api/swatch/check", json={"link": url}).json()
     assert c["printers"][0]["loaded"]["2"]["name"] == "Giantarm PLA Silk Silver @Snapmaker U1"
     assert client.put(f"/api/printers/{u1['id']}/toolheads/9", json={"profile_id": pid}).status_code == 400

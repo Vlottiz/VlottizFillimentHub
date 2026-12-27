@@ -637,3 +637,14 @@ body.has-photo main { min-height: calc(100vh - 90px); }
 .coffee-card { margin-top: 18px; }
 .list-controls.stacked input[type=search] { flex-basis: 100%; max-width: none; }
 #profile-pager .pager-nav { margin-left: 0; }
+
+/* High flow hotends */
+.tag.hf { font-size: 10px; padding: 1px 6px; background: rgba(255, 163, 122, .18); color: var(--accent); border: 1px solid rgba(255, 163, 122, .45); }
+.hf-warn { color: var(--bad); }
+.hf-table th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding-bottom: 4px; }
+.hf-pick { margin: 6px 0 4px; }
+.hf-pick .seg { margin: 4px 0 6px; }
+.hf-details { margin-top: 14px; }
+#th-hf { margin: 8px 0 0; }
+.note.bad { border-color: rgba(255, 107, 107, .5); color: var(--text); }
+.src.estimate { background: var(--src-baseline); }
