@@ -289,7 +289,7 @@ def install(preset: dict, target_dir: Path) -> Path:
 
 
 # ------------------------------------------------- your own group in Orca
-DEFAULT_GROUP = {"name": "VlottizFF", "as_vendor": True, "prefix_names": True}
+DEFAULT_GROUP = {"name": "VlottizFF", "as_vendor": True, "prefix_names": True, "in_bundle": True}
 
 
 def group_name(name: str, group: dict | None) -> str:
@@ -406,14 +406,16 @@ def make_bundle(presets: list[dict], name: str, author: str = "", description: s
     return buf.getvalue()
 
 
-def write_local_bundle(presets: list[dict], name: str, account_dir: Path) -> tuple[str, list[str]]:
+def write_local_bundle(presets: list[dict], name: str, account_dir: Path, bid: str | None = None) -> tuple[str, list[str]]:
     """Write presets straight into Orca's local bundle folder (user/<account>/_local/<id>/).
 
     This is the layout Orca's Import Configs creates, and the one its plugin API can
     reload while Orca is running. Existing presets in the bundle are kept; ones with the
     same file name are replaced. Returns (bundle id, the names Orca will give them).
+    bid: the bundle's folder; by default made from the name. Keep it fixed and the bundle
+    can be renamed without Orca seeing new presets.
     """
-    bid = bundle_id(name)
+    bid = bid or bundle_id(name)
     bdir = Path(account_dir) / "_local" / bid
     fdir = bdir / "filament"
     fdir.mkdir(parents=True, exist_ok=True)
@@ -436,6 +438,20 @@ def write_local_bundle(presets: list[dict], name: str, account_dir: Path) -> tup
                  "filament_presets": files, "printer_presets": meta.get("printer_presets", [])})
     meta_path.write_text(json.dumps(meta, indent=4), encoding="utf-8")
     return bid, [f"_local/{bid}/{safe_filename(p['name'])}" for p in presets]  # Orca names them after the file
+
+
+def rename_local_bundle(bid: str, name: str, account_dir: Path) -> bool:
+    """Change the name Orca shows for a local bundle (its sub-menu). Its presets keep their names."""
+    meta_path = Path(account_dir) / "_local" / bid / "bundle_metadata.json"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    meta["name"] = name
+    meta["description"] = f"{name} filament presets from Orbit"
+    meta["updated_time"] = int(time.time())
+    meta_path.write_text(json.dumps(meta, indent=4), encoding="utf-8")
+    return True
 
 
 # ---------------------------------------------- where values came from

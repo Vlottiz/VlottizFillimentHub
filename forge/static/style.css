@@ -659,3 +659,11 @@ body.has-photo main { min-height: calc(100vh - 90px); }
 th.with-icon { display: table-cell; }
 th.with-icon .nozzle-icon { margin-right: 4px; }
 .toolhead b .nozzle-icon { margin-left: 2px; }
+
+/* Settings: where filaments go in Orca */
+.place-choices { display: grid; gap: 8px; }
+.place-choices .choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; cursor: pointer; color: var(--text); }
+.place-choices .choice > span { display: flex; flex-direction: column; gap: 3px; }
+.place-choices .choice.on { border-color: rgba(255, 163, 122, .55); }
+.place-choices .choice input { margin-top: 3px; }
+.place-choices .note button { margin: 0 6px; }

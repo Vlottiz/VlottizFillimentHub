@@ -118,6 +118,7 @@ def test_restarting_orca_doesnt_ask_again(client):
 
 
 def test_choosing_a_toolhead_sets_orcas_slot_while_orca_is_closed(client, monkeypatch):
+    client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
     import hashlib
     from forge import orca as orca_mod, orca_link
     monkeypatch.setattr(orca_mod, "orca_running", lambda: False)
@@ -154,3 +155,23 @@ def test_orca_open_without_the_plugin_says_what_to_do(client, monkeypatch):
     r = client.put("/api/printers/1/toolheads/1", json={"profile_id": p["id"], "push_to_orca": True}).json()
     assert r["orca"]["how"] == "waiting" and "starts with Orca" in r["orca"]["message"]
     assert (client.root / "OrcaSlicer.conf").read_text() == before  # an open Orca would overwrite it anyway
+
+
+def test_picking_the_hf_preset_in_orca_is_the_same_filament_and_spool(client):
+    f = client.post("/api/filaments", json={"brand": "Elegoo", "name": "PLA Matte Navy", "material": "PLA", "spec": {}}).json()
+    p = client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+    spool = client.post("/api/spools", json={"profile_id": p["id"]}).json()[0]
+    plain = p["name"]  # "Elegoo PLA Matte Navy @Snapmaker U1"
+    write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", [f"Vlottiz {plain}", "Generic PLA"], "#223355,#FFFFFF")
+    client.post("/api/printers/link-orca", json={"orca_printer": "Snapmaker U1 (0.4 nozzle)", "printer_id": 1})
+    t1 = client.get("/api/printers").json()[0]["data"]["loaded"]["1"]
+    assert t1["profile_id"] == p["id"] and t1["spool_id"] == spool["id"]
+    # now its HF preset in the same slot (new name, then the older "(HF)" style, then inside Orbit's bundle)
+    head, _, printer = plain.rpartition(" @")
+    for name in (f"HF Vlottiz {plain}", f"Vlottiz {head} (HF) @{printer}", f"_local/vlottiz/HF {plain}"):
+        write_conf(client.root, "Snapmaker U1 (0.4 nozzle)", [name, "Generic PLA"], "#223355,#FFFFFF")
+        client.get("/api/orca/live")
+        assert not any("Navy" in q["message"] for q in _questions(client)), name
+        pr = client.get("/api/printers").json()[0]
+        assert pr["data"]["loaded"]["1"]["profile_id"] == p["id"] and pr["data"]["loaded"]["1"]["spool_id"] == spool["id"], name
+        assert pr["data"]["nozzles"] == {"1": "high_flow"}

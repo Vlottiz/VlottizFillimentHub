@@ -229,6 +229,41 @@ def conf_text(conf: dict) -> str:
     return body + "\n# MD5 checksum " + hashlib.md5(body.encode("utf-8")).hexdigest().upper() + "\n"
 
 
+def rename_in_slots(names: dict[str, str], root: Path | None = None) -> int:
+    """Presets that moved (old name -> new name): change them in every printer's filament slots.
+    Only while Orca is closed. Returns how many slots changed. Backs up OrcaSlicer.conf first."""
+    root = root or orca.config_dir()
+    path = (root / "OrcaSlicer.conf") if root else None
+    if not path or not path.is_file():
+        return 0
+    conf = read_conf(root)
+    if not conf:
+        return 0
+    low = {k.lower(): v for k, v in names.items()}
+    changed = 0
+    for entry in conf.get("orca_presets") or []:
+        if not isinstance(entry, dict):
+            continue
+        for i, name in enumerate(_slots_from(entry)):
+            new = low.get(name.lower())
+            if new:
+                entry["filament" if i == 0 else f"filament_{i:02d}"] = new
+                changed += 1
+    presets = conf.get("presets") or {}
+    if isinstance(presets.get("filaments"), list):
+        for i, name in enumerate(presets["filaments"]):
+            new = low.get(str(name).lower())
+            if new:
+                presets["filaments"][i] = new
+                changed += 1
+    if changed:
+        path.with_name("OrcaSlicer.conf.ff-backup").write_bytes(path.read_bytes())
+        tmp = path.with_name("OrcaSlicer.conf.ff-tmp")
+        tmp.write_bytes(conf_text(conf).encode("utf-8"))
+        os.replace(tmp, path)
+    return changed
+
+
 def set_slot(printer: str, slot: int, preset: str, colour: str | None = None, root: Path | None = None) -> None:
     """Put a filament preset in one of a printer's slots, for Orca to load next time it starts.
 

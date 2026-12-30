@@ -106,6 +106,7 @@ def test_high_flow_toolhead_loads_the_hf_preset(client, monkeypatch, tmp_path):
 
 
 def test_install_adds_the_hf_preset_when_you_have_hf_toolheads(client, tmp_path):
+    client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
     p = _profile(client)
     target = client.get("/api/meta").json()["orca_filament_dirs"][0]
     from pathlib import Path

@@ -135,6 +135,7 @@ def client(tmp_path, monkeypatch):
 
 
 def test_full_flow(client, tmp_path):
+    client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
     printers = client.get("/api/printers").json()
     assert printers[0]["name"].startswith("Snapmaker U1")
     pr_id = printers[0]["id"]
@@ -374,6 +375,7 @@ def test_active_orca_folder(tmp_path):
 
 
 def test_install_into_logged_in_folder(client, tmp_path):
+    client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
     orca_root = tmp_path / "orca"
     (orca_root / "OrcaSlicer.conf").write_text('{"app": {"preset_folder": "uuid-123"}}')
     raw = (FIXTURES / "Giantarm PLA Silk Silver @Snapmaker U1.json").read_bytes()
@@ -540,6 +542,7 @@ def _orca_tree(tmp_path):
 
 
 def test_install_keeps_exactly_one_copy_and_remove(client, tmp_path):
+    client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
     root, acct = _orca_tree(tmp_path)
     raw = (FIXTURES / "Giantarm PLA Silk Silver @Snapmaker U1.json").read_bytes()
     pid = client.post("/api/orca/import-file", files=[("files", ("g.json", raw))]).json()["results"][0]["profile_id"]

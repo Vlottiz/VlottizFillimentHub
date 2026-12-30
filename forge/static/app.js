@@ -3204,9 +3204,30 @@ async function renderBackup() {
   const m = state.meta;
   const scan = await api("/api/orca/scan");
   const group = await api("/api/settings/orca-group");
+  const place = await api("/api/orca/place");
   await loadPrinters();
   $("#backup-body").innerHTML = `
     <div class="cards wide">
+      <div class="card" style="grid-column:1/-1">
+        <div class="title">Where your filaments go in Orca</div>
+        <form id="place-form" class="place-choices">
+          <label class="choice ${place.in_bundle ? "on" : ""}"><input type="radio" name="place" value="bundle" ${place.in_bundle ? "checked" : ""}>
+            <span><b>Their own sub-menu (recommended)</b>
+            <span class="small muted">Orca's filament list shows one line, <b>Bundle presets › ${esc(place.bundle)}</b>, like OrcaGen,
+              instead of all of them in User presets. Names match Orbit exactly (no username in front), and changing your
+              username just renames the sub-menu.</span></span></label>
+          <label class="choice ${place.in_bundle ? "" : "on"}"><input type="radio" name="place" value="user" ${place.in_bundle ? "" : "checked"}>
+            <span><b>User presets</b>
+            <span class="small muted">Each filament is its own line in User presets, named with your username in front.</span></span></label>
+          ${place.elsewhere ? `<p class="note small">${place.elsewhere === 1 ? "1 filament is" : `${place.elsewhere} filaments are`} still in
+            ${place.in_bundle ? "User presets" : `the ${esc(place.bundle)} sub-menu`}.
+            <button type="button" class="primary small" id="place-move">Move ${place.elsewhere === 1 ? "it" : "them"} now</button>
+            <span class="muted">Each old file is kept in Snapshots below.${place.orca_running ? " Close Orca first, so its filament slots can be moved too." : ""}</span></p>` : ""}
+          <p class="small muted">Orca can only make one level of sub-menus, so the filaments inside aren't split by material.
+            To sort the rest of your list by material: Orca → Preferences → <b>Group user filament presets → By type</b>.
+            If you edit one of these in Orca and save it, Orca saves your edit as a new User preset: change filaments in Orbit instead.</p>
+        </form>
+      </div>
       <div class="card" style="grid-column:1/-1">
         <div class="title">Your group in Orca</div>
         <p class="small muted">Presets exported from this app are grouped under your own name, so they're easy to find in Orca's filament list.</p>
@@ -3215,7 +3236,7 @@ async function renderBackup() {
             <div><label>Your username (your group name in Orca)</label><input name="name" value="${esc(group.name)}" readonly></div>
             <div style="align-self:end"><button type="button" id="change-username">Change username</button></div>
           </div>
-          <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="prefix_names"
+          <label style="display:flex;gap:8px;align-items:center;color:var(--text)" ${place.in_bundle ? "hidden" : ""}><input type="checkbox" name="prefix_names"
             ${group.prefix_names ? "checked" : ""}> Start preset names with it, so they sort together in Orca's filament list</label>
           <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:6px"><input type="checkbox" name="as_vendor"
             ${group.as_vendor ? "checked" : ""}> Use it as the vendor (Orca groups presets by vendor when you add or manage filaments)</label>
@@ -3277,12 +3298,31 @@ async function renderBackup() {
   const gf = $("#group-form");
   const example = () => {
     const n = gf.elements.name.value.trim();
-    $("#group-example").textContent = (gf.elements.prefix_names.checked && n ? n + " " : "") +
+    $("#group-example").textContent = (place.in_bundle ? `Bundle presets › ${n ? n + " " : ""}Orbit › ` : "") +
+      (!place.in_bundle && gf.elements.prefix_names.checked && n ? n + " " : "") +
       "Giantarm PLA Silk Silver @Snapmaker U1" + (gf.elements.as_vendor.checked && n ? `  (vendor: ${n})` : "  (vendor: Giantarm)");
   };
   gf.oninput = example;
   $("#change-username").onclick = () => usernameDialog(false, () => renderBackup());
   example();
+  const setPlace = async (inBundle, move) => {
+    const r = await api("/api/orca/place", { method: "PUT", json: { in_bundle: inBundle, move } });
+    toast(r.moved.length ? `Moved ${r.moved.length} filament${r.moved.length === 1 ? "" : "s"}${r.slots_updated ? ` and ${r.slots_updated} filament slot${r.slots_updated === 1 ? "" : "s"}` : ""}. `
+      + (r.orca_running ? "Restart Orca to see them." : "They're there next time you open Orca.")
+      : inBundle ? `New and updated filaments go into Bundle presets › ${r.bundle}` : "New and updated filaments go into User presets");
+    renderBackup();
+  };
+  $("#place-form").onchange = guard(async (ev) => {
+    if (ev.target.name !== "place") return;
+    const inBundle = ev.target.value === "bundle";
+    const st = await api("/api/orca/place");
+    const n = st.in_bundle === inBundle ? st.elsewhere : (await api("/api/orca/installed")).filter((x) => x.in_orca).length;
+    const move = n > 0 && confirm(`Move the filaments already in Orca to ${inBundle ? `Bundle presets › ${st.bundle}` : "User presets"} too?`
+      + "\n\nEach old file is kept in Snapshots. OK = move them, Cancel = only new and updated ones go there.");
+    await setPlace(inBundle, move);
+  });
+  const mv = $("#place-move");
+  if (mv) mv.onclick = guard(() => setPlace(place.in_bundle, true));
   gf.onsubmit = guard(async (ev) => {
     ev.preventDefault();
     await api("/api/settings/orca-group", { method: "PUT", json: {
@@ -3534,20 +3574,22 @@ async function usernameDialog(first, after) {
     <p>${first ? "Pick a username. " : ""}It's the name your filaments get in OrcaSlicer, and the name friends see when you share.</p>
     <div><label>Username</label><input name="username" value="${esc(start)}" maxlength="40" required placeholder="e.g. Vlottiz" autofocus></div>
     <p class="small" style="margin-top:8px">In Orca: <b id="un-example"></b><br>Friends see: <b id="un-friend"></b></p>
-    ${u.in_orca ? `<label style="display:flex;gap:8px;align-items:center;color:var(--text)" id="un-move-row" hidden><input type="checkbox" name="move" checked>
+    ${u.in_orca && !u.in_bundle ? `<label style="display:flex;gap:8px;align-items:center;color:var(--text)" id="un-move-row" hidden><input type="checkbox" name="move" checked>
       Rename the ${u.in_orca} preset${u.in_orca === 1 ? "" : "s"} already in Orca to the new name (restart Orca afterwards)</label>` : ""}
     <p class="small muted">Letters, numbers, spaces and . + & - (up to 40). You can change it later.</p>
     <div class="actions"><button class="primary" value="save">Save</button>${first ? "" : `<button value="cancel" formnovalidate>Cancel</button>`}</div>`,
   async (fd) => {
     const r = await api("/api/settings/username", { method: "PUT",
       json: { username: fd.get("username"), move_orca: fd.get("move") === "on" } });
-    toast(r.moved?.length ? `Saved. Renamed ${r.moved.length} preset${r.moved.length === 1 ? "" : "s"} in Orca: restart Orca to see them.`
+    toast(r.bundle_renamed ? `Saved: you're ${r.username}. In Orca it's now Bundle presets › ${r.bundle} (restart Orca to see it).`
+      : r.moved?.length ? `Saved. Renamed ${r.moved.length} preset${r.moved.length === 1 ? "" : "s"} in Orca: restart Orca to see them.`
       : `Saved: you're ${r.username}`);
     after?.();
   });
   const upd = () => {
     const n = form.elements.username.value.trim() || "Username";
-    $("#un-example", form).textContent = `${n} Giantarm PLA Silk Silver @Snapmaker U1`;
+    $("#un-example", form).textContent = u.in_bundle ? `Bundle presets › ${n} Orbit › Giantarm PLA Silk Silver @Snapmaker U1`
+      : `${n} Giantarm PLA Silk Silver @Snapmaker U1`;
     $("#un-friend", form).textContent = `${n}'s Giantarm PLA Silk Silver`;
     const row = $("#un-move-row", form);
     if (row) row.hidden = form.elements.username.value.trim() === start;

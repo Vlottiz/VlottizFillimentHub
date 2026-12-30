@@ -374,6 +374,23 @@ If you choose a toolhead in the app (after scanning a swatch), the app keeps you
 printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app needs Orca's plugin system
 (Orca 2.5.2 or newer); that's the next step.
 
+## Where your filaments go in Orca
+
+**Settings → Orca & backup → Where your filaments go in Orca:**
+
+- **Their own sub-menu (recommended, the default for new users):** Orca's filament list shows one line,
+  **Bundle presets › Vlottiz Orbit** (your username), like OrcaGen. Inside it, filaments are named exactly as in Orbit,
+  with no username in front. Changing your username just renames the sub-menu: the presets, your filament slots and
+  your projects keep working.
+- **User presets:** each filament is its own line in User presets, with your username in front (how Orbit worked
+  before). If you've used Orbit before, you stay on this until you switch.
+- **Moving:** when you switch, Orbit offers to move the filaments already in Orca. Each old file is kept in
+  **Snapshots**. With Orca closed, it also moves your filament slots to the new names.
+- Orca only makes one level of sub-menus, so the filaments inside aren't split by material. To sort the rest of your
+  list by material: Orca → Preferences → **Group user filament presets → By type**.
+- If you edit one of these in Orca and save it, Orca saves your edit as a new User preset. Change filaments in Orbit
+  instead, then **Install into Orca** (or load it into a toolhead).
+
 ## What's in each toolhead
 
 On **Printers**, click a toolhead (T1–T4) to say what's in it: pick one of your filament profiles (the ones already in
@@ -418,6 +435,8 @@ usually more pressure advance, sometimes a hotter nozzle. Orbit keeps both sets.
   yourself; leave a box empty to go back to the estimate.
 - **Calibrate on the high-flow toolhead:** on **Calibrate**, pick **Printed on → High flow hotend**. The result goes
   into the High flow values only; the standard ones stay as they are. Linked profiles get it too.
+- **Picking the HF preset in Orca** is the same filament and the same spool: Orbit marks that toolhead High flow
+  and doesn't ask about a new filament.
 - **In Orca it's a second preset** starting with **HF**, e.g. *HF VlottizFF Matte Black @Snapmaker U1*, so you can
   tell them apart in Orca's narrow filament box. Loading a filament into a high-flow toolhead puts the HF preset in
   that slot. **Install into Orca** adds it too once you have a high-flow
