@@ -49,7 +49,7 @@ def test_profile_shows_high_flow_values_and_edits(client):
     hf = p["high_flow"]
     row = {r["key"]: r for r in hf["rows"]}["filament_max_volumetric_speed"]
     assert row["standard"] == 20 and row["high_flow"] == 33.2 and row["source"] == "estimate"
-    assert " (HF)" in hf["orca_name"] and hf["warning"] is None
+    assert hf["orca_name"] == "HF VlottizFF Panchroma Matte Black @Snapmaker U1" and hf["warning"] is None
     got = client.put(f"/api/profiles/{p['id']}/high-flow", json={"values": {"pressure_advance": 0.045}}).json()
     row = {r["key"]: r for r in got["high_flow"]["rows"]}["pressure_advance"]
     assert row["high_flow"] == 0.045 and row["source"] == "set"
@@ -97,8 +97,8 @@ def test_high_flow_toolhead_loads_the_hf_preset(client, monkeypatch, tmp_path):
     monkeypatch.setattr(orca, "account_dirs", lambda root=None: [user.parent])
     r = client.put("/api/printers/1/toolheads/3", json={"profile_id": p["id"], "push_to_orca": True}).json()
     cmd = r.get("orca_command") or {}
-    assert cmd.get("label", "").endswith("(HF)")
-    bundle = list((tmp_path / "user" / "default").rglob("*(HF)*.json"))
+    assert cmd.get("label", "").startswith("HF ")
+    bundle = list((tmp_path / "user" / "default").rglob("HF *.json"))
     assert bundle, "the HF preset goes into the local bundle"
     preset = json.loads(bundle[0].read_text())
     mvs = preset["filament_max_volumetric_speed"]
@@ -106,16 +106,21 @@ def test_high_flow_toolhead_loads_the_hf_preset(client, monkeypatch, tmp_path):
 
 
 def test_install_adds_the_hf_preset_when_you_have_hf_toolheads(client, tmp_path):
+    client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
     p = _profile(client)
     target = client.get("/api/meta").json()["orca_filament_dirs"][0]
     from pathlib import Path
     r = client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": target}).json()
-    assert "(HF)" not in r["message"] and not list(Path(target).glob("*(HF)*.json"))
+    assert "HF " not in r["message"] and not list(Path(target).glob("HF *.json"))
+    # an HF preset from an older Orbit, named the old way: replaced by the new one
+    (Path(target) / "VlottizFF Panchroma Matte Black (HF) @Snapmaker U1.json").write_text(
+        json.dumps({"name": "VlottizFF Panchroma Matte Black (HF) @Snapmaker U1"}))
     client.put("/api/printers/1/toolheads/2/nozzle", json={"type": "high_flow"})
     r = client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": target}).json()
-    hf = list(Path(target).glob("*(HF)*.json"))
-    assert len(hf) == 1 and hf[0].name == "VlottizFF Panchroma Matte Black (HF) @Snapmaker U1.json"
-    assert "(HF)" in r["message"]
+    hf = list(Path(target).glob("HF *.json"))
+    assert len(hf) == 1 and hf[0].name == "HF VlottizFF Panchroma Matte Black @Snapmaker U1.json"
+    assert not list(Path(target).glob("*(HF)*.json")), "the old-style name is gone"
+    assert "HF VlottizFF" in r["message"]
     # the standard copy is still the only "copy" of the profile
     st = client.get(f"/api/profiles/{p['id']}/orca-status").json()
     assert len(st["copies"]) == 1 and st["up_to_date"]

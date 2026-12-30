@@ -648,3 +648,22 @@ body.has-photo main { min-height: calc(100vh - 90px); }
 #th-hf { margin: 8px 0 0; }
 .note.bad { border-color: rgba(255, 107, 107, .5); color: var(--text); }
 .src.estimate { background: var(--src-baseline); }
+
+/* nozzle icons: a few arrows for Standard, lots for High flow */
+.nozzle-icon { display: inline-block; vertical-align: middle; flex: none; }
+.nozzle-icon .body { fill: var(--muted); }
+.nozzle-icon .flow { stroke: var(--muted); }
+.nozzle-icon.hf .body { fill: var(--text); }
+.nozzle-icon.hf .flow { stroke: var(--accent); }
+.with-icon { display: inline-flex; align-items: center; gap: 6px; }
+th.with-icon { display: table-cell; }
+th.with-icon .nozzle-icon { margin-right: 4px; }
+.toolhead b .nozzle-icon { margin-left: 2px; }
+
+/* Settings: where filaments go in Orca */
+.place-choices { display: grid; gap: 8px; }
+.place-choices .choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; cursor: pointer; color: var(--text); }
+.place-choices .choice > span { display: flex; flex-direction: column; gap: 3px; }
+.place-choices .choice.on { border-color: rgba(255, 163, 122, .55); }
+.place-choices .choice input { margin-top: 3px; }
+.place-choices .note button { margin: 0 6px; }

@@ -1190,11 +1190,11 @@ function highFlowCard(p) {
         or the standard value.</p>
       ${hf.warning ? `<p class="note bad">⚠ ${esc(hf.warning)}</p>` : ""}
       ${using ? `<p class="small">High-flow toolheads: ${hf.toolheads.map((t) => `<span class="chip">${esc(t.printer.split(" (")[0])} T${t.toolhead}</span>`).join(" ")}</p>` : ""}
-      <table class="walls-table hf-table"><tr><th></th><th>Standard</th><th>High flow</th><th></th></tr>${rows}</table>
+      <table class="walls-table hf-table"><tr><th></th><th class="with-icon">${nozzleIcon("standard", 16)} Standard</th><th class="with-icon">${nozzleIcon("high_flow", 16)} High flow</th><th></th></tr>${rows}</table>
       <div class="actions"><button type="button" id="pf-hf-save">Save high flow values</button></div>`;
   return using || hf.calibrated
-    ? `<h2>High flow hotend</h2><div class="card walls-card">${body}</div>`
-    : `<details class="quiet hf-details"><summary>High flow hotend values</summary><div class="card walls-card">${body}</div></details>`;
+    ? `<h2 class="with-icon">${nozzleIcon("high_flow", 22)} High flow hotend</h2><div class="card walls-card">${body}</div>`
+    : `<details class="quiet hf-details"><summary class="with-icon">${nozzleIcon("high_flow", 18)} High flow hotend values</summary><div class="card walls-card">${body}</div></details>`;
 }
 
 function wireHighFlow(p, el) {
@@ -1209,7 +1209,7 @@ function wireHighFlow(p, el) {
       values[i.dataset.hf] = v ? Number(v) : null;
     }
     await api(`/api/profiles/${p.id}/high-flow`, { method: "PUT", json: { values } });
-    toast("High flow values saved. Load it into a high-flow toolhead again to update Orca's (HF) preset.");
+    toast("High flow values saved. Load it into a high-flow toolhead again to update its HF preset in Orca.");
     renderProfile(p.id);
   });
 }
@@ -1791,9 +1791,9 @@ const renderCalTest = guard(async () => {
       <h2 style="margin-top:0">${esc(t.title)}</h2>
       ${hfOn ? `<div class="hf-pick"><label>Printed on</label>
         <div class="seg">${[["standard", "Standard hotend"], ["high_flow", "High flow hotend"]].map(([v, l]) =>
-          `<button type="button" data-cal-nozzle="${v}" class="${(state.calNozzle || "standard") === v ? "active" : ""}">${l}</button>`).join("")}</div>
-        <p class="small muted">${onHf ? `The result goes into this filament's <b>High flow</b> values (its "(HF)" preset in Orca); the standard ones stay as they are.
-          Print the test on a high-flow toolhead with the (HF) preset selected.` : "The result goes into this filament's normal values."}</p></div>` : ""}
+          `<button type="button" data-cal-nozzle="${v}" class="with-icon ${(state.calNozzle || "standard") === v ? "active" : ""}">${nozzleIcon(v, 20)} ${l}</button>`).join("")}</div>
+        <p class="small muted">${onHf ? `The result goes into this filament's <b>High flow</b> values (its "HF …" preset in Orca); the standard ones stay as they are.
+          Print the test on a high-flow toolhead with the HF preset selected.` : "The result goes into this filament's normal values."}</p></div>` : ""}
       ${t.setting ? `<p class="small muted">Current ${esc(label)}${onHf ? " on high flow" : ""}: <b>${esc(cur ?? "not set")}</b>
         ${onHf ? (hfRows[t.setting] && hfRows[t.setting].source !== "same" ? srcTag({ estimate: "estimate", set: "manual" }[hfRows[t.setting].source] || hfRows[t.setting].source) : "")
           : p.sources[t.setting] ? srcTag(p.sources[t.setting]) : ""}</p>` : ""}
@@ -1951,8 +1951,7 @@ async function renderPrinters() {
       ${(p.data.toolheads || 0) > 0 ? `<h3>Loaded now <span class="small muted" style="text-transform:none;letter-spacing:0">· click a toolhead to change it</span></h3><div class="toolheads">${
         [...Array(Number(p.data.toolheads)).keys()].map((i) => { const v = (p.data.loaded || {})[String(i + 1)];
           return `<div class="toolhead static pickable" data-pick-th="${p.id}:${i + 1}" title="Choose what's in T${i + 1}">
-            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}T${i + 1}${
-              (p.data.nozzles || {})[String(i + 1)] === "high_flow" ? ` <span class="tag hf" title="High flow hotend">HF</span>` : ""}</b>
+            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}T${i + 1}${nozzleIcon((p.data.nozzles || {})[String(i + 1)] || "standard", 20)}</b>
             <span class="small">${v ? esc(v.name.split(" @")[0]) : `<span class="muted">empty</span>`}</span>
             ${v?.spool_id ? `<span class="small muted">${esc(state.spoolNames?.[v.spool_id] || "")}</span>` : ""}
             ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in Orbit"}</span>` : ""}
@@ -2167,7 +2166,7 @@ async function toolheadDialog(pr, n) {
     ${!profs.length ? `<p>You don't have any filament profiles yet. Make one from a filament on the Filaments page, or import your
       Orca presets (Filaments → Import .json).</p><div class="actions"><button value="cancel" formnovalidate>Close</button></div>` : `
     <div class="row two">
-      <div><label>Hotend in T${n}</label><select name="nozzle">
+      <div><label class="with-icon">Hotend in T${n} <span id="th-noz-icon">${nozzleIcon((pr.data.nozzles || {})[String(n)] || "standard", 22)}</span></label><select name="nozzle">
         <option value="standard">Standard</option>
         <option value="high_flow" ${(pr.data.nozzles || {})[String(n)] === "high_flow" ? "selected" : ""}>High flow (e.g. Phaetus Liber)</option>
       </select></div>
@@ -2222,15 +2221,30 @@ async function toolheadDialog(pr, n) {
     const hf = form.elements.nozzle.value === "high_flow";
     const why = hf && x ? hfNotFor(`${x.name} ${x.material || ""}`) : null;
     box.hidden = !hf;
+    $("#th-noz-icon", form).innerHTML = nozzleIcon(form.elements.nozzle.value, 22);
     box.className = why ? "small note bad" : "small muted";
     box.innerHTML = why ? `⚠ ${esc(why)}`
-      : `A high-flow toolhead gets this filament's <b>High flow</b> values (its own preset in Orca, ending in "(HF)").
+      : `A high-flow toolhead gets this filament's <b>High flow</b> values (its own preset in Orca, starting with "HF").
          Calibrate on this toolhead and pick <b>High flow</b> on the Calibrate page to fine-tune them.`;
   };
   form.elements.profile.onchange = guard(async () => { hfBox(); await spoolBox(); });
   form.elements.nozzle.onchange = hfBox;
   hfBox();
   spoolBox();
+}
+
+/* A hotend nozzle with plastic flowing out: a few arrows for Standard, lots for High flow. */
+function nozzleIcon(kind, size = 20) {
+  const hf = kind === "high_flow";
+  const arrow = (x, y, h) => `<path d="M${x} ${y}v${h}m-2.2 -2.4l2.2 2.4l2.2 -2.4"/>`;
+  // Standard: two arrows. High flow: five, longer in the middle, a stream of plastic.
+  const arrows = hf ? [[6, 23, 7], [11, 23, 10], [16, 23, 12], [21, 23, 10], [26, 23, 7]] : [[12, 23, 8], [20, 23, 8]];
+  const label = hf ? "High flow hotend" : "Standard hotend";
+  return `<svg class="nozzle-icon ${hf ? "hf" : "std"}" viewBox="0 0 32 37" width="${size}" height="${Math.round(size * 37 / 32)}"
+    role="img" aria-label="${label}"><title>${label}</title>
+    <path class="body" d="M8 1h16v5h-3v4h6v4l-7 6h-8l-7-6v-4h6V6H8z"/>
+    <g class="flow" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">${arrows.map((a) => arrow(...a)).join("")}</g>
+  </svg>`;
 }
 
 /* Filaments the hotend maker says not to run in a high-flow hotend (same list as the server's). */
@@ -3190,9 +3204,30 @@ async function renderBackup() {
   const m = state.meta;
   const scan = await api("/api/orca/scan");
   const group = await api("/api/settings/orca-group");
+  const place = await api("/api/orca/place");
   await loadPrinters();
   $("#backup-body").innerHTML = `
     <div class="cards wide">
+      <div class="card" style="grid-column:1/-1">
+        <div class="title">Where your filaments go in Orca</div>
+        <form id="place-form" class="place-choices">
+          <label class="choice ${place.in_bundle ? "on" : ""}"><input type="radio" name="place" value="bundle" ${place.in_bundle ? "checked" : ""}>
+            <span><b>Their own sub-menu (recommended)</b>
+            <span class="small muted">Orca's filament list shows one line, <b>Bundle presets › ${esc(place.bundle)}</b>, like OrcaGen,
+              instead of all of them in User presets. Names match Orbit exactly (no username in front), and changing your
+              username just renames the sub-menu.</span></span></label>
+          <label class="choice ${place.in_bundle ? "" : "on"}"><input type="radio" name="place" value="user" ${place.in_bundle ? "" : "checked"}>
+            <span><b>User presets</b>
+            <span class="small muted">Each filament is its own line in User presets, named with your username in front.</span></span></label>
+          ${place.elsewhere ? `<p class="note small">${place.elsewhere === 1 ? "1 filament is" : `${place.elsewhere} filaments are`} still in
+            ${place.in_bundle ? "User presets" : `the ${esc(place.bundle)} sub-menu`}.
+            <button type="button" class="primary small" id="place-move">Move ${place.elsewhere === 1 ? "it" : "them"} now</button>
+            <span class="muted">Each old file is kept in Snapshots below.${place.orca_running ? " Close Orca first, so its filament slots can be moved too." : ""}</span></p>` : ""}
+          <p class="small muted">Orca can only make one level of sub-menus, so the filaments inside aren't split by material.
+            To sort the rest of your list by material: Orca → Preferences → <b>Group user filament presets → By type</b>.
+            If you edit one of these in Orca and save it, Orca saves your edit as a new User preset: change filaments in Orbit instead.</p>
+        </form>
+      </div>
       <div class="card" style="grid-column:1/-1">
         <div class="title">Your group in Orca</div>
         <p class="small muted">Presets exported from this app are grouped under your own name, so they're easy to find in Orca's filament list.</p>
@@ -3201,7 +3236,7 @@ async function renderBackup() {
             <div><label>Your username (your group name in Orca)</label><input name="name" value="${esc(group.name)}" readonly></div>
             <div style="align-self:end"><button type="button" id="change-username">Change username</button></div>
           </div>
-          <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="prefix_names"
+          <label style="display:flex;gap:8px;align-items:center;color:var(--text)" ${place.in_bundle ? "hidden" : ""}><input type="checkbox" name="prefix_names"
             ${group.prefix_names ? "checked" : ""}> Start preset names with it, so they sort together in Orca's filament list</label>
           <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:6px"><input type="checkbox" name="as_vendor"
             ${group.as_vendor ? "checked" : ""}> Use it as the vendor (Orca groups presets by vendor when you add or manage filaments)</label>
@@ -3263,12 +3298,31 @@ async function renderBackup() {
   const gf = $("#group-form");
   const example = () => {
     const n = gf.elements.name.value.trim();
-    $("#group-example").textContent = (gf.elements.prefix_names.checked && n ? n + " " : "") +
+    $("#group-example").textContent = (place.in_bundle ? `Bundle presets › ${n ? n + " " : ""}Orbit › ` : "") +
+      (!place.in_bundle && gf.elements.prefix_names.checked && n ? n + " " : "") +
       "Giantarm PLA Silk Silver @Snapmaker U1" + (gf.elements.as_vendor.checked && n ? `  (vendor: ${n})` : "  (vendor: Giantarm)");
   };
   gf.oninput = example;
   $("#change-username").onclick = () => usernameDialog(false, () => renderBackup());
   example();
+  const setPlace = async (inBundle, move) => {
+    const r = await api("/api/orca/place", { method: "PUT", json: { in_bundle: inBundle, move } });
+    toast(r.moved.length ? `Moved ${r.moved.length} filament${r.moved.length === 1 ? "" : "s"}${r.slots_updated ? ` and ${r.slots_updated} filament slot${r.slots_updated === 1 ? "" : "s"}` : ""}. `
+      + (r.orca_running ? "Restart Orca to see them." : "They're there next time you open Orca.")
+      : inBundle ? `New and updated filaments go into Bundle presets › ${r.bundle}` : "New and updated filaments go into User presets");
+    renderBackup();
+  };
+  $("#place-form").onchange = guard(async (ev) => {
+    if (ev.target.name !== "place") return;
+    const inBundle = ev.target.value === "bundle";
+    const st = await api("/api/orca/place");
+    const n = st.in_bundle === inBundle ? st.elsewhere : (await api("/api/orca/installed")).filter((x) => x.in_orca).length;
+    const move = n > 0 && confirm(`Move the filaments already in Orca to ${inBundle ? `Bundle presets › ${st.bundle}` : "User presets"} too?`
+      + "\n\nEach old file is kept in Snapshots. OK = move them, Cancel = only new and updated ones go there.");
+    await setPlace(inBundle, move);
+  });
+  const mv = $("#place-move");
+  if (mv) mv.onclick = guard(() => setPlace(place.in_bundle, true));
   gf.onsubmit = guard(async (ev) => {
     ev.preventDefault();
     await api("/api/settings/orca-group", { method: "PUT", json: {
@@ -3520,20 +3574,22 @@ async function usernameDialog(first, after) {
     <p>${first ? "Pick a username. " : ""}It's the name your filaments get in OrcaSlicer, and the name friends see when you share.</p>
     <div><label>Username</label><input name="username" value="${esc(start)}" maxlength="40" required placeholder="e.g. Vlottiz" autofocus></div>
     <p class="small" style="margin-top:8px">In Orca: <b id="un-example"></b><br>Friends see: <b id="un-friend"></b></p>
-    ${u.in_orca ? `<label style="display:flex;gap:8px;align-items:center;color:var(--text)" id="un-move-row" hidden><input type="checkbox" name="move" checked>
+    ${u.in_orca && !u.in_bundle ? `<label style="display:flex;gap:8px;align-items:center;color:var(--text)" id="un-move-row" hidden><input type="checkbox" name="move" checked>
       Rename the ${u.in_orca} preset${u.in_orca === 1 ? "" : "s"} already in Orca to the new name (restart Orca afterwards)</label>` : ""}
     <p class="small muted">Letters, numbers, spaces and . + & - (up to 40). You can change it later.</p>
     <div class="actions"><button class="primary" value="save">Save</button>${first ? "" : `<button value="cancel" formnovalidate>Cancel</button>`}</div>`,
   async (fd) => {
     const r = await api("/api/settings/username", { method: "PUT",
       json: { username: fd.get("username"), move_orca: fd.get("move") === "on" } });
-    toast(r.moved?.length ? `Saved. Renamed ${r.moved.length} preset${r.moved.length === 1 ? "" : "s"} in Orca: restart Orca to see them.`
+    toast(r.bundle_renamed ? `Saved: you're ${r.username}. In Orca it's now Bundle presets › ${r.bundle} (restart Orca to see it).`
+      : r.moved?.length ? `Saved. Renamed ${r.moved.length} preset${r.moved.length === 1 ? "" : "s"} in Orca: restart Orca to see them.`
       : `Saved: you're ${r.username}`);
     after?.();
   });
   const upd = () => {
     const n = form.elements.username.value.trim() || "Username";
-    $("#un-example", form).textContent = `${n} Giantarm PLA Silk Silver @Snapmaker U1`;
+    $("#un-example", form).textContent = u.in_bundle ? `Bundle presets › ${n} Orbit › Giantarm PLA Silk Silver @Snapmaker U1`
+      : `${n} Giantarm PLA Silk Silver @Snapmaker U1`;
     $("#un-friend", form).textContent = `${n}'s Giantarm PLA Silk Silver`;
     const row = $("#un-move-row", form);
     if (row) row.hidden = form.elements.username.value.trim() === start;

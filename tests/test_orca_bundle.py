@@ -1,0 +1,105 @@
+"""Orbit's own bundle in Orca: Bundle presets › <you> Orbit, presets named exactly as in Orbit."""
+import json
+
+from forge import orca as orca_mod, orca_link
+from tests.test_new_filament import _questions, client  # noqa: F401 - pytest fixture
+from tests.test_spools import write_conf
+
+U1 = "Snapmaker U1 (0.4 nozzle)"
+
+
+def _profile(client, brand="Elegoo", name="PLA Matte Navy"):
+    f = client.post("/api/filaments", json={"brand": brand, "name": name, "material": "PLA", "spec": {}}).json()
+    return client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+
+
+def _bundle(client):
+    place = client.get("/api/orca/place").json()
+    bdir = next((client.root / "user" / "default" / "_local").iterdir())
+    return place, bdir
+
+
+def _target(client):
+    return client.get("/api/meta").json()["orca_filament_dirs"][0]
+
+
+def test_new_users_get_their_own_bundle_with_1_to_1_names(client):
+    p = _profile(client)
+    r = client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client)}).json()
+    place, bdir = _bundle(client)
+    assert place["in_bundle"] and place["bundle"] == "Vlottiz Orbit"
+    assert "Bundle presets › Vlottiz Orbit" in r["message"]
+    assert [f.name for f in (bdir / "filament").glob("*.json")] == ["Elegoo PLA Matte Navy @Snapmaker U1.json"]
+    meta = json.loads((bdir / "bundle_metadata.json").read_text())
+    assert meta["name"] == "Vlottiz Orbit" and meta["filament_presets"] == ["Elegoo PLA Matte Navy @Snapmaker U1.json"]
+    assert not list((client.root / "user" / "default" / "filament").glob("*Navy*")), "nothing in User presets"
+    st = client.get(f"/api/profiles/{p['id']}/orca-status").json()
+    assert st["installed"] and st["up_to_date"] and st["in_bundle"]
+    again = client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client)}).json()
+    assert again["status"] == "up_to_date"
+    # removing it takes it out of the bundle and its list
+    client.post(f"/api/profiles/{p['id']}/uninstall")
+    assert not list((bdir / "filament").glob("*.json"))
+    assert json.loads((bdir / "bundle_metadata.json").read_text())["filament_presets"] == []
+
+
+def test_move_user_presets_into_the_bundle_and_their_slots(client, monkeypatch):
+    monkeypatch.setattr(orca_mod, "orca_running", lambda: False)
+    client.put("/api/orca/place", json={"in_bundle": False, "move": False})
+    a, b = _profile(client), _profile(client, "Polymaker", "PLA Panchroma Black")
+    for p in (a, b):
+        client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client)})
+    user = client.root / "user" / "default" / "filament"
+    assert len(list(user.glob("Vlottiz *.json"))) == 2
+    write_conf(client.root, U1, [f"Vlottiz {a['name']}", "Generic PLA", f"Vlottiz {b['name']}"], "#223355,#FFFFFF,#000000")
+    assert client.get("/api/orca/place").json()["elsewhere"] == 0  # nothing in Orbit's bundle yet
+
+    r = client.put("/api/orca/place", json={"in_bundle": True, "move": True}).json()
+    assert sorted(r["moved"]) == sorted([a["name"], b["name"]]) and r["elsewhere"] == 0
+    assert not list(user.glob("Vlottiz *.json")), "old user presets removed (backed up in snapshots)"
+    place, bdir = _bundle(client)
+    assert sorted(f.name for f in (bdir / "filament").glob("*.json")) == sorted([a["name"] + ".json", b["name"] + ".json"])
+    slots = orca_link.printer_slots(orca_link.read_conf(client.root))[U1]["filaments"]
+    bid = bdir.name
+    assert slots == [f"_local/{bid}/{a['name']}", "Generic PLA", f"_local/{bid}/{b['name']}"] and r["slots_updated"] >= 2
+    assert (client.root / "OrcaSlicer.conf.ff-backup").is_file()
+    assert len(client.get("/api/orca/scan").json()["snapshots"]) >= 2
+    # Orbit reads the moved slots back as the same filaments: no questions
+    client.post("/api/printers/link-orca", json={"orca_printer": U1, "printer_id": 1})
+    loaded = client.get("/api/printers").json()[0]["data"]["loaded"]
+    assert loaded["1"]["profile_id"] == a["id"] and loaded["3"]["profile_id"] == b["id"]
+    assert not any("Navy" in q["message"] or "Panchroma" in q["message"] for q in _questions(client))
+
+
+def test_renaming_your_username_renames_the_sub_menu_only(client):
+    p = _profile(client)
+    client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client)})
+    _, bdir = _bundle(client)
+    r = client.put("/api/settings/username", json={"username": "Nick"}).json()
+    assert r["bundle"] == "Nick Orbit" and r["bundle_renamed"]
+    _, after = _bundle(client)
+    assert after == bdir, "same folder: Orca's presets and slots keep their names"
+    assert json.loads((bdir / "bundle_metadata.json").read_text())["name"] == "Nick Orbit"
+    assert [f.name for f in (bdir / "filament").glob("*.json")] == [p["name"] + ".json"]
+    assert client.get(f"/api/profiles/{p['id']}/orca-status").json()["up_to_date"]
+
+
+def test_bundle_mode_slots_and_hf_presets(client, monkeypatch):
+    monkeypatch.setattr(orca_mod, "orca_running", lambda: False)
+    write_conf(client.root, U1, ["Generic PLA", "Generic PETG"], "#FFFFFF,#000000")
+    client.post("/api/printers/link-orca", json={"orca_printer": U1, "printer_id": 1})
+    p = _profile(client)
+    client.put("/api/printers/1/toolheads/2/nozzle", json={"type": "high_flow"})
+    r = client.put("/api/printers/1/toolheads/1", json={"profile_id": p["id"], "push_to_orca": True}).json()
+    assert r["orca"]["how"] == "file"
+    r = client.put("/api/printers/1/toolheads/2", json={"profile_id": p["id"], "push_to_orca": True}).json()
+    assert r["orca"]["how"] == "file"
+    _, bdir = _bundle(client)
+    names = sorted(f.name for f in (bdir / "filament").glob("*.json"))
+    assert names == sorted([p["name"] + ".json", "HF " + p["name"] + ".json"])
+    slots = orca_link.printer_slots(orca_link.read_conf(client.root))[U1]["filaments"]
+    assert slots == [f"_local/{bdir.name}/{p['name']}", f"_local/{bdir.name}/HF {p['name']}"]
+    client.get("/api/orca/live")
+    pr = client.get("/api/printers").json()[0]
+    assert pr["data"]["loaded"]["1"]["profile_id"] == p["id"] and pr["data"]["loaded"]["2"]["profile_id"] == p["id"]
+    assert not any("Navy" in q["message"] for q in _questions(client))

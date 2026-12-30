@@ -24,7 +24,7 @@ def _profile(c):
 
 def test_new_install_asks_for_a_username(client):
     u = client.get("/api/settings/username").json()
-    assert u == {"username": "", "confirmed": False, "suggestion": "", "in_orca": 0}
+    assert u == {"username": "", "confirmed": False, "suggestion": "", "in_orca": 0, "in_bundle": True}
     assert client.put("/api/settings/username", json={"username": "  "}).status_code == 400
     assert client.put("/api/settings/username", json={"username": "a/b"}).status_code == 400
     r = client.put("/api/settings/username", json={"username": "Vlottiz"}).json()
@@ -38,6 +38,7 @@ def test_new_install_asks_for_a_username(client):
 
 
 def test_existing_user_keeps_their_name_and_can_rename_orca_presets(client):
+    client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
     p = _profile(client)  # made before any username: the old default group
     u = client.get("/api/settings/username").json()
     assert u["username"] == "VlottizFF" and u["confirmed"] is False and u["suggestion"] == "VlottizFF"
