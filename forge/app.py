@@ -63,6 +63,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     if (_g and "in_bundle" not in _g) or (not _g and db.one("SELECT id FROM profiles LIMIT 1")):
         # from before Orbit's own bundle: keep using User presets until you move them (Settings)
         db.set_setting("orca_group", {**(_g or {}), "in_bundle": False})
+    _g = db.get_setting("orca_group")
+    if _g and "auto_add" not in _g:  # from before "add new profiles automatically": off until you switch it on
+        db.set_setting("orca_group", {**_g, "auto_add": False})
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -152,11 +155,29 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         your username only renames the sub-menu: projects and slots keep finding the presets."""
         g = orca_group()
         bid = g.get("bundle_id")
-        if not bid:
-            bid = orca.bundle_id(g.get("name") or "Orbit")
-            db.set_setting("orca_group", {**(db.get_setting("orca_group") or {}), "bundle_id": bid})
+        # an id is only kept once its bundle has presets in Orca; until then it follows your username,
+        # so an existing "_local/<you>" bundle (e.g. from loading toolheads) is the one used
+        if not bid or not orca.bundle_has_presets(bid):
+            new = orca.bundle_id(g.get("name") or "Orbit")
+            if new != bid:
+                bid = new
+                db.set_setting("orca_group", {**(db.get_setting("orca_group") or {}), "bundle_id": bid})
         name = (g.get("name") or "").strip()
         return bid, (f"{name} Orbit" if name else "Orbit")
+
+    def auto_add(pid: int) -> str:
+        """Settings "Add new profiles to Orca": put a new profile into Orca straight away.
+        Returns a short note for the app, "" if nothing was done."""
+        if not orca_group().get("auto_add"):
+            return ""
+        dirs = orca.install_dirs()
+        if not dirs:
+            return ""
+        try:
+            r = install_profile(pid, InstallIn(target_dir=str(dirs[0])))
+        except (HTTPException, OSError, ValueError):
+            return ""
+        return r.get("message", "")
 
     def slot_name(p: dict, nozzle: str = nozzles.STANDARD) -> str:
         """The name Orca uses for this profile's preset in a filament slot."""
@@ -417,7 +438,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             "created": now, "updated": now,
         })
         db.save_profile_version(pid, "Created")
-        return profile_detail(pid)
+        note = auto_add(pid)
+        out = profile_detail(pid)
+        if note:
+            out["orca_added"] = note
+        return out
 
     # ------------------------------------------------- linked profiles (filaments that print alike)
     def link_groups() -> list[list[int]]:
@@ -829,7 +854,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             "created": now, "updated": now,
         })
         db.save_profile_version(new_id, f"Copied from profile #{pid}")
-        return profile_detail(new_id)
+        note = auto_add(new_id)
+        out = profile_detail(new_id)
+        if note:
+            out["orca_added"] = note
+        return out
 
     @app.delete("/api/profiles/{pid}")
     def delete_profile(pid: int):
@@ -3477,8 +3506,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         return orca_group()
 
     class PlaceIn(BaseModel):
-        in_bundle: bool
+        in_bundle: bool | None = None
         move: bool = True
+        auto_add: bool | None = None
 
     @app.get("/api/orca/place")
     def get_place():
@@ -3491,7 +3521,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if any((c["kind"] == "user") if bundle else (c["kind"] == "bundle" and Path(c["path"]).parent.parent.name == bid)
                    for c in cs):
                 elsewhere += 1
-        return {"in_bundle": bundle, "bundle": bname, "elsewhere": elsewhere, "orca_running": orca.orca_running()}
+        return {"in_bundle": bundle, "bundle": bname, "elsewhere": elsewhere, "orca_running": orca.orca_running(),
+                "auto_add": bool(orca_group().get("auto_add"))}
 
     @app.put("/api/orca/place")
     def set_place(body: PlaceIn):
@@ -3499,7 +3530,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         named exactly as in Orbit) or User presets (named with your username in front).
         move: also move the ones already in Orca (each old file backed up), and their filament slots
         if Orca is closed."""
-        db.set_setting("orca_group", {**(db.get_setting("orca_group") or {}), "in_bundle": body.in_bundle})
+        change = {k: v for k, v in (("in_bundle", body.in_bundle), ("auto_add", body.auto_add)) if v is not None}
+        db.set_setting("orca_group", {**(db.get_setting("orca_group") or {}), **change})
+        if body.in_bundle is None:  # only the auto-add switch changed
+            return {**get_place(), "moved": [], "slots_updated": 0}
         bid, bname = bundle_info()
         moved, renames = [], {}
         if body.move:
@@ -3529,6 +3563,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 slots = orca_link.rename_in_slots(renames)
             except (OSError, ValueError):
                 slots = 0
+        try:
+            orca.remove_empty_orbit_bundles(keep=bundle_info()[0] if body.in_bundle else "")
+        except OSError:
+            pass
         return {**get_place(), "moved": moved, "slots_updated": slots}
 
     NAME_RE = re.compile(r"[\w .+&-]{1,40}")

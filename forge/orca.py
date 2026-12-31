@@ -289,7 +289,7 @@ def install(preset: dict, target_dir: Path) -> Path:
 
 
 # ------------------------------------------------- your own group in Orca
-DEFAULT_GROUP = {"name": "VlottizFF", "as_vendor": True, "prefix_names": True, "in_bundle": True}
+DEFAULT_GROUP = {"name": "VlottizFF", "as_vendor": True, "prefix_names": True, "in_bundle": True, "auto_add": True}
 
 
 def group_name(name: str, group: dict | None) -> str:
@@ -438,6 +438,41 @@ def write_local_bundle(presets: list[dict], name: str, account_dir: Path, bid: s
                  "filament_presets": files, "printer_presets": meta.get("printer_presets", [])})
     meta_path.write_text(json.dumps(meta, indent=4), encoding="utf-8")
     return bid, [f"_local/{bid}/{safe_filename(p['name'])}" for p in presets]  # Orca names them after the file
+
+
+def bundle_has_presets(bid: str, root: Path | None = None) -> bool:
+    """Does any Orca account have presets in the local bundle <bid>?"""
+    return any(any((a / "_local" / bid / t).glob("*.json")) for a in account_dirs(root)
+               for t in ("filament", "process", "machine"))
+
+
+_ORBIT_MADE = re.compile(r"presets from (Orbit|Filament Forge)\b")
+
+
+def remove_empty_orbit_bundles(keep: str, root: Path | None = None) -> list[str]:
+    """Delete empty local bundles that Orbit (or Filament Forge before it) made, except `keep`.
+    Orca hides an empty bundle anyway; this only tidies the folder. Bundles you imported,
+    or with any preset in them, are never touched."""
+    import shutil
+    removed = []
+    for acct in account_dirs(root):
+        base = acct / "_local"
+        if not base.is_dir():
+            continue
+        for b in base.iterdir():
+            if not b.is_dir() or b.name == keep:
+                continue
+            try:
+                meta = json.loads((b / "bundle_metadata.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not _ORBIT_MADE.search(str(meta.get("description") or "")):
+                continue
+            if any(f.is_file() for f in b.rglob("*") if f.name != "bundle_metadata.json"):
+                continue
+            shutil.rmtree(b, ignore_errors=True)
+            removed.append(f"{acct.name}/_local/{b.name}")
+    return removed
 
 
 def rename_local_bundle(bid: str, name: str, account_dir: Path) -> bool:

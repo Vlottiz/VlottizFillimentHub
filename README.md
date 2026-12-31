@@ -376,16 +376,17 @@ printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app
 
 ## Where your filaments go in Orca
 
-**Settings → Orca & backup → Where your filaments go in Orca:**
+**Settings → Orca & backup → Where your filaments go in Orca** has two switches:
 
-- **Their own sub-menu (recommended, the default for new users):** Orca's filament list shows one line,
+- **Put them in their own sub-menu** (on for new users): Orca's filament list shows one line,
   **Bundle presets › Vlottiz Orbit** (your username), like OrcaGen. Inside it, filaments are named exactly as in Orbit,
   with no username in front. Changing your username just renames the sub-menu: the presets, your filament slots and
-  your projects keep working.
-- **User presets:** each filament is its own line in User presets, with your username in front (how Orbit worked
-  before). If you've used Orbit before, you stay on this until you switch.
-- **Moving:** when you switch, Orbit offers to move the filaments already in Orca. Each old file is kept in
-  **Snapshots**. With Orca closed, it also moves your filament slots to the new names.
+  your projects keep working. Off: each filament is its own line in User presets, with your username in front (how
+  Orbit worked before; if you've used Orbit before, it stays off until you switch it on).
+  Switching moves the filaments already in Orca. Each old file is kept in **Snapshots**, and with Orca closed your
+  filament slots are moved to the new names too.
+- **Add new profiles to Orca automatically** (on for new users): a profile you make or duplicate goes straight into
+  Orca, wherever the first switch says, with no need to press **Install into Orca**.
 - Orca only makes one level of sub-menus, so the filaments inside aren't split by material. To sort the rest of your
   list by material: Orca → Preferences → **Group user filament presets → By type**.
 - If you edit one of these in Orca and save it, Orca saves your edit as a new User preset. Change filaments in Orbit

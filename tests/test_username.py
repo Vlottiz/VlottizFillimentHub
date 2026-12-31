@@ -74,6 +74,7 @@ def test_friends_filament_keeps_their_name_in_orca(client):
 
 def test_installed_list_for_the_toolhead_picker(client):
     client.put("/api/settings/username", json={"username": "Vlottiz"})
+    client.put("/api/orca/place", json={"auto_add": False})
     p = _profile(client)
     f2 = client.post("/api/filaments", json={"brand": "eSUN", "name": "PETG", "material": "PETG", "spec": {}}).json()
     other = client.post("/api/profiles", json={"filament_id": f2["id"], "printer_id": 1}).json()

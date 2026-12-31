@@ -739,6 +739,7 @@ async function makeProfileDialog(f) {
     const p = await api("/api/profiles", { json: {
       filament_id: f.id, printer_id: fd.get("printer_id") ? Number(fd.get("printer_id")) : null,
       name: fd.get("name") || null } });
+    if (p.orca_added) toast(p.orca_added);
     state.current = p.id;
     show("profiles");
   });
@@ -1575,6 +1576,7 @@ const renderProfile = guard(async (id) => {
   if ($("#pf-linked")) $("#pf-linked").onclick = guard(() => linkDialog(p));
   $("#pf-dup").onclick = guard(async () => {
     const d = await api(`/api/profiles/${p.id}/duplicate`, { method: "POST" });
+    if (d.orca_added) toast(d.orca_added);
     state.current = d.id;
     loadProfiles();
   });
@@ -3211,18 +3213,21 @@ async function renderBackup() {
       <div class="card" style="grid-column:1/-1">
         <div class="title">Where your filaments go in Orca</div>
         <form id="place-form" class="place-choices">
-          <label class="choice ${place.in_bundle ? "on" : ""}"><input type="radio" name="place" value="bundle" ${place.in_bundle ? "checked" : ""}>
-            <span><b>Their own sub-menu (recommended)</b>
-            <span class="small muted">Orca's filament list shows one line, <b>Bundle presets › ${esc(place.bundle)}</b>, like OrcaGen,
-              instead of all of them in User presets. Names match Orbit exactly (no username in front), and changing your
-              username just renames the sub-menu.</span></span></label>
-          <label class="choice ${place.in_bundle ? "" : "on"}"><input type="radio" name="place" value="user" ${place.in_bundle ? "" : "checked"}>
-            <span><b>User presets</b>
-            <span class="small muted">Each filament is its own line in User presets, named with your username in front.</span></span></label>
+          <label class="choice switch-row"><input type="checkbox" class="switch" name="in_bundle" ${place.in_bundle ? "checked" : ""}>
+            <span><b>Put them in their own sub-menu</b>
+            <span class="small muted">${place.in_bundle ? "On" : "Off"}: Orca's filament list shows
+              ${place.in_bundle ? `one line, <b>Bundle presets › ${esc(place.bundle)}</b> (like OrcaGen), named exactly as in Orbit.`
+                : "each filament as its own line in <b>User presets</b>, with your username in front."}
+              Switching moves the ones already in Orca (old files are kept in Snapshots).</span></span></label>
+          <label class="choice switch-row"><input type="checkbox" class="switch" name="auto_add" ${place.auto_add ? "checked" : ""}>
+            <span><b>Add new profiles to Orca automatically</b>
+            <span class="small muted">When you make or duplicate a profile it goes straight into
+              ${place.in_bundle ? esc(place.bundle) : "User presets"}, no need to press Install into Orca.</span></span></label>
           ${place.elsewhere ? `<p class="note small">${place.elsewhere === 1 ? "1 filament is" : `${place.elsewhere} filaments are`} still in
             ${place.in_bundle ? "User presets" : `the ${esc(place.bundle)} sub-menu`}.
             <button type="button" class="primary small" id="place-move">Move ${place.elsewhere === 1 ? "it" : "them"} now</button>
-            <span class="muted">Each old file is kept in Snapshots below.${place.orca_running ? " Close Orca first, so its filament slots can be moved too." : ""}</span></p>` : ""}
+            <span class="muted">Each old file is kept in Snapshots below.</span></p>` : ""}
+          ${place.orca_running ? `<p class="small muted">Orca is open: close it before switching, so your filament slots are moved too.</p>` : ""}
           <p class="small muted">Orca can only make one level of sub-menus, so the filaments inside aren't split by material.
             To sort the rest of your list by material: Orca → Preferences → <b>Group user filament presets → By type</b>.
             If you edit one of these in Orca and save it, Orca saves your edit as a new User preset: change filaments in Orbit instead.</p>
@@ -3305,24 +3310,20 @@ async function renderBackup() {
   gf.oninput = example;
   $("#change-username").onclick = () => usernameDialog(false, () => renderBackup());
   example();
-  const setPlace = async (inBundle, move) => {
-    const r = await api("/api/orca/place", { method: "PUT", json: { in_bundle: inBundle, move } });
-    toast(r.moved.length ? `Moved ${r.moved.length} filament${r.moved.length === 1 ? "" : "s"}${r.slots_updated ? ` and ${r.slots_updated} filament slot${r.slots_updated === 1 ? "" : "s"}` : ""}. `
+  const setPlace = async (body) => {
+    const r = await api("/api/orca/place", { method: "PUT", json: body });
+    if ("auto_add" in body) toast(r.auto_add ? `New profiles now go straight into ${r.in_bundle ? r.bundle : "User presets"}` : "New profiles are only added to Orca when you press Install into Orca");
+    else toast(r.moved.length ? `Moved ${r.moved.length} filament${r.moved.length === 1 ? "" : "s"}${r.slots_updated ? ` and ${r.slots_updated} filament slot${r.slots_updated === 1 ? "" : "s"}` : ""}. `
       + (r.orca_running ? "Restart Orca to see them." : "They're there next time you open Orca.")
-      : inBundle ? `New and updated filaments go into Bundle presets › ${r.bundle}` : "New and updated filaments go into User presets");
+      : r.in_bundle ? `Filaments now go into Bundle presets › ${r.bundle}` : "Filaments now go into User presets");
     renderBackup();
   };
   $("#place-form").onchange = guard(async (ev) => {
-    if (ev.target.name !== "place") return;
-    const inBundle = ev.target.value === "bundle";
-    const st = await api("/api/orca/place");
-    const n = st.in_bundle === inBundle ? st.elsewhere : (await api("/api/orca/installed")).filter((x) => x.in_orca).length;
-    const move = n > 0 && confirm(`Move the filaments already in Orca to ${inBundle ? `Bundle presets › ${st.bundle}` : "User presets"} too?`
-      + "\n\nEach old file is kept in Snapshots. OK = move them, Cancel = only new and updated ones go there.");
-    await setPlace(inBundle, move);
+    if (ev.target.name === "in_bundle") await setPlace({ in_bundle: ev.target.checked, move: true });
+    if (ev.target.name === "auto_add") await setPlace({ auto_add: ev.target.checked });
   });
   const mv = $("#place-move");
-  if (mv) mv.onclick = guard(() => setPlace(place.in_bundle, true));
+  if (mv) mv.onclick = guard(() => setPlace({ in_bundle: place.in_bundle, move: true }));
   gf.onsubmit = guard(async (ev) => {
     ev.preventDefault();
     await api("/api/settings/orca-group", { method: "PUT", json: {
