@@ -230,3 +230,18 @@ def test_manager_lifecycle_with_fake_ollama(tmp_path):
     import os
     with pytest.raises(OSError):
         os.kill(pid, 0) if os.waitpid(pid, os.WNOHANG) == (0, 0) else (_ for _ in ()).throw(OSError())
+
+
+def test_ai_memory_setting_and_unload(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from forge import app as app_mod
+    monkeypatch.setattr(app_mod, "DATA_DIR", tmp_path)
+    app = app_mod.create_app(tmp_path / "t.db", manage_ai=False)
+    c = TestClient(app)
+    ai = app.state.ai
+    assert ai._keep() == "2m"
+    assert c.put("/api/ai/settings", json={"keep_loaded": "0"}).status_code == 200
+    assert ai._keep() == 0
+    assert c.put("/api/ai/settings", json={"keep_loaded": "1h"}).status_code == 400
+    monkeypatch.setattr(ai, "unload", lambda: True)
+    assert c.post("/api/ai/unload").json() == {"unloaded": True}

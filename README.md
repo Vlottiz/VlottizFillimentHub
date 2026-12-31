@@ -328,6 +328,11 @@ Open the **AI** tab and click **Download & start**. The app:
 3. Downloads the AI model (default `qwen2.5vl:7b`, ~6 GB, which reads text and photos).
 4. Runs it in the background **only while Orbit is open**. Closing the app stops it. On Windows it's tied to the app's process, so even closing the window or a crash kills it. Elsewhere, a leftover from a crash is cleaned up on the next launch.
 
+It only starts when you switch it on. Between questions the engine sits idle; the model itself stays in graphics memory
+for 2 minutes after an answer so follow-ups are quick. **Settings → AI helper → After each answer** changes that
+(right away, 2 minutes or 10 minutes), and **Free graphics memory now** clears it at once. Your next question loads
+the model again (a few seconds).
+
 After the first setup it starts automatically with the app in a few seconds. Then use **Fill in with AI** at the top of the Add filament form.
 
 How it stays accurate:
@@ -697,6 +702,9 @@ left out (NASA's captions for those mention galaxies too).
 - **View picture** (bottom left, next to the credit) hides Orbit so you can see the whole picture; click anywhere,
   press Esc or **Back to Orbit** to return. The credit links to the picture on images.nasa.gov.
 - Over a photo, cards and text get a darker backing so everything stays readable, even on bright pictures.
+- **Reduce effects** (top of the page): solid panels instead of frosted glass, and nothing animates. Easier on older
+  graphics cards and laptop batteries. Orbit also stops its live camera pictures while it's minimised or in the tray,
+  and its timers wait until you're back, so it uses next to nothing while idle.
 
 ## Backups
 
@@ -709,7 +717,8 @@ a safety copy of your current data first.
 
 - **Snapshot Orca presets:** stores a copy of every user filament preset in Orca. Only changed files are saved again.
   **Snapshots** lists them (20 a page), newest first, each with **download**. Orbit also takes one before it changes or
-  removes a preset file.
+  removes a preset file. Old ones are cleared by themselves: Orbit keeps the newest 10 of each preset, and everything
+  from the last 30 days.
 - **Download backup:** one zip with your whole log, profiles, history and photos. **Restore backup** puts it back and saves a safety copy of the current data first.
 - **All profiles as Orca .json:** a zip of ready-to-import presets.
 

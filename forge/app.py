@@ -25,7 +25,7 @@ from . import ask, backgrounds, cal_photo, calibration, fit, klipper, lookup, ma
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
-from .ai.runtime import CONTEXT_CHOICES, OllamaManager
+from .ai.runtime import CONTEXT_CHOICES, KEEP_CHOICES, OllamaManager
 from .db import DB, SCHEMA as SCHEMA_SQL, new_spool_uid
 from .fields import FIELDS
 from .version import BUILD, VERSION
@@ -71,6 +71,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     @asynccontextmanager
     async def lifespan(_app):
         # The AI engine only runs while this app runs.
+        try:
+            db.prune_snapshots()  # old Orca snapshots: the newest 10 of each preset, and the last 30 days
+        except Exception:  # noqa: BLE001
+            pass
         if manage_ai:
             ai.cleanup_stale()
             if ai.settings["enabled"]:
@@ -1002,6 +1006,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         last = db.one("SELECT content FROM orca_snapshots WHERE path = ? ORDER BY id DESC LIMIT 1", (path,))
         if not last or last["content"] != content:
             db.insert("orca_snapshots", {"path": path, "name": name, "content": content})
+            db.prune_snapshots()
 
     @app.get("/api/profiles/{pid}/orca-status")
     def orca_status(pid: int):
@@ -1494,6 +1499,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 continue
             db.insert("orca_snapshots", {"path": item["path"], "name": item["name"], "content": content})
             n += 1
+        db.prune_snapshots()
         return {"saved": n}
 
     @app.get("/api/orca/snapshots/{sid}")
@@ -3965,12 +3971,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         external_url: str | None = None
         port: int | None = None
         context: int | None = None
+        keep_loaded: str | None = None
 
     @app.get("/api/ai/status")
     def ai_status():
         s = ai.snapshot()
         s["disk_gb"] = ai.disk_usage_gb()
+        s["loaded"] = ai.loaded() if s.get("running") else []
         return s
+
+    @app.post("/api/ai/unload")
+    def ai_unload():
+        try:
+            ok = ai.unload()
+        except Exception as e:  # noqa: BLE001 - the engine's connection errors
+            raise HTTPException(502, f"The AI engine didn't answer: {e}")
+        return {"unloaded": ok}
 
     @app.put("/api/ai/settings")
     def ai_settings(body: AISettings):
@@ -3979,6 +3995,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             raise HTTPException(400, "mode must be bundled, docker or external")
         if "gpu" in changes and changes["gpu"] not in ("auto", "nvidia", "amd", "cpu"):
             raise HTTPException(400, "gpu must be auto, nvidia, amd or cpu")
+        if "keep_loaded" in changes and changes["keep_loaded"] not in KEEP_CHOICES:
+            raise HTTPException(400, f"keep_loaded must be one of {KEEP_CHOICES}")
         if "context" in changes and changes["context"] not in CONTEXT_CHOICES:
             raise HTTPException(400, f"context must be one of {CONTEXT_CHOICES}")
         if "model" in changes and not re.fullmatch(r"[\w./:-]{1,100}", changes["model"]):

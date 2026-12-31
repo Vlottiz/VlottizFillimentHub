@@ -710,3 +710,9 @@ input.switch:checked::after { transform: translateX(16px); }
 .hf-todo b { margin-right: 4px; }
 .chip-btn { padding: 4px 10px; border-radius: 999px; font-size: 12.5px; }
 .hf-done { color: var(--good); margin-top: 0; }
+
+/* Reduce effects (Settings → Background): solid panels instead of frosted glass, nothing animates */
+body.low-fx *, body.low-fx *::before, body.low-fx *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  animation: none !important; transition: none !important; }
+body.low-fx { --glass: rgba(24, 25, 52, .92); --glass-2: rgba(32, 33, 64, .95); --glass-3: rgba(42, 43, 78, .96); }
+body.low-fx .card, body.low-fx .detail, body.low-fx header, body.low-fx dialog { background-color: rgb(16, 17, 40) !important; }

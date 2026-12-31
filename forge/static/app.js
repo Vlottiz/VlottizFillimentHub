@@ -387,7 +387,13 @@ async function renderLook() {
   const filter = state.bgFilter || "all";
   const shown = bg.items.filter((x) => filter === "all" || (filter === "fav" ? x.favourite : (x.kind || "space") === filter));
   const count = (k) => bg.items.filter((x) => (x.kind || "space") === k).length;
-  box.innerHTML = `<div class="card">
+  box.innerHTML = `<div class="card" style="margin-bottom:14px">
+      <div class="title">Effects</div>
+      <label class="opt"><input type="checkbox" class="switch" id="low-fx" ${document.body.classList.contains("low-fx") ? "checked" : ""}>
+        <span><b>Reduce effects</b> <span class="small muted">No frosted glass or animations. Easier on older graphics cards
+        and laptop batteries; the background picture stays.</span></span></label>
+    </div>
+    <div class="card">
       <div class="title">Background</div>
       <p class="muted">Galaxies, nebulae and star clusters from the Hubble and Webb space telescopes, and SpaceX rocket launches, from NASA's public image library.
         Orbit checks for new ones once a day, and keeps the ones it has shown so they work offline.</p>
@@ -456,6 +462,11 @@ async function renderLook() {
     toast(res.error ? res.error : `${res.items.length} pictures from NASA`, !!res.error);
     applyBackground(res); renderLook();
   });
+  $("#low-fx").onchange = (ev) => {
+    try { localStorage.setItem("orbit-low-fx", ev.target.checked ? "1" : "0"); } catch {}
+    applyEffects();
+    toast(ev.target.checked ? "Effects reduced" : "Effects back on");
+  };
 }
 
 /* Settings → Phone & plugin: the two ways to reach Orbit from outside this window. */
@@ -3491,15 +3502,19 @@ function drawAIStatus(st) {
     <dl class="kv small">
       <dt>Engine</dt><dd>${st.running ? `running at ${esc(st.url)}` : "not running"}</dd>
       ${st.gpu ? `<dt>Graphics</dt><dd>${esc(st.gpu)}</dd>` : ""}
+      ${st.running ? `<dt>Model loaded</dt><dd>${st.loaded?.length ? `yes, using graphics memory (${esc(st.loaded.join(", "))})` : "no: graphics memory is free"}</dd>` : ""}
       <dt>Disk used</dt><dd>${st.disk_gb} GB</dd>
     </dl>
     <div class="actions">
       ${st.running || BUSY.has(st.state)
         ? `<button id="ai-stop">${BUSY.has(st.state) ? "Cancel" : "Stop"}</button>`
         : `<button class="primary" id="ai-start">${st.settings.mode === "bundled" && !st.installed ? "Download & start" : "Start"}</button>`}
+      ${st.running && st.loaded?.length ? `<button id="ai-unload" title="The engine keeps running; your next question loads the model again (a few seconds)">Free graphics memory now</button>` : ""}
       ${st.disk_gb > 0 ? `<button class="danger" id="ai-remove">Remove AI files</button>` : ""}
     </div>`;
   $("#ai-start")?.addEventListener("click", guard(async () => { await api("/api/ai/start", { method: "POST" }); pollAI(); }));
+  $("#ai-unload")?.addEventListener("click", guard(async () => {
+    await api("/api/ai/unload", { method: "POST" }); toast("Graphics memory freed"); drawAIStatus(await api("/api/ai/status")); }));
   $("#ai-stop")?.addEventListener("click", guard(async () => {
     await api("/api/ai/settings", { method: "PUT", json: { enabled: false } }); pollAI(); }));
   $("#ai-remove")?.addEventListener("click", guard(async () => {
@@ -3537,6 +3552,9 @@ async function renderAI() {
         <div><label>Context size (photos per request)</label><select name="context">${[[8192, "8k: 1 photo, least memory"],
           [16384, "16k: up to 4 photos (recommended)"], [32768, "32k: most room, needs ~2 GB more memory"]].map(([v, l]) =>
           `<option value="${v}" ${Number(s.context || 16384) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div><label>After each answer</label><select name="keep_loaded">${[["0", "Free graphics memory right away (slower follow-ups)"],
+          ["2m", "Keep the model loaded for 2 minutes (recommended)"], ["10m", "Keep it loaded for 10 minutes"]].map(([v, l]) =>
+          `<option value="${v}" ${String(s.keep_loaded || "2m") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="ext"><label>Your Ollama address</label><input name="external_url" value="${esc(s.external_url)}"></div>
       </div>
       <datalist id="ai-models">${MODELS.map(([m, d]) => `<option value="${m}">${esc(d)}</option>`).join("")}</datalist>
@@ -3797,3 +3815,29 @@ const fitSoon = () => { if (!fitQueued) { fitQueued = true; requestAnimationFram
 addEventListener("scroll", fitSoon, { passive: true });
 addEventListener("resize", fitSoon);
 new MutationObserver(fitSoon).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+
+
+/* Nothing runs while Orbit is minimised or hidden in the tray: live camera streams stop and start again when you're back.
+   (The timers on this page already skip their work while hidden.) */
+document.addEventListener("visibilitychange", () => {
+  const hidden = document.hidden;
+  document.querySelectorAll(".cam img:not([data-still]), .cam iframe").forEach((el) => {
+    if (hidden) {
+      if (!el.getAttribute("src")) return;
+      el.dataset.pausedSrc = el.getAttribute("src");
+      el.removeAttribute("src");
+    } else if (el.dataset.pausedSrc) {
+      el.setAttribute("src", el.dataset.pausedSrc);
+      delete el.dataset.pausedSrc;
+    }
+  });
+});
+
+/* Reduce effects: no frosted glass or animations (easier on older graphics cards and laptop batteries). */
+function applyEffects() {
+  let low = false;
+  try { low = localStorage.getItem("orbit-low-fx") === "1"; } catch {}
+  document.body.classList.toggle("low-fx", low);
+  return low;
+}
+applyEffects();
