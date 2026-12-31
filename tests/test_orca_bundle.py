@@ -24,11 +24,10 @@ def _target(client):
 
 
 def test_new_users_get_their_own_bundle_with_1_to_1_names(client):
-    p = _profile(client)
-    r = client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client)}).json()
+    p = _profile(client)  # new profiles go into Orca straight away (Settings: "Add new profiles to Orca")
+    assert "Bundle presets › Vlottiz Orbit" in p["orca_added"]
     place, bdir = _bundle(client)
-    assert place["in_bundle"] and place["bundle"] == "Vlottiz Orbit"
-    assert "Bundle presets › Vlottiz Orbit" in r["message"]
+    assert place["in_bundle"] and place["auto_add"] and place["bundle"] == "Vlottiz Orbit"
     assert [f.name for f in (bdir / "filament").glob("*.json")] == ["Elegoo PLA Matte Navy @Snapmaker U1.json"]
     meta = json.loads((bdir / "bundle_metadata.json").read_text())
     assert meta["name"] == "Vlottiz Orbit" and meta["filament_presets"] == ["Elegoo PLA Matte Navy @Snapmaker U1.json"]
@@ -103,3 +102,43 @@ def test_bundle_mode_slots_and_hf_presets(client, monkeypatch):
     pr = client.get("/api/printers").json()[0]
     assert pr["data"]["loaded"]["1"]["profile_id"] == p["id"] and pr["data"]["loaded"]["2"]["profile_id"] == p["id"]
     assert not any("Navy" in q["message"] for q in _questions(client))
+
+
+def test_bundle_follows_your_username_until_it_has_presets(client):
+    """A username picked after first start (or an existing _local/<you> bundle) is the folder used."""
+    local = client.root / "user" / "default" / "_local"
+    (local / "vlottiz" / "filament").mkdir(parents=True)  # e.g. made earlier by loading a toolhead
+    (local / "vlottiz" / "bundle_metadata.json").write_text(json.dumps({"id": "vlottiz", "name": "Vlottiz",
+                                                                      "description": "Vlottiz filament presets from Orbit"}))
+    client.put("/api/settings/username", json={"username": "Nick"})  # nothing in a bundle yet: follows the name
+    client.put("/api/settings/username", json={"username": "Vlottiz"})
+    _profile(client)
+    assert sorted(d.name for d in local.iterdir()) == ["vlottiz"]
+    assert list((local / "vlottiz" / "filament").glob("*.json"))
+
+
+def test_switching_off_auto_add_and_back_to_user_presets(client, monkeypatch):
+    monkeypatch.setattr(orca_mod, "orca_running", lambda: False)
+    r = client.put("/api/orca/place", json={"auto_add": False}).json()
+    assert r["auto_add"] is False and r["in_bundle"] is True
+    p = _profile(client)
+    assert "orca_added" not in p and not (client.root / "user" / "default" / "_local").exists()
+    client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client)})
+    # back to User presets: moved out of the bundle, with your name in front
+    r = client.put("/api/orca/place", json={"in_bundle": False}).json()
+    assert r["moved"] == [p["name"]]
+    user = client.root / "user" / "default" / "filament"
+    assert (user / f"Vlottiz {p['name']}.json").is_file()
+    assert list((client.root / "user" / "default" / "_local").iterdir()) == [], "the empty Orbit bundle is tidied away"
+
+
+def test_tidy_leaves_other_bundles_alone(client):
+    local = client.root / "user" / "default" / "_local"
+    for bid, desc, has in (("filament-forge", "x filament presets from Filament Forge", False),
+                           ("orcagen", "OrcaGen", False), ("old", "y filament presets from Orbit", True)):
+        (local / bid / "filament").mkdir(parents=True)
+        (local / bid / "bundle_metadata.json").write_text(json.dumps({"id": bid, "description": desc}))
+        if has:
+            (local / bid / "filament" / "a.json").write_text("{}")
+    assert orca_mod.remove_empty_orbit_bundles(keep="vlottiz", root=client.root) == ["default/_local/filament-forge"]
+    assert sorted(d.name for d in local.iterdir()) == ["old", "orcagen"]
