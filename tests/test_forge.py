@@ -543,6 +543,7 @@ def _orca_tree(tmp_path):
 
 def test_install_keeps_exactly_one_copy_and_remove(client, tmp_path):
     client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
+    client.put("/api/orca/place", json={"auto_add": False})  # updating by hand
     root, acct = _orca_tree(tmp_path)
     raw = (FIXTURES / "Giantarm PLA Silk Silver @Snapmaker U1.json").read_bytes()
     pid = client.post("/api/orca/import-file", files=[("files", ("g.json", raw))]).json()["results"][0]["profile_id"]

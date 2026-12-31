@@ -1340,7 +1340,7 @@ function showLookup(form, p, r) {
     });
     if (replace_mine.length && !confirm(`Replace your own ${replace_mine.length > 1 ? "calibrations" : "calibration"} with the looked-up value? (The old one stays in the profile's history.)`)) return;
     const res = await api(`/api/profiles/${p.id}/lookup/apply`, { json: { values, confidence, replace_mine } });
-    toast(`Updated ${res.changed.length} setting${res.changed.length === 1 ? "" : "s"}. Install into Orca again to use them.`);
+    toast(`Updated ${res.changed.length} setting${res.changed.length === 1 ? "" : "s"}.`);
     $("#dlg").close();
     renderProfile(p.id);
   });
@@ -1512,7 +1512,9 @@ const renderProfile = guard(async (id) => {
     </div>
 
     <div class="ptab" data-pane="settings" ${tab === "settings" ? "" : "hidden"}>
-      <p class="small muted">Edit any value: a <b>Save changes</b> button appears at the top. Install into Orca again afterwards to use it there.</p>
+      <p class="small muted">Edit any value: a <b>Save changes</b> button appears at the top. If it's in Orca, its presets there (normal and HF) are updated too
+        when "keep them up to date" is on in Settings → Orca &amp; backup; otherwise press <b>Update in Orca</b>. The HF preset shares
+        everything except its High flow values below.</p>
       <div class="row two">
         <div><label>Printer</label><select id="pf-printer">${printerOptions(p.printer_id)}</select></div>
         <div><label>Orca parent preset</label><input id="pf-inherits" value="${esc(p.inherits || "")}"
@@ -3253,8 +3255,8 @@ async function renderBackup() {
               : `Off: all your filaments are in one sub-menu. On: one per material (<b>${esc(place.bundle)} · PLA</b>, <b>· PETG</b>…), side by side under Bundle presets.`}
               Switching moves the ones already in Orca.</span></span></label>` : ""}
           <label class="choice switch-row"><input type="checkbox" class="switch" name="auto_add" ${place.auto_add ? "checked" : ""}>
-            <span><b>Add new profiles to Orca automatically</b>
-            <span class="small muted">When you make or duplicate a profile it goes straight into
+            <span><b>Add new profiles to Orca and keep them up to date</b>
+            <span class="small muted">When you change a profile, its presets in Orca (normal and HF) are updated straight away. When you make or duplicate one it goes straight into
               ${!place.in_bundle ? "User presets" : place.by_material ? "its material's sub-menu" : esc(place.bundle)}, no need to press Add to Orca.</span></span></label>
           ${place.elsewhere ? `<p class="note small">${place.elsewhere === 1 ? "1 filament isn't" : `${place.elsewhere} filaments aren't`} where
             this says yet${place.in_bundle ? "" : ` (still in the ${esc(place.bundle)} sub-menu)`}.
@@ -3345,7 +3347,7 @@ async function renderBackup() {
   example();
   const setPlace = async (body) => {
     const r = await api("/api/orca/place", { method: "PUT", json: body });
-    if ("auto_add" in body) toast(r.auto_add ? `New profiles now go straight into ${r.in_bundle ? r.bundle : "User presets"}` : "New profiles are only added to Orca when you press Add to Orca");
+    if ("auto_add" in body) toast(r.auto_add ? `New and changed profiles now go straight into Orca` : "Orca is only changed when you press Add to Orca or Update in Orca");
     else toast(r.moved.length ? `Moved ${r.moved.length} filament${r.moved.length === 1 ? "" : "s"}${r.slots_updated ? ` and ${r.slots_updated} filament slot${r.slots_updated === 1 ? "" : "s"}` : ""}. `
       + (r.orca_running ? "Restart Orca to see them." : "They're there next time you open Orca.")
       : !r.in_bundle ? "Filaments now go into User presets"

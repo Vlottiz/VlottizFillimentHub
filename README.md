@@ -389,8 +389,12 @@ printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app
   **Vlottiz Orbit · PLA**, **Vlottiz Orbit · PETG** and so on. Orca can't put sub-menus inside sub-menus, so this is
   as close as it gets to sorting by material. Switching moves what's already in Orca (and your filament slots, with
   Orca closed). If you change a profile's material, its Orca status says **Update in Orca** to move it.
-- **Add new profiles to Orca automatically** (on for new users): a profile you make or duplicate goes straight into
-  Orca, wherever the first switch says, with no need to press **Install into Orca**.
+- **Add new profiles to Orca and keep them up to date** (on for new users): a profile you make or duplicate goes
+  straight into Orca, and when you change one (an edit, a calibration, a restore, a linked profile), its presets in
+  Orca are rewritten straight away: the normal one and its HF one, whichever are there. The HF preset shares
+  everything with the normal one except its High flow values (max flow, pressure advance, temperatures, retraction,
+  flow ratio): tests printed on a high-flow toolhead (flow rate, stringing, pressure advance, max flow) only change
+  those. The VFA test isn't used for HF.
 - **On a profile:** **Add to Orca** asks which presets you want: **Normal**, **High flow** (its HF values) or **Both**
   (for printers where some toolheads are high flow and some aren't). It picks the one that matches your toolheads.
   Once it's in, the button reads **✓ In Orca**: click it to take the profile out of Orca again (the file is kept in

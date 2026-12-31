@@ -210,3 +210,25 @@ def test_split_by_material_moves_presets_and_slots(client, monkeypatch):
     assert len(names("vlottiz")) == 6  # PLA, PETG and TPU, each normal + HF
     slots = orca_link.printer_slots(orca_link.read_conf(client.root))[U1]["filaments"]
     assert slots == [f"_local/vlottiz/{pla['name']}", f"_local/vlottiz/HF {pla['name']}", f"_local/vlottiz/{petg['name']}"]
+
+
+def test_changing_a_profile_updates_its_normal_and_hf_presets_in_orca(client):
+    client.put("/api/printers/1/toolheads/2/nozzle", json={"type": "high_flow"})
+    p = _profile(client)  # added automatically: normal + HF
+    fdir = client.root / "user/default/_local/vlottiz/filament"
+    read = lambda n: json.loads((fdir / (n + ".json")).read_text())
+    hf_name = "HF " + p["name"]
+    # the HF preset has its own flow ratio (a flow test printed on the high-flow toolhead)
+    client.put(f"/api/profiles/{p['id']}/high-flow", json={"values": {"filament_flow_ratio": 0.95}})
+    assert read(hf_name)["filament_flow_ratio"] == ["0.95"]
+    # a setting that doesn't depend on the hotend: changed once, both presets in Orca follow
+    client.put(f"/api/profiles/{p['id']}", json={"settings": {"slow_down_layer_time": 9}})
+    assert read(p["name"])["slow_down_layer_time"] == ["9"] and read(hf_name)["slow_down_layer_time"] == ["9"]
+    # a hotend-specific one changed on the normal profile: the HF preset keeps its own
+    client.put(f"/api/profiles/{p['id']}", json={"settings": {"filament_flow_ratio": 0.98}})
+    assert read(p["name"])["filament_flow_ratio"] == ["0.98"] and read(hf_name)["filament_flow_ratio"] == ["0.95"]
+    assert client.get(f"/api/profiles/{p['id']}/orca-status").json()["all_up_to_date"]
+    # switched off: Orca isn't touched
+    client.put("/api/orca/place", json={"auto_add": False})
+    client.put(f"/api/profiles/{p['id']}", json={"settings": {"slow_down_layer_time": 6}})
+    assert read(p["name"])["slow_down_layer_time"] == ["9"]

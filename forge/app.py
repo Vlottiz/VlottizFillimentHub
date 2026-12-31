@@ -2,6 +2,7 @@
 
 
 import asyncio
+import contextvars
 import io
 import re
 import sqlite3
@@ -109,6 +110,40 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not request.url.path.startswith("/api/") and "cache-control" not in resp.headers:
             # the page, script and styles: always check for a newer copy, so an update shows straight away
             resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    # Profiles changed during a request: their presets in Orca (normal and HF) are rewritten after it,
+    # so both stay current. Settings that don't depend on the hotend are shared: the HF preset is
+    # the profile with only its High flow values (flow, PA, temperatures, retraction, flow ratio) on top.
+    _touched: contextvars.ContextVar = contextvars.ContextVar("orbit_touched_profiles", default=None)
+    _PRESET_COLS = {"settings", "high_flow", "walls", "notes", "name", "material", "printer_id", "filament_id", "inherits"}
+    _db_update = db.update
+
+    def _tracked_update(table, row_id, values):
+        _db_update(table, row_id, values)
+        seen = _touched.get()
+        if table == "profiles" and seen is not None and _PRESET_COLS & set(values or {}):
+            seen.add(int(row_id))
+
+    db.update = _tracked_update
+
+    @app.middleware("http")
+    async def keep_orca_current(request, call_next):
+        if request.method == "GET" or not request.url.path.startswith("/api/"):
+            return await call_next(request)
+        seen: set = set()
+        token = _touched.set(seen)
+        try:
+            resp = await call_next(request)
+        finally:
+            _touched.reset(token)
+        if seen and orca_group().get("auto_add"):
+            from starlette.concurrency import run_in_threadpool
+            for pid in sorted(seen):
+                try:
+                    await run_in_threadpool(sync_orca, pid)
+                except Exception:  # never let this break the request that changed the profile
+                    pass
         return resp
 
     if not db.one("SELECT id FROM printers LIMIT 1"):
@@ -1057,6 +1092,20 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             (f" Removed {len(removed)} older cop{'y' if len(removed) == 1 else 'ies'}." if removed else "") + \
             (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
         return {"path": str(path), "status": "updated" if updated else "installed", "removed": removed, "message": msg}
+
+    def sync_orca(pid: int) -> bool:
+        """Rewrite this profile's presets that are in Orca (normal, HF or both) if they're out of date."""
+        p = db.one("SELECT id, trial_of FROM profiles WHERE id = ?", (pid,))
+        dirs = orca.install_dirs()
+        if not p or p["trial_of"] or not dirs:
+            return False
+        st = orca_status(pid)
+        kinds = st["kinds"]
+        if not kinds or st["all_up_to_date"]:
+            return False
+        which = "both" if len(kinds) == 2 else kinds[0]
+        install_profile(pid, InstallIn(target_dir=str(dirs[0]), which=which))
+        return True
 
     @app.post("/api/profiles/{pid}/uninstall")
     def uninstall_profile(pid: int):
