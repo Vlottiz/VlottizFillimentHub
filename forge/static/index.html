@@ -56,8 +56,8 @@
     <div class="split">
       <aside>
         <div class="bar"><div class="heading"><h1>Profiles</h1><p>Print settings, one per filament and printer.</p></div></div>
-        <a class="btn block" id="bundle-btn" href="/api/export-bundle" title="All profiles in one file. In Orca: File → Import → Import Configs.">Download bundle for Orca</a>
         <div class="list-controls stacked" id="profile-controls"></div>
+        <div class="list-filters" id="profile-filters"></div>
         <div id="profile-list" class="list"></div>
         <div class="pager list-pager" id="profile-pager"></div>
       </aside>
@@ -111,13 +111,15 @@
     </div>
     <div class="seg" role="tablist" id="settings-tabs">
       <button type="button" data-stab="health" class="active">Health check</button>
-      <button type="button" data-stab="backup">Orca &amp; backup</button>
+      <button type="button" data-stab="orca">Orca</button>
+      <button type="button" data-stab="backup">Backups</button>
       <button type="button" data-stab="connect">Phone &amp; plugin</button>
       <button type="button" data-stab="ai">AI helper</button>
       <button type="button" data-stab="look">Background</button>
       <button type="button" data-stab="updates">Updates</button>
     </div>
     <div class="stab" data-stab-pane="health" id="health-body"></div>
+    <div class="stab" data-stab-pane="orca" id="orca-body" hidden></div>
     <div class="stab" data-stab-pane="backup" id="backup-body" hidden></div>
     <div class="stab" data-stab-pane="connect" id="connect-body" hidden></div>
     <div class="stab" data-stab-pane="ai" id="ai-body" hidden></div>

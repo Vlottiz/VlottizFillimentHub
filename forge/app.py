@@ -437,8 +437,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     @app.put("/api/filaments/{fid}")
     def edit_filament(fid: int, body: FilamentIn):
-        get_filament(fid)
+        before = get_filament(fid)
         db.update("filaments", fid, body.model_dump())
+        if body.material and body.material != before["material"]:  # its profiles follow (and move sub-menu in Orca)
+            for r in db.all("SELECT id FROM profiles WHERE filament_id=?", (fid,)):
+                db.update("profiles", r["id"], {"material": body.material})
         return get_filament(fid)
 
     @app.delete("/api/filaments/{fid}")
@@ -1133,7 +1136,21 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if not kinds or st["all_up_to_date"]:
             return False
         which = "both" if len(kinds) == 2 else kinds[0]
+        moving = _misplaced(get_profile(pid))  # e.g. its material changed: another sub-menu
         install_profile(pid, InstallIn(target_dir=str(dirs[0]), which=which))
+        if moving:
+            try:
+                orca.remove_empty_orbit_bundles(keep="")  # e.g. no PLA left: no empty PLA sub-menu
+            except OSError:
+                pass
+        if moving and not orca.orca_running():  # filament slots that used it follow it
+            fresh = get_profile(pid)
+            renames = {(f"_local/{c['bid']}/{c['name']}" if c["bid"] else c["name"]): slot_name(fresh, c["nozzle"])
+                       for c in moving}
+            try:
+                orca_link.rename_in_slots(renames)
+            except (OSError, ValueError):
+                pass
         return True
 
     @app.post("/api/profiles/{pid}/uninstall")
@@ -3744,12 +3761,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     @app.get("/api/orca/installed")
     def orca_installed():
         """Which of your profiles have a preset in Orca (for picking what's in a toolhead)."""
+        have = set()  # every preset name in Orca (and its file name), looked up once
+        for _kind, d in orca.preset_dirs():
+            for f in d.glob("*.json"):
+                have.add(f.stem.lower())
         out = []
         for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL ORDER BY name"):
-            names = {preset_for(p)["name"].lower()} | orca.name_variants(p["name"], orca_group())
+            names = {preset_for(p)["name"].lower(), preset_for(p, in_bundle=True)["name"].lower()} | \
+                orca.name_variants(p["name"], orca_group())
+            hf_names = {preset_for(p, in_bundle=b, nozzle=nozzles.HIGH_FLOW)["name"].lower() for b in (False, True)}
+            std = any(orca.safe_filename(n).lower() in have for n in names)
+            hf = any(orca.safe_filename(n).lower() in have for n in hf_names)
+            hfv = (p.get("high_flow") or {}).get("sources") or {}
             out.append({"id": p["id"], "name": p["name"], "printer_id": p["printer_id"], "material": p["material"],
                         "colour": p["settings"].get("default_filament_colour"),
-                        "in_orca": bool(orca.find_copies(names))})
+                        "in_orca": std, "hf_in_orca": hf,
+                        "hf_calibrated": any(v == "calibrated" for v in hfv.values())})
         return out
 
     @app.get("/api/settings/username")

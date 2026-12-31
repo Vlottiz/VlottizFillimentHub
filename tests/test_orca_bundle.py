@@ -232,3 +232,20 @@ def test_changing_a_profile_updates_its_normal_and_hf_presets_in_orca(client):
     client.put("/api/orca/place", json={"auto_add": False})
     client.put(f"/api/profiles/{p['id']}", json={"settings": {"slow_down_layer_time": 6}})
     assert read(p["name"])["slow_down_layer_time"] == ["9"]
+
+
+def test_changing_material_moves_preset_and_its_slots(client, monkeypatch):
+    monkeypatch.setattr(orca_mod, "orca_running", lambda: False)
+    client.put("/api/orca/place", json={"by_material": True})
+    p = _profile(client)
+    local = client.root / "user" / "default" / "_local"
+    assert (local / "vlottiz-pla" / "filament" / f"{p['name']}.json").exists()
+    write_conf(client.root, U1, [f"_local/vlottiz-pla/{p['name']}"], "#223355")
+    client.put(f"/api/filaments/{p['filament_id']}", json={"brand": "Elegoo", "name": "PLA Matte Navy", "material": "PETG", "spec": {}})
+    assert client.get(f"/api/profiles/{p['id']}").json()["material"] == "PETG"
+    assert (local / "vlottiz-petg" / "filament" / f"{p['name']}.json").exists()
+    assert not (local / "vlottiz-pla").exists(), "the empty PLA sub-menu is tidied"
+    slots = orca_link.printer_slots(orca_link.read_conf(client.root))[U1]["filaments"]
+    assert slots == [f"_local/vlottiz-petg/{p['name']}"]
+    inst = {r["id"]: r for r in client.get("/api/orca/installed").json()}[p["id"]]
+    assert inst["in_orca"] and not inst["hf_in_orca"]

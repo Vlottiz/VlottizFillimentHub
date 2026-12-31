@@ -62,7 +62,7 @@ function openDialog(html, onSubmit) {
 }
 
 /* ---------- navigation ---------- */
-const SETTINGS_TABS = { health: () => renderHealth(), backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI(),
+const SETTINGS_TABS = { health: () => renderHealth(), orca: () => renderBackup(), backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI(),
   look: () => renderLook(), updates: () => renderUpdates() };
 
 function show(view) {
@@ -972,30 +972,65 @@ window.addEventListener("drop", guard(async (ev) => {
 
 /* ======================= PROFILES ======================= */
 async function loadProfiles() {
-  api("/api/settings/orca-group").then((g) => {
-    $("#bundle-btn").textContent = `Download ${g.name || "Orbit"} bundle for Orca`;
-  }).catch(() => {});
   state.profiles = await api("/api/profiles");
   listBar("profiles", $("#profile-controls"), "Search profiles…", drawProfileList);
+  drawProfileFilters();
   drawProfileList();
+  // what's in Orca (normal / HF): for the filters and the little marks in the list
+  api("/api/orca/installed").then((rows) => {
+    state.orcaMap = Object.fromEntries(rows.map((r) => [r.id, r]));
+    drawProfileList();
+  }).catch(() => {});
   if (state.current && state.profiles.some((p) => p.id === state.current)) renderProfile(state.current);
+}
+
+const PROFILE_FILTERS = {
+  orca: [["", "Anywhere"], ["in", "In Orca"], ["out", "Not in Orca"]],
+  hf: [["", "Any hotend"], ["hf_orca", "HF preset in Orca"], ["hf_cal", "HF calibrated"], ["no_hf", "No HF preset"]],
+};
+function drawProfileFilters() {
+  const box = $("#profile-filters");
+  const f = (state.profileFilter = state.profileFilter || { material: "", orca: "", hf: "" });
+  const mats = [...new Set(state.profiles.map((p) => p.material).filter(Boolean))].sort();
+  if (f.material && !mats.includes(f.material)) f.material = "";
+  const sel = (key, opts) => `<select data-pf="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${f[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  box.innerHTML = sel("material", [["", "All materials"], ...mats.map((m) => [m, m])]) + sel("orca", PROFILE_FILTERS.orca) + sel("hf", PROFILE_FILTERS.hf);
+  box.onchange = (ev) => {
+    const k = ev.target.dataset.pf;
+    if (!k) return;
+    f[k] = ev.target.value; listPrefs("profiles").page = 1;
+    drawProfileList();
+  };
+}
+function profileMatches(p) {
+  const f = state.profileFilter || {}, o = state.orcaMap?.[p.id];
+  if (f.material && p.material !== f.material) return false;
+  if (f.orca && o && (f.orca === "in") !== !!(o.in_orca || o.hf_in_orca)) return false;
+  if (f.hf === "hf_orca" && o && !o.hf_in_orca) return false;
+  if (f.hf === "no_hf" && o && o.hf_in_orca) return false;
+  if (f.hf === "hf_cal" && o && !o.hf_calibrated) return false;
+  return true;
 }
 
 function drawProfileList() {
   const el = $("#profile-list");
-  const v = listView("profiles", state.profiles, { name: (p) => p.name, created: (p) => p.created || p.id,
+  const v = listView("profiles", state.profiles.filter(profileMatches), { name: (p) => p.name, created: (p) => p.created || p.id,
     text: (p) => [p.name, p.material, p.printer_name, p.brand, p.filament_name].join(" ") });
   listPager("profiles", v, $("#profile-pager"), drawProfileList, "profiles");
   if (!state.profiles.length) {
     el.innerHTML = `<div class="empty">No profiles yet.</div>`;
     return;
   }
-  if (!v.total) { el.innerHTML = `<div class="empty">Nothing matches that search.</div>`; return; }
-  el.innerHTML = v.items.map((p) => `
+  if (!v.total) { el.innerHTML = `<div class="empty">Nothing matches that search${state.profileFilter?.material || state.profileFilter?.orca || state.profileFilter?.hf ? " and those filters" : ""}.</div>`; return; }
+  el.innerHTML = v.items.map((p) => {
+    const o = state.orcaMap?.[p.id];
+    const marks = o ? `${o.in_orca || o.hf_in_orca ? `<span class="in-orca" title="In Orca${o.in_orca && o.hf_in_orca ? " (normal + HF)" : o.hf_in_orca ? " (HF only)" : ""}">✓</span>` : ""}${o.hf_in_orca ? nozzleIcon("high_flow", 16) : ""}` : "";
+    return `
     <div class="item ${p.id === state.current ? "active" : ""}" data-id="${p.id}">
-      <div class="name"><span class="swatch" style="background:${esc(p.colour_hex || "#ccc")}"></span>${esc(p.name)}</div>
+      <div class="name"><span class="swatch" style="background:${esc(p.colour_hex || "#ccc")}"></span><span class="grow">${esc(p.name)}</span>${marks}</div>
       <div class="small muted">${p.trial_of ? `<span class="tag trial">trial</span> ` : ""}${esc(p.material || "")} · ${esc(p.printer_name || "no printer")} · ${p.confidence}% confident</div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
 }
 $("#profile-list").onclick = (ev) => {
   const it = ev.target.closest(".item");
@@ -1183,7 +1218,15 @@ function highFlowCard(p) {
         data-orig="${esc(mine ? r.high_flow : "")}" placeholder="${esc(r.high_flow ?? "same")}"></td>
       <td>${src ? `<span class="src ${src[1]}">${esc(src[0])}</span>` : `<span class="small muted">same as standard</span>`}</td></tr>`;
   }).join("");
+  // which High flow values are still an estimate or the standard one, and the test that sets each
+  const HF_TEST = { filament_max_volumetric_speed: "max_flow", pressure_advance: "pressure_advance",
+    nozzle_temperature: "temperature", filament_retraction_length: "retraction", filament_flow_ratio: "flow_yolo" };
+  const todo = hf.rows.filter((r) => HF_TEST[r.key] && r.source !== "calibrated" && r.source !== "set");
+  const todoHtml = todo.length ? `<div class="hf-todo"><b>Still to calibrate on a high-flow toolhead:</b>
+      ${todo.map((r) => `<button type="button" class="chip-btn" data-hf-test="${HF_TEST[r.key]}">${esc(r.label)}${r.source === "estimate" ? " (estimate)" : ""} ›</button>`).join("")}</div>`
+    : `<p class="small hf-done">✓ Every High flow value is calibrated.</p>`;
   const body = `
+      ${using ? todoHtml : ""}
       <p class="small muted" style="margin-top:0">A high-flow hotend (like the Phaetus Liber) melts plastic faster, so this filament
         gets its own values there. Orca gets a second preset, <b>${esc(hf.orca_name)}</b>, and a toolhead marked High flow on the
         Printers page loads that one. Max flow starts as an estimate from the maker's lab results; calibrate on a high-flow
@@ -1199,6 +1242,9 @@ function highFlowCard(p) {
 }
 
 function wireHighFlow(p, el) {
+  $$("[data-hf-test]", el).forEach((b) => (b.onclick = () => {
+    state.calProfile = p.id; state.calTest = b.dataset.hfTest; state.calNozzle = "high_flow"; show("calibrate");
+  }));
   const btn = $("#pf-hf-save", el);
   if (!btn) return;
   btn.onclick = guard(async () => {
@@ -1210,7 +1256,7 @@ function wireHighFlow(p, el) {
       values[i.dataset.hf] = v ? Number(v) : null;
     }
     await api(`/api/profiles/${p.id}/high-flow`, { method: "PUT", json: { values } });
-    toast("High flow values saved. Load it into a high-flow toolhead again to update its HF preset in Orca.");
+    toast("High flow values saved.");
     renderProfile(p.id);
   });
 }
@@ -1513,7 +1559,7 @@ const renderProfile = guard(async (id) => {
 
     <div class="ptab" data-pane="settings" ${tab === "settings" ? "" : "hidden"}>
       <p class="small muted">Edit any value: a <b>Save changes</b> button appears at the top. If it's in Orca, its presets there (normal and HF) are updated too
-        when "keep them up to date" is on in Settings → Orca &amp; backup; otherwise press <b>Update in Orca</b>. The HF preset shares
+        when "keep them up to date" is on in Settings → Orca; otherwise press <b>Update in Orca</b>. The HF preset shares
         everything except its High flow values below.</p>
       <div class="row two">
         <div><label>Printer</label><select id="pf-printer">${printerOptions(p.printer_id)}</select></div>
@@ -1741,7 +1787,7 @@ async function installDialog(p) {
     <p>Writes <b>${esc(st.in_bundle ? p.name : (p.orca_name || p.name))}</b> into ${st.in_bundle
       ? `Orbit's sub-menu in Orca (<b>Bundle presets</b>)` : "Orca's user filament folder"}. If this profile is already in Orca it's
     updated in place, and any older copies of it (e.g. under its old name, or from an imported bundle) are removed, so it never shows
-    up twice. Anything the app replaces or removes is backed up in <b>Orca &amp; backup → Snapshots</b> first.</p>
+    up twice. Anything the app replaces or removes is backed up in <b>Settings → Backups → Snapshots</b> first.</p>
     <label>Orca account folder</label>
     <select name="dir">${dirs.map((d) => `<option value="${esc(d)}" ${d === state.meta.orca_active_dir ? "selected" : ""}>${esc(d)}${
       d === state.meta.orca_active_dir ? "  (the one Orca is using now)" : ""}</option>`).join("")}</select>
@@ -3232,13 +3278,34 @@ async function drawAutoBackups() {
   })));
 }
 
+/* A long list, 20 at a time with Previous / Next (Settings: Orca presets, snapshots). */
+const PAGED_SIZE = 20;
+function pagedList(box, key, items, render, empty) {
+  state.paged = state.paged || {};
+  const pages = Math.max(1, Math.ceil(items.length / PAGED_SIZE));
+  const page = Math.min(state.paged[key] || 1, pages);
+  if (!items.length) { box.innerHTML = `<p class="muted">${esc(empty)}</p>`; return; }
+  const from = (page - 1) * PAGED_SIZE;
+  box.innerHTML = render(items.slice(from, from + PAGED_SIZE)) + (pages > 1 ? `<div class="pager list-pager">
+      <span class="small muted">${from + 1}–${Math.min(from + PAGED_SIZE, items.length)} of ${items.length}</span>
+      <div class="pager-nav"><button type="button" class="small" data-pg="${page - 1}" ${page <= 1 ? "disabled" : ""}>‹ Previous</button>
+      <span class="small">Page ${page} of ${pages}</span>
+      <button type="button" class="small" data-pg="${page + 1}" ${page >= pages ? "disabled" : ""}>Next ›</button></div></div>` : "");
+  box.querySelectorAll("[data-pg]").forEach((b) => (b.onclick = (ev) => {
+    ev.stopPropagation();
+    state.paged[key] = Number(b.dataset.pg);
+    pagedList(box, key, items, render, empty);
+    box.previousElementSibling?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
+}
+
 async function renderBackup() {
   const m = state.meta;
   const scan = await api("/api/orca/scan");
   const group = await api("/api/settings/orca-group");
   const place = await api("/api/orca/place");
   await loadPrinters();
-  $("#backup-body").innerHTML = `
+  $("#orca-body").innerHTML = `
     <div class="cards wide">
       <div class="card" style="grid-column:1/-1">
         <div class="title">Where your filaments go in Orca</div>
@@ -3284,12 +3351,17 @@ async function renderBackup() {
           <p class="small muted">The real brand stays in this app and in the preset name. Friends' filaments keep their name
           ("Vlottiz's …"), not yours.</p>
           <div class="actions"><button type="submit">Save</button>
-            <a class="btn primary" href="/api/export-bundle">Download ${esc(group.name || "Orbit")} bundle</a></div>
-          <p class="small muted" style="margin-top:8px"><b>To add it to Orca:</b> File → Import → Import Configs…, pick the
-          <code>.orca_filament</code> file. Your filaments then appear in the filament dropdown under <b>Bundle presets →
-          ${esc(group.name || "Orbit")}</b>, like OrcaGen. Import a newer bundle the same way to update it.</p>
+            <a class="btn" href="/api/export-bundle">Download ${esc(group.name || "Orbit")} bundle</a></div>
+          <p class="small muted" style="margin-top:8px">Orbit puts your filaments into Orca on this computer by itself. The bundle is
+          for <b>another computer</b>: in Orca there, File → Import → Import Configs…, and pick the <code>.orca_filament</code> file.</p>
         </form>
       </div>
+    </div>
+    <h2>Filament presets in Orca (${scan.presets.length})</h2>
+    <p class="small muted">User presets Orbit doesn't know yet (Orbit's own are in its sub-menu).</p>
+    <div id="orca-presets"></div>`;
+  $("#backup-body").innerHTML = `
+    <div class="cards wide">
       <div class="card">
         <div class="title">OrcaSlicer folder</div>
         <p class="small">${m.orca_config_exists ? `Found at <code>${esc(m.orca_config_dir)}</code>`
@@ -3312,28 +3384,29 @@ async function renderBackup() {
         <input type="file" id="imp-file" accept=".json,.zip" multiple>
       </div>
     </div>
-    <h2>Filament presets in Orca (${scan.presets.length})</h2>
-    ${scan.presets.length ? `<table class="settings">${scan.presets.map((x) => `<tr>
-      <td><b>${esc(x.name)}</b><div class="small muted">${esc(x.inherits ? "inherits " + x.inherits : "standalone")} · account ${esc(x.account)}</div></td>
-      <td class="small muted">${esc(fmtDate(x.modified))}</td>
-      <td><button data-imp="${esc(x.path)}">Import as profile</button></td></tr>`).join("")}</table>`
-      : `<p class="muted">None found.</p>`}
-    <h2>Snapshots</h2>
-    ${scan.snapshots.length ? `<ul class="history">${scan.snapshots.map((s) => `<li>${esc(fmtDate(s.created))} — ${esc(s.name)}
-      <a href="/api/orca/snapshots/${s.id}">download</a></li>`).join("")}</ul>` : `<p class="muted">No snapshots yet.</p>`}
+    <h2>Snapshots (${scan.snapshots.length}${scan.snapshots.length >= 500 ? "+" : ""})</h2>
+    <p class="small muted">A copy of each Orca preset file from before Orbit changed or removed it.</p>
+    <div id="orca-snaps"></div>
   `;
   drawAutoBackups();
+  pagedList($("#orca-presets"), "presets", scan.presets, (rows) => `<table class="settings">${rows.map((x) => `<tr>
+      <td><b>${esc(x.name)}</b><div class="small muted">${esc(x.inherits ? "inherits " + x.inherits : "standalone")} · account ${esc(x.account)}</div></td>
+      <td class="small muted">${esc(fmtDate(x.modified))}</td>
+      <td><button data-imp="${esc(x.path)}">Import as profile</button></td></tr>`).join("")}</table>`, "None found.");
+  pagedList($("#orca-snaps"), "snaps", scan.snapshots, (rows) => `<ul class="history">${rows.map((s) => `<li>${esc(fmtDate(s.created))} — ${esc(s.name)}
+      <a href="/api/orca/snapshots/${s.id}">download</a></li>`).join("")}</ul>`, "No snapshots yet.");
   $("#snap").onclick = guard(async () => {
     const r = await api("/api/orca/snapshot", { method: "POST" });
     toast(r.saved ? `Saved ${r.saved} changed preset(s)` : "Nothing changed since the last snapshot");
     renderBackup();
   });
-  $$("[data-imp]").forEach((b) => (b.onclick = guard(async () => {
+  $("#orca-presets").onclick = (ev) => { const b = ev.target.closest("[data-imp]"); if (b) importPath(b); };
+  const importPath = guard(async (b) => {
     const p = await api("/api/orca/import-path", { json: { path: b.dataset.imp } });
     toast(`Imported ${p.name}: ${p.import.new_profile ? "new profile" : "updated existing profile"}`);
     state.current = p.id;
     show("profiles");
-  })));
+  });
   $("#imp-file").onchange = guard(async (ev) => importPresets(ev.target.files));
   const gf = $("#group-form");
   const example = () => {
