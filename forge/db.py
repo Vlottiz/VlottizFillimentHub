@@ -243,6 +243,16 @@ class DB:
         self.conn.commit()
 
     @_locked
+    def prune_snapshots(self, keep: int = 10, days: float = 30) -> int:
+        """Orca snapshots: keep the newest `keep` of each preset file, and everything from the last `days` days."""
+        cur = self.conn.execute("""
+            DELETE FROM orca_snapshots WHERE created < ? AND id NOT IN (
+                SELECT s2.id FROM orca_snapshots s2 WHERE s2.path = orca_snapshots.path ORDER BY s2.id DESC LIMIT ?)""",
+            (time.time() - days * 86400, keep))
+        self.conn.commit()
+        return cur.rowcount
+
+    @_locked
     def delete(self, table: str, row_id: int) -> None:
         self.conn.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
         self.conn.commit()

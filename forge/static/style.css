@@ -36,10 +36,9 @@ body { margin: 0; min-height: 100vh; color: var(--text); background: transparent
   radial-gradient(1px 1px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 140px 80px, #dcd6ff, transparent),
   radial-gradient(1.2px 1.2px at 90px 190px, #fff, transparent), radial-gradient(1px 1px at 200px 150px, #ffe6d6, transparent),
   radial-gradient(.8px .8px at 60px 120px, #fff, transparent); }
-.sky::after { opacity: .3; background-size: 410px 410px; animation: twinkle 7s ease-in-out infinite alternate; background-image:
+.sky::after { opacity: .3; background-size: 410px 410px; background-image:
   radial-gradient(1.6px 1.6px at 70px 300px, #fff, transparent), radial-gradient(1.4px 1.4px at 330px 60px, #cfe8ff, transparent),
   radial-gradient(1.2px 1.2px at 250px 230px, #fff, transparent); }
-@keyframes twinkle { from { opacity: .15; } to { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .sky::after { animation: none; } * { transition: none !important; } }
 
 h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.02em; }
@@ -681,3 +680,39 @@ input.switch:checked::after { transform: translateX(16px); }
 .which-row .choice { display: flex; gap: 8px; align-items: flex-start; padding: 10px; cursor: pointer; color: var(--text); }
 .which-row .choice > span { display: flex; flex-direction: column; gap: 2px; }
 .which-row .nozzle-icon { margin-bottom: 2px; }
+
+/* Profiles: the list scrolls on its own, beside the profile you're looking at (search and sort stay put) */
+#view-profiles .split > aside {
+  position: sticky; top: 80px; max-height: calc(100vh - 96px); display: flex; flex-direction: column; min-height: 0;
+}
+#view-profiles #profile-list {
+  flex: 1 1 auto; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; padding: 2px 6px 2px 2px; margin: -2px -6px -2px -2px;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .18) transparent;
+}
+#view-profiles #profile-list::-webkit-scrollbar { width: 6px; }
+#view-profiles #profile-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); border-radius: 6px; }
+@media (max-width: 900px) {
+  #view-profiles .split > aside { position: static; max-height: none; display: block; }
+  #view-profiles #profile-list { overflow: visible; margin: 0; padding: 0; }
+}
+
+/* Nothing keeps animating on its own: an endless animation behind the frosted glass makes the graphics card
+   redraw every blur, every frame, even while Orbit just sits there. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Profiles: filters, and marks for what's in Orca */
+.list-filters { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 12px; }
+.list-filters select { flex: 1 1 40%; min-width: 0; width: auto; padding: 6px 8px; font-size: 12.5px; }
+.list .item .name .grow { flex: 1; min-width: 0; }
+.list .item .in-orca { color: var(--good); font-size: 13px; font-weight: 700; }
+/* High flow card: what's still to calibrate */
+.hf-todo { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 13px; }
+.hf-todo b { margin-right: 4px; }
+.chip-btn { padding: 4px 10px; border-radius: 999px; font-size: 12.5px; }
+.hf-done { color: var(--good); margin-top: 0; }
+
+/* Reduce effects (Settings → Background): solid panels instead of frosted glass, nothing animates */
+body.low-fx *, body.low-fx *::before, body.low-fx *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  animation: none !important; transition: none !important; }
+body.low-fx { --glass: rgba(24, 25, 52, .92); --glass-2: rgba(32, 33, 64, .95); --glass-3: rgba(42, 43, 78, .96); }
+body.low-fx .card, body.low-fx .detail, body.low-fx header, body.low-fx dialog { background-color: rgb(16, 17, 40) !important; }

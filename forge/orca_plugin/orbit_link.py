@@ -34,7 +34,7 @@ import urllib.request
 import orca
 
 APP = "http://127.0.0.1:8765"
-VERSION = "0.3.2"
+VERSION = "0.4.0"
 POLL_SECONDS = 2
 
 _stop = threading.Event()
@@ -111,6 +111,14 @@ def poll_once(done, how):
     reply = call("/api/orca/plugin/poll", {"version": VERSION, "done": done, "how": how})
     done = []
     for cmd in reply.get("commands", []):
+        if cmd.get("reload"):  # Orbit changed its bundles: show the changes now, no restart
+            for bid in cmd["reload"]:
+                try:
+                    orca.host.preset.bundles.reload_local(bid)
+                except Exception:  # noqa: BLE001 - a bundle that was just removed: nothing to reload
+                    pass
+            done.append({"id": cmd["id"], "ok": True, "name": "reloaded"})
+            continue
         try:
             done.append({"id": cmd["id"], "ok": True, "name": load(cmd)})
         except Exception as e:  # noqa: BLE001

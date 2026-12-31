@@ -543,6 +543,7 @@ def _orca_tree(tmp_path):
 
 def test_install_keeps_exactly_one_copy_and_remove(client, tmp_path):
     client.put("/api/orca/place", json={"in_bundle": False, "move": False})  # User presets, the way it was
+    client.put("/api/orca/place", json={"auto_add": False})  # updating by hand
     root, acct = _orca_tree(tmp_path)
     raw = (FIXTURES / "Giantarm PLA Silk Silver @Snapmaker U1.json").read_bytes()
     pid = client.post("/api/orca/import-file", files=[("files", ("g.json", raw))]).json()["results"][0]["profile_id"]
@@ -603,3 +604,22 @@ def test_other_presets_are_never_touched(client, tmp_path):
     client.post(f"/api/profiles/{pid}/install", json={"target_dir": str(acct / "filament")})
     client.post(f"/api/profiles/{pid}/uninstall")
     assert (acct / "filament" / "Someone Else PLA.json").exists()
+
+
+def test_old_orca_snapshots_are_cleared(tmp_path):
+    """The newest 10 of each preset file stay, and everything from the last 30 days."""
+    import time as _t
+    from forge.db import DB
+    db = DB(tmp_path / "s.db")
+    old = _t.time() - 90 * 86400
+    for i in range(25):
+        db.insert("orca_snapshots", {"path": "/a.json", "name": "A", "content": str(i)})
+    for i in range(3):
+        db.insert("orca_snapshots", {"path": "/b.json", "name": "B", "content": str(i)})
+    db.conn.execute("UPDATE orca_snapshots SET created = ?", (old,))
+    db.insert("orca_snapshots", {"path": "/a.json", "name": "A", "content": "new"})  # recent: always kept
+    db.conn.commit()
+    assert db.prune_snapshots() == 16
+    a = db.all("SELECT content FROM orca_snapshots WHERE path='/a.json' ORDER BY id")
+    assert [r["content"] for r in a] == [str(i) for i in range(16, 25)] + ["new"]
+    assert len(db.all("SELECT id FROM orca_snapshots WHERE path='/b.json'")) == 3

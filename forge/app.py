@@ -2,6 +2,7 @@
 
 
 import asyncio
+import contextvars
 import io
 import re
 import sqlite3
@@ -24,7 +25,7 @@ from . import ask, backgrounds, cal_photo, calibration, fit, klipper, lookup, ma
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
-from .ai.runtime import CONTEXT_CHOICES, OllamaManager
+from .ai.runtime import CONTEXT_CHOICES, KEEP_CHOICES, OllamaManager
 from .db import DB, SCHEMA as SCHEMA_SQL, new_spool_uid
 from .fields import FIELDS
 from .version import BUILD, VERSION
@@ -70,6 +71,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     @asynccontextmanager
     async def lifespan(_app):
         # The AI engine only runs while this app runs.
+        try:
+            db.prune_snapshots()  # old Orca snapshots: the newest 10 of each preset, and the last 30 days
+        except Exception:  # noqa: BLE001
+            pass
         if manage_ai:
             ai.cleanup_stale()
             if ai.settings["enabled"]:
@@ -110,6 +115,63 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             # the page, script and styles: always check for a newer copy, so an update shows straight away
             resp.headers["Cache-Control"] = "no-cache"
         return resp
+
+    # Profiles changed during a request: their presets in Orca (normal and HF) are rewritten after it,
+    # so both stay current. Settings that don't depend on the hotend are shared: the HF preset is
+    # the profile with only its High flow values (flow, PA, temperatures, retraction, flow ratio) on top.
+    _touched: contextvars.ContextVar = contextvars.ContextVar("orbit_touched_profiles", default=None)
+    _PRESET_COLS = {"settings", "high_flow", "walls", "notes", "name", "material", "printer_id", "filament_id", "inherits"}
+    _db_update = db.update
+
+    def _tracked_update(table, row_id, values):
+        _db_update(table, row_id, values)
+        seen = _touched.get()
+        if table == "profiles" and seen is not None and _PRESET_COLS & set(values or {}):
+            seen.add(int(row_id))
+
+    db.update = _tracked_update
+
+    @app.middleware("http")
+    async def keep_orca_current(request, call_next):
+        if request.method == "GET" or not request.url.path.startswith("/api/"):
+            return await call_next(request)
+        seen: set = set()
+        live = plugin_live()
+        before = bundle_stamps() if live else {}
+        token = _touched.set(seen)
+        try:
+            resp = await call_next(request)
+        finally:
+            _touched.reset(token)
+        if seen and orca_group().get("auto_add"):
+            from starlette.concurrency import run_in_threadpool
+            for pid in sorted(seen):
+                try:
+                    await run_in_threadpool(sync_orca, pid)
+                except Exception:  # never let this break the request that changed the profile
+                    pass
+        if live:
+            after = bundle_stamps()
+            changed = {b for b in set(before) | set(after) if before.get(b) != after.get(b)}
+            if changed:
+                orca_reload(changed)
+        return resp
+
+    def bundle_stamps() -> dict:
+        """When each of Orbit's bundles (in the Orca account in use) last changed."""
+        active = orca.active_user_dir()
+        out = {}
+        try:
+            for d in orca.bundle_family(bundle_info()[0]):
+                if active and d.parent.parent != active.parent:
+                    continue
+                try:
+                    out[d.name] = (d / "bundle_metadata.json").stat().st_mtime_ns
+                except OSError:
+                    out[d.name] = None
+        except OSError:
+            pass
+        return out
 
     if not db.one("SELECT id FROM printers LIMIT 1"):
         db.insert("printers", {"name": SNAPMAKER_U1["name"], "data": SNAPMAKER_U1["data"]})
@@ -379,8 +441,11 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     @app.put("/api/filaments/{fid}")
     def edit_filament(fid: int, body: FilamentIn):
-        get_filament(fid)
+        before = get_filament(fid)
         db.update("filaments", fid, body.model_dump())
+        if body.material and body.material != before["material"]:  # its profiles follow (and move sub-menu in Orca)
+            for r in db.all("SELECT id FROM profiles WHERE filament_id=?", (fid,)):
+                db.update("profiles", r["id"], {"material": body.material})
         return get_filament(fid)
 
     @app.delete("/api/filaments/{fid}")
@@ -941,6 +1006,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         last = db.one("SELECT content FROM orca_snapshots WHERE path = ? ORDER BY id DESC LIMIT 1", (path,))
         if not last or last["content"] != content:
             db.insert("orca_snapshots", {"path": path, "name": name, "content": content})
+            db.prune_snapshots()
 
     @app.get("/api/profiles/{pid}/orca-status")
     def orca_status(pid: int):
@@ -1036,7 +1102,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             msg = (f"Added {hf_name}." if hf_note else f"{hf_name} is already in Orca and up to date.") + \
                 (f" Removed the normal preset." if copies else "") + \
                 (f" It's under Bundle presets › {bundle_for(p)[1]}." if bundle else "") + \
-                (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
+                orca_seen_note(bundle)
             return {"path": str(dest / (orca.safe_filename(hf_name) + ".json")), "status": "installed" if hf_note else "up_to_date",
                     "removed": [{"name": c["name"], "kind": c["kind"], "path": c["path"]} for c in copies], "message": msg}
         if len(copies) == 1 and Path(copies[0]["path"]) == target and copies[0]["content"] == preset:
@@ -1055,8 +1121,42 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         msg = ("Updated in Orca." if updated else "Installed.") + \
             (f" It's under Bundle presets › {bundle_for(p)[1]}." if bundle else "") + hf_note + \
             (f" Removed {len(removed)} older cop{'y' if len(removed) == 1 else 'ies'}." if removed else "") + \
-            (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
+            orca_seen_note(bundle)
         return {"path": str(path), "status": "updated" if updated else "installed", "removed": removed, "message": msg}
+
+    def orca_seen_note(bundle: bool) -> str:
+        """When you'll see a change in Orca."""
+        if bundle and plugin_live():
+            return " Orca shows it in a moment."
+        return " Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca."
+
+    def sync_orca(pid: int) -> bool:
+        """Rewrite this profile's presets that are in Orca (normal, HF or both) if they're out of date."""
+        p = db.one("SELECT id, trial_of FROM profiles WHERE id = ?", (pid,))
+        dirs = orca.install_dirs()
+        if not p or p["trial_of"] or not dirs:
+            return False
+        st = orca_status(pid)
+        kinds = st["kinds"]
+        if not kinds or st["all_up_to_date"]:
+            return False
+        which = "both" if len(kinds) == 2 else kinds[0]
+        moving = _misplaced(get_profile(pid))  # e.g. its material changed: another sub-menu
+        install_profile(pid, InstallIn(target_dir=str(dirs[0]), which=which))
+        if moving:
+            try:
+                orca.remove_empty_orbit_bundles(keep="")  # e.g. no PLA left: no empty PLA sub-menu
+            except OSError:
+                pass
+        if moving and not orca.orca_running():  # filament slots that used it follow it
+            fresh = get_profile(pid)
+            renames = {(f"_local/{c['bid']}/{c['name']}" if c["bid"] else c["name"]): slot_name(fresh, c["nozzle"])
+                       for c in moving}
+            try:
+                orca_link.rename_in_slots(renames)
+            except (OSError, ValueError):
+                pass
+        return True
 
     @app.post("/api/profiles/{pid}/uninstall")
     def uninstall_profile(pid: int):
@@ -1399,6 +1499,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 continue
             db.insert("orca_snapshots", {"path": item["path"], "name": item["name"], "content": content})
             n += 1
+        db.prune_snapshots()
         return {"saved": n}
 
     @app.get("/api/orca/snapshots/{sid}")
@@ -1780,6 +1881,21 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def plugin_connected() -> bool:
         return time.time() - plugin["last_seen"] < 8
 
+    def plugin_live() -> bool:
+        """The plugin is running in Orca and can reload Orbit's bundles (0.4.0 and newer)."""
+        return plugin_connected() and not older(plugin["version"], "0.4.0")
+
+    def orca_reload(bids) -> None:
+        """Ask the plugin to reload these bundles, so Orca shows Orbit's changes without a restart.
+        A bundle with a toolhead load already waiting is skipped: loading reloads it anyway."""
+        waiting = {c.get("bundle_id") for c in plugin["commands"] if c["state"] == "queued" and c.get("bundle_id")}
+        bids = set(bids) - waiting
+        if not bids:
+            return
+        cmd = {"id": secrets.token_hex(4), "slot": None, "names": [], "bundle_id": None, "reload": sorted(bids),
+               "label": "Refresh Orbit's presets", "state": "queued", "error": None, "at": time.time()}
+        plugin["commands"] = [c for c in plugin["commands"] if time.time() - c["at"] < 600][-20:] + [cmd]
+
     def queue_orca_load(p: dict, slot: int, nozzle: str = nozzles.STANDARD) -> dict:
         """Ask the Orca plugin to put this filament in a slot. The preset goes into the
         VlottizFF local bundle first, so Orca can load it without a restart."""
@@ -1836,7 +1952,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         todo = [c for c in plugin["commands"] if c["state"] == "queued"]
         for c in todo:
             c["state"] = "sent"
-        return {"commands": [{k: c[k] for k in ("id", "slot", "names", "bundle_id", "label")} for c in todo]}
+        return {"commands": [{k: c.get(k) for k in ("id", "slot", "names", "bundle_id", "label", "reload")} for c in todo]}
 
     @app.get("/api/orca/plugin")
     def plugin_status():
@@ -3651,12 +3767,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     @app.get("/api/orca/installed")
     def orca_installed():
         """Which of your profiles have a preset in Orca (for picking what's in a toolhead)."""
+        have = set()  # every preset name in Orca (and its file name), looked up once
+        for _kind, d in orca.preset_dirs():
+            for f in d.glob("*.json"):
+                have.add(f.stem.lower())
         out = []
         for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL ORDER BY name"):
-            names = {preset_for(p)["name"].lower()} | orca.name_variants(p["name"], orca_group())
+            names = {preset_for(p)["name"].lower(), preset_for(p, in_bundle=True)["name"].lower()} | \
+                orca.name_variants(p["name"], orca_group())
+            hf_names = {preset_for(p, in_bundle=b, nozzle=nozzles.HIGH_FLOW)["name"].lower() for b in (False, True)}
+            std = any(orca.safe_filename(n).lower() in have for n in names)
+            hf = any(orca.safe_filename(n).lower() in have for n in hf_names)
+            hfv = (p.get("high_flow") or {}).get("sources") or {}
             out.append({"id": p["id"], "name": p["name"], "printer_id": p["printer_id"], "material": p["material"],
                         "colour": p["settings"].get("default_filament_colour"),
-                        "in_orca": bool(orca.find_copies(names))})
+                        "in_orca": std, "hf_in_orca": hf,
+                        "hf_calibrated": any(v == "calibrated" for v in hfv.values())})
         return out
 
     @app.get("/api/settings/username")
@@ -3845,12 +3971,22 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         external_url: str | None = None
         port: int | None = None
         context: int | None = None
+        keep_loaded: str | None = None
 
     @app.get("/api/ai/status")
     def ai_status():
         s = ai.snapshot()
         s["disk_gb"] = ai.disk_usage_gb()
+        s["loaded"] = ai.loaded() if s.get("running") else []
         return s
+
+    @app.post("/api/ai/unload")
+    def ai_unload():
+        try:
+            ok = ai.unload()
+        except Exception as e:  # noqa: BLE001 - the engine's connection errors
+            raise HTTPException(502, f"The AI engine didn't answer: {e}")
+        return {"unloaded": ok}
 
     @app.put("/api/ai/settings")
     def ai_settings(body: AISettings):
@@ -3859,6 +3995,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             raise HTTPException(400, "mode must be bundled, docker or external")
         if "gpu" in changes and changes["gpu"] not in ("auto", "nvidia", "amd", "cpu"):
             raise HTTPException(400, "gpu must be auto, nvidia, amd or cpu")
+        if "keep_loaded" in changes and changes["keep_loaded"] not in KEEP_CHOICES:
+            raise HTTPException(400, f"keep_loaded must be one of {KEEP_CHOICES}")
         if "context" in changes and changes["context"] not in CONTEXT_CHOICES:
             raise HTTPException(400, f"context must be one of {CONTEXT_CHOICES}")
         if "model" in changes and not re.fullmatch(r"[\w./:-]{1,100}", changes["model"]):

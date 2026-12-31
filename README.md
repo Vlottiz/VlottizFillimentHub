@@ -55,7 +55,7 @@ Free, no account, no cloud. Updates itself.
 | <img src="docs/screenshots/spool-tags.jpg" alt="Spool tags: 3D-printed and NFC" width="420"><br>**Spool tags:** a printed tag opens the profile; an NFC tag opens that exact spool. | <img src="docs/screenshots/phone-pairing.jpg" alt="Pairing a phone" width="420"><br>**Pair your phone:** scan once, then load toolheads and weigh spools from the printer. |
 | <img src="docs/screenshots/add-printer.jpg" alt="Add a printer: type its name" width="420"><br>**Add a printer:** type its name; Orbit fills in the details. | <img src="docs/screenshots/find-settings.jpg" alt="Find settings for a filament" width="420"><br>**Find settings:** see what Orca's profiles (and the web) use for this filament. |
 | <img src="docs/screenshots/toolhead.jpg" alt="Choosing what's in a toolhead" width="420"><br>**Load a toolhead:** pick the filament and spool; it goes straight into Orca. | <img src="docs/screenshots/friends.jpg" alt="Friends page" width="420"><br>**Friends:** share profiles with people you trust. |
-| <img src="docs/screenshots/ai-helper.jpg" alt="AI helper with Ask the AI and computer requirements" width="420"><br>**AI helper:** ask questions; checks your computer can run it. | <img src="docs/screenshots/orca-and-backup.jpg" alt="Orca and backup settings" width="420"><br>**Orca & backups:** your group in Orca, snapshots and backups. |
+| <img src="docs/screenshots/ai-helper.jpg" alt="AI helper with Ask the AI and computer requirements" width="420"><br>**AI helper:** ask questions; checks your computer can run it. | <img src="docs/screenshots/orca-and-backup.jpg" alt="Orca and backup settings" width="420"><br>**Orca & backups:** where your filaments go in Orca, snapshots and backups. |
 | <img src="docs/screenshots/health-check.jpg" alt="Health check: what still needs setting up" width="420"><br>**Health check:** what still needs doing, with a fix button for each. | <img src="docs/screenshots/backgrounds.jpg" alt="Background picker with NASA pictures" width="420"><br>**Backgrounds:** NASA pictures, random every few minutes or your favourites. |
 | <img src="docs/screenshots/linked-profiles.jpg" alt="Linking similar profiles" width="420"><br>**Link similar filaments:** calibrate one wood, all four get the result. | <img src="docs/screenshots/fix-a-problem.jpg" alt="Fix a print problem" width="380"><br>**Fix a print problem:** describe it (or add a photo); get safe changes to try as a trial profile. |
 | <img src="docs/screenshots/updates.jpg" alt="Updates and start with Windows" width="420"><br>**Updates:** Orbit updates itself and can start with Windows. | |
@@ -107,7 +107,7 @@ sign in. Uninstall it from **Windows Settings → Apps**. Updates from inside Or
 
 Your filaments, profiles, spools, history and settings are **not** in the program folder: they're in
 `%LOCALAPPDATA%\Orbit`. Installing, updating, moving or uninstalling Orbit never touches them, so switching from the
-plain `Orbit.exe` to the installer keeps everything. (To move them to another computer: **Settings → Orca & backup →
+plain `Orbit.exe` to the installer keeps everything. (To move them to another computer: **Settings → Backups →
 Download backup**, then restore it there.)
 
 `Orbit.exe` on its own still works too: put it in a folder of its own and double-click it.
@@ -205,14 +205,14 @@ Importing a preset that's already in the app updates that profile (with a histor
 
 ## Adding presets to OrcaSlicer
 
-- **From the app (most reliable):** open the profile and click **Install into Orca**, then restart Orca. The profile shows whether it's in Orca and up to date; installing again updates it in place, never a second copy (older copies under its old name or from an imported bundle are removed). **Remove from Orca** takes it out again. Anything replaced or removed is backed up in **Orca & backup → Snapshots** first.
+- **From the app (most reliable):** open the profile and click **Install into Orca**, then restart Orca. The profile shows whether it's in Orca and up to date; installing again updates it in place, never a second copy (older copies under its old name or from an imported bundle are removed). **Remove from Orca** takes it out again. Anything replaced or removed is backed up in **Settings → Backups → Snapshots** first.
 - **By hand:** in Orca, **File → Import → Import Configs…** and pick the `.json` file.
 
 Then pick it in the filament dropdown in the Prepare tab; it's under the user presets. If it isn't listed, make sure the Snapmaker U1 is the selected printer.
 
 ## VlottizFF bundle (recommended way to get presets into Orca)
 
-Click **Download VlottizFF bundle for Orca** on the Profiles page (or in **Orca & backup**). You get one `VlottizFF.orca_filament` file with all your profiles. In Orca: **File → Import → Import Configs…** and pick it. Your filaments then appear in the filament dropdown under **Bundle presets → VlottizFF**, the same way OrcaGen does.
+For another computer: **Settings → Orca → Download VlottizFF bundle**. You get one `VlottizFF.orca_filament` file with all your profiles. In Orca: **File → Import → Import Configs…** and pick it. Your filaments then appear in the filament dropdown under **Bundle presets → VlottizFF**, the same way OrcaGen does.
 
 To update, download a new bundle and import it the same way: it has the same id, so it replaces the old one. Orca treats bundle presets as read-only; make changes in this app and re-import.
 
@@ -274,7 +274,7 @@ The first time you open the app it asks for a **username**. That's your group na
 the vendor, which Orca uses to group presets. It's also the name friends see when you share ("Vlottiz's Giantarm PLA
 Silk Silver"). The real brand stays in the app and in the name.
 
-Change it under **Orca & backup → Change username** (or on the Friends page). The app offers to rename the presets
+Change it under **Settings → Orca → Change username** (or on the Friends page). The app offers to rename the presets
 it already put in Orca, so you don't end up with old and new copies (restart Orca afterwards). A friend's filament
 keeps their name in Orca ("Vlottiz's …"), not yours. If you used the app before usernames, it starts as **VlottizFF**,
 so nothing changes unless you change it.
@@ -328,6 +328,11 @@ Open the **AI** tab and click **Download & start**. The app:
 3. Downloads the AI model (default `qwen2.5vl:7b`, ~6 GB, which reads text and photos).
 4. Runs it in the background **only while Orbit is open**. Closing the app stops it. On Windows it's tied to the app's process, so even closing the window or a crash kills it. Elsewhere, a leftover from a crash is cleaned up on the next launch.
 
+It only starts when you switch it on. Between questions the engine sits idle; the model itself stays in graphics memory
+for 2 minutes after an answer so follow-ups are quick. **Settings → AI helper → After each answer** changes that
+(right away, 2 minutes or 10 minutes), and **Free graphics memory now** clears it at once. Your next question loads
+the model again (a few seconds).
+
 After the first setup it starts automatically with the app in a few seconds. Then use **Fill in with AI** at the top of the Add filament form.
 
 How it stays accurate:
@@ -376,7 +381,7 @@ printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app
 
 ## Where your filaments go in Orca
 
-**Settings → Orca & backup → Where your filaments go in Orca** has two switches:
+**Settings → Orca → Where your filaments go in Orca** has three switches:
 
 - **Put them in their own sub-menu** (on for new users): Orca's filament list shows one line,
   **Bundle presets › Vlottiz Orbit** (your username), like OrcaGen. Inside it, filaments are named exactly as in Orbit,
@@ -388,16 +393,27 @@ printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app
 - **Split it by material** (with the sub-menu on): one sub-menu per material, side by side under Bundle presets:
   **Vlottiz Orbit · PLA**, **Vlottiz Orbit · PETG** and so on. Orca can't put sub-menus inside sub-menus, so this is
   as close as it gets to sorting by material. Switching moves what's already in Orca (and your filament slots, with
-  Orca closed). If you change a profile's material, its Orca status says **Update in Orca** to move it.
-- **Add new profiles to Orca automatically** (on for new users): a profile you make or duplicate goes straight into
-  Orca, wherever the first switch says, with no need to press **Install into Orca**.
+  Orca closed). Change a filament's material and its profiles follow: with "keep them up to date" on, their presets
+  move to the new material's sub-menu and your filament slots go with them (with Orca closed).
+- **Add new profiles to Orca and keep them up to date** (on for new users): a profile you make or duplicate goes
+  straight into Orca, and when you change one (an edit, a calibration, a restore, a linked profile), its presets in
+  Orca are rewritten straight away: the normal one and its HF one, whichever are there. The HF preset shares
+  everything with the normal one except its High flow values (max flow, pressure advance, temperatures, retraction,
+  flow ratio): tests printed on a high-flow toolhead (flow rate, stringing, pressure advance, max flow) only change
+  those. The VFA test isn't used for HF.
 - **On a profile:** **Add to Orca** asks which presets you want: **Normal**, **High flow** (its HF values) or **Both**
   (for printers where some toolheads are high flow and some aren't). It picks the one that matches your toolheads.
   Once it's in, the button reads **✓ In Orca**: click it to take the profile out of Orca again (the file is kept in
   Snapshots), and it goes back to **Add to Orca**.
+- **Without a restart:** with the Orca plugin 0.4 or newer running, Orca reloads Orbit's sub-menus a few seconds after
+  anything changes (added, updated, removed, moved, split by material, username renamed). Without it, restart Orca.
+- **Profiles page filters:** under the search, pick a **material**, **In Orca / Not in Orca**, and **HF preset in Orca /
+  HF calibrated / No HF preset**. A ✓ next to a profile means it's in Orca; the high-flow nozzle means its HF preset is.
 - To sort your User presets by material too: Orca → Preferences → **Group user filament presets → By type**.
 - If you edit one of these in Orca and save it, Orca saves your edit as a new User preset. Change filaments in Orbit
-  instead, then **Install into Orca** (or load it into a toolhead).
+  instead: with "keep them up to date" on, Orca gets the change by itself.
+- **Settings → Orca** also lists the filament presets in Orca that Orbit doesn't know yet (20 a page), each with
+  **Import as profile**.
 
 ## What's in each toolhead
 
@@ -443,6 +459,9 @@ usually more pressure advance, sometimes a hotter nozzle. Orbit keeps both sets.
   yourself; leave a box empty to go back to the estimate.
 - **Calibrate on the high-flow toolhead:** on **Calibrate**, pick **Printed on → High flow hotend**. The result goes
   into the High flow values only; the standard ones stay as they are. Linked profiles get it too.
+- **What's still to calibrate:** once a toolhead is High flow, the profile's High flow card lists the values that are
+  still an estimate or the standard one (max flow, pressure advance, nozzle temperature, retraction, flow ratio).
+  Click one to open its test on Calibrate, set to High flow.
 - **Picking the HF preset in Orca** is the same filament and the same spool: Orbit marks that toolhead High flow
   and doesn't ask about a new filament.
 - **In Orca it's a second preset** starting with **HF**, e.g. *HF VlottizFF Matte Black @Snapmaker U1*, so you can
@@ -628,7 +647,8 @@ If it ever shows as not connected, expand **Orbit Link** in Orca's Plugins dialo
 Orca was closed are loaded when it starts. Orbit tells you when the installed plugin is out of date. While it runs, choosing a toolhead in Orbit (after scanning a swatch,
 or from your phone) also selects that filament in the same Orca filament slot. A filament Orca doesn't have yet is
 written into your VlottizFF bundle and reloaded live. The other direction (slot changes in Orca showing here)
-works without the plugin: **Printers → Link from Orca**.
+works without the plugin: **Printers → Link from Orca**. From version 0.4 it also reloads Orbit's sub-menus whenever
+Orbit changes them, so new and edited filaments show up in Orca without a restart.
 
 ## Sharing with friends
 
@@ -682,17 +702,23 @@ left out (NASA's captions for those mention galaxies too).
 - **View picture** (bottom left, next to the credit) hides Orbit so you can see the whole picture; click anywhere,
   press Esc or **Back to Orbit** to return. The credit links to the picture on images.nasa.gov.
 - Over a photo, cards and text get a darker backing so everything stays readable, even on bright pictures.
+- **Reduce effects** (top of the page): solid panels instead of frosted glass, and nothing animates. Easier on older
+  graphics cards and laptop batteries. Orbit also stops its live camera pictures while it's minimised or in the tray,
+  and its timers wait until you're back, so it uses next to nothing while idle.
 
 ## Backups
 
 **Automatic backups:** while Orbit runs, it makes a backup every day (kept for 7 days) and one every week (kept for
 14 days), so you can always go back to any of the last 7 days, or up to two weeks. They're in the `backups` folder
-inside your data folder, and listed under **Settings → Orca & backup**, each with a **restore** button. Restoring keeps
+inside your data folder, and listed under **Settings → Backups**, each with a **restore** button. Restoring keeps
 a safety copy of your current data first.
 
-**Settings → Orca & backup**:
+**Settings → Backups**:
 
 - **Snapshot Orca presets:** stores a copy of every user filament preset in Orca. Only changed files are saved again.
+  **Snapshots** lists them (20 a page), newest first, each with **download**. Orbit also takes one before it changes or
+  removes a preset file. Old ones are cleared by themselves: Orbit keeps the newest 10 of each preset, and everything
+  from the last 30 days.
 - **Download backup:** one zip with your whole log, profiles, history and photos. **Restore backup** puts it back and saves a safety copy of the current data first.
 - **All profiles as Orca .json:** a zip of ready-to-import presets.
 

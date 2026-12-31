@@ -51,7 +51,10 @@ DEFAULT_SETTINGS = {
     "external_url": "http://127.0.0.1:11434",
     "port": DEFAULT_PORT,
     "context": 16384,       # tokens the model can see at once; photos use most of it
+    "keep_loaded": "2m",    # how long the model stays on the graphics card after an answer: "0" frees it right away
 }
+
+KEEP_CHOICES = ("0", "2m", "10m")
 
 CONTEXT_CHOICES = (8192, 16384, 32768)
 
@@ -486,11 +489,29 @@ class OllamaManager:
             return 0.0
         return round(sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file()) / 1e9, 2)
 
+    def _keep(self):
+        k = str(self.settings.get("keep_loaded") or "2m")
+        return 0 if k == "0" else k
+
+    def unload(self) -> bool:
+        """Take the model off the graphics card now (the engine keeps running; the next question loads it again)."""
+        if not self.is_up():
+            return False
+        r = httpx.post(self.url + "/api/generate", json={"model": self.settings["model"], "keep_alive": 0}, timeout=30)
+        return r.status_code == 200
+
+    def loaded(self) -> list[str]:
+        """Models on the graphics card (or in memory) right now."""
+        try:
+            return [m.get("name") for m in httpx.get(self.url + "/api/ps", timeout=3).json().get("models", [])]
+        except (httpx.HTTPError, ValueError):
+            return []
+
     # ---- inference
     def chat(self, messages: list[dict], schema: dict | None = None, timeout: float = 300, temperature: float = 0) -> str:
         body = {"model": self.settings["model"], "messages": messages, "stream": False,
                 "options": {"temperature": temperature, "num_ctx": int(self.settings.get("context") or 16384)},
-                "keep_alive": "10m"}
+                "keep_alive": self._keep()}  # then the model leaves the graphics card
         if schema:
             body["format"] = schema
         r = httpx.post(self.url + "/api/chat", json=body, timeout=httpx.Timeout(30, read=timeout))

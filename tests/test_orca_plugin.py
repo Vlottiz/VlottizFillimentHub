@@ -54,8 +54,8 @@ def test_plugin_round_trip(client):
     assert client.post("/api/orca/plugin/poll", json={"done": []}).json()["commands"] == []  # not sent twice
     st = client.get("/api/orca/plugin").json()
     assert st["connected"] and st["version"] == "0.1.0" and st["commands"][-1]["state"] == "sent"
-    assert st["outdated"] is True and st["latest"] == "0.3.2"  # an old plugin: Orbit says to reinstall
-    client.post("/api/orca/plugin/poll", json={"version": "0.3.2", "how": "auto", "done": []})
+    assert st["outdated"] is True and st["latest"] == "0.4.0"  # an old plugin: Orbit says to reinstall
+    client.post("/api/orca/plugin/poll", json={"version": "0.4.0", "how": "auto", "done": []})
     st = client.get("/api/orca/plugin").json()
     assert st["outdated"] is False and st["how"] == "auto"
     # it reports back
@@ -176,3 +176,27 @@ def test_names_with_slashes_load_and_match(client, monkeypatch):
     client.post("/api/orca/plugin/poll", json={"version": "0.3.2", "done": [{"id": got["id"], "ok": True,
                                                                            "name": mod.load(old)}]})
     assert client.get(f"/api/profiles/{p['id']}").json()["loaded_in"][0]["toolhead"] == 1
+
+
+def test_changes_show_in_orca_without_a_restart(client, monkeypatch):
+    """With the plugin (0.4.0+) running, Orbit asks it to reload the bundles it changed."""
+    poll = lambda version, done=(): client.post("/api/orca/plugin/poll", json={"version": version, "done": list(done)}).json()
+    poll("0.3.2")  # an older plugin can't reload: it gets no reload jobs
+    f = client.post("/api/filaments", json={"brand": "Elegoo", "name": "PLA Matte Navy", "material": "PLA", "spec": {}}).json()
+    p = client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()  # added to Orca automatically
+    assert "Orca shows it in a moment" not in p["orca_added"]
+    assert [c for c in poll("0.3.2")["commands"] if c.get("reload")] == []
+
+    poll("0.4.0")
+    client.put(f"/api/profiles/{p['id']}", json={"settings": {"slow_down_layer_time": 9}})  # kept up to date in Orca
+    jobs = [c for c in poll("0.4.0")["commands"] if c.get("reload")]
+    assert len(jobs) == 1 and jobs[0]["reload"] == ["vlottizff"]
+    f2 = client.post("/api/filaments", json={"brand": "eSUN", "name": "PETG", "material": "PETG", "spec": {}}).json()
+    p2 = client.post("/api/profiles", json={"filament_id": f2["id"], "printer_id": 1}).json()
+    assert "Orca shows it in a moment" in p2["orca_added"]
+
+    # the plugin side: a reload job reloads each bundle and reports back
+    mod, state = _plugin_module(monkeypatch, [])
+    monkeypatch.setattr(mod, "call", lambda path, body: {"commands": [{"id": "r1", "reload": ["vlottiz-pla", "vlottiz-petg"]}]})
+    done, _ = mod.poll_once([], "auto")
+    assert state["reloads"] == 2 and done == [{"id": "r1", "ok": True, "name": "reloaded"}]
