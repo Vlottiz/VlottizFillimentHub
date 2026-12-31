@@ -1511,6 +1511,18 @@ const renderProfile = guard(async (id) => {
       <td>${range}</td></tr>`;
   };
 
+  // bed plates the way Orca shows them: one row per plate, first layer and other layers side by side
+  const cell = (key) => {
+    const val = p.settings[key];
+    return `<input data-key="${esc(key)}" type="text" inputmode="decimal" value="${esc(val ?? "")}" data-orig="${esc(val ?? "")}"
+      data-step="1" aria-label="${esc(fields.find((f) => f.key === key)?.label || key)}">`;
+  };
+  const plateTable = (fs) => `<h3>Bed temperature <span class="small muted">(°C; 0 = not for this plate)</span></h3>
+    <table class="settings plates"><tr><th></th><th>First layer</th><th>Other layers</th><th></th></tr>
+    ${fs.filter((f) => !f.key.endsWith("_initial_layer")).map((f) => `<tr><td>${esc(f.label)}</td>
+      <td>${cell(f.key + "_initial_layer")}</td><td>${cell(f.key)}</td>
+      <td>${p.sources[f.key] ? srcTag(p.sources[f.key]) : ""}</td></tr>`).join("")}</table>`;
+
   const sp = p.speed;
   const tab = state.profileTab || "overview";
   el.innerHTML = `
@@ -1582,6 +1594,7 @@ const renderProfile = guard(async (id) => {
         <p class="small muted">Each value shows where it came from. Your own calibrations and proven prints are the most trustworthy;
           material defaults the least. "likely" shows the range the value probably falls in.</p></details>
       ${groups.map((g) => {
+        if (g === "Bed temperature") return plateTable(fields.filter((f) => f.group === g));
         const rows = fields.filter((f) => f.group === g).map((f) => row(f.key, f.label, f.unit, f.step)).join("");
         return `<h3>${esc(g)}</h3><table class="settings">${rows}</table>`;
       }).join("")}

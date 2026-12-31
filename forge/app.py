@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import sys
+import threading
 import time
 import urllib.error as urllib_error
 import zipfile
@@ -75,6 +76,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             db.prune_snapshots()  # old Orca snapshots: the newest 10 of each preset, and the last 30 days
         except Exception:  # noqa: BLE001
             pass
+        threading.Thread(target=lambda: fill_missing_plates(), daemon=True).start()
         if manage_ai:
             ai.cleanup_stale()
             if ai.settings["enabled"]:
@@ -1123,6 +1125,28 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             (f" Removed {len(removed)} older cop{'y' if len(removed) == 1 else 'ies'}." if removed else "") + \
             orca_seen_note(bundle)
         return {"path": str(path), "status": "updated" if updated else "installed", "removed": removed, "message": msg}
+
+    def fill_missing_plates() -> list[int]:
+        """Profiles made before Orbit knew every bed plate get starting values for the rest (once),
+        and their presets in Orca are rewritten when "keep them up to date" is on."""
+        done = []
+        for p in db.all("SELECT id, settings, sources FROM profiles"):
+            settings, sources = dict(p["settings"]), dict(p["sources"])
+            added = materials.fill_plates(settings)
+            if not added:
+                continue
+            sources.update({k: "baseline" for k in added})
+            db.update("profiles", p["id"], {"settings": settings, "sources": sources})
+            done.append(p["id"])
+        if done and orca_group().get("auto_add"):
+            for pid in done:
+                try:
+                    sync_orca(pid)
+                except Exception:  # noqa: BLE001 - Orca's folder may be busy; "Update in Orca" still works
+                    pass
+        return done
+
+    app.state.fill_missing_plates = lambda: fill_missing_plates()
 
     def orca_seen_note(bundle: bool) -> str:
         """When you'll see a change in Orca."""

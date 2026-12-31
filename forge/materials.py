@@ -181,6 +181,42 @@ MATERIALS: dict[str, dict] = {
 }
 
 
+PLATE_KEYS = ("supertack_plate_temp", "cool_plate_temp", "textured_cool_plate_temp", "eng_plate_temp",
+              "hot_plate_temp", "textured_plate_temp")
+
+
+def plate_defaults(settings: dict) -> dict:
+    """Starting values for the plates besides smooth and textured PEI, from the material and its PEI values.
+    0 means "not for this plate" (Orca warns if you slice on it), as in Orca's own presets."""
+    hot = settings.get("hot_plate_temp") or settings.get("textured_plate_temp")
+    if not hot:
+        return {}
+    hot1 = settings.get("hot_plate_temp_initial_layer") or settings.get("textured_plate_temp_initial_layer") or hot
+    kind = str(settings.get("filament_type") or "").upper()
+    low = kind.startswith("PLA") or kind in ("TPU", "PVA", "BVOH")  # happy on a cool plate
+    pet = kind.startswith("PET") or kind == "PCTG"
+    vals = {
+        "supertack_plate_temp": (35, 35) if low else (min(hot, 70), min(hot1, 70)) if pet else (0, 0),
+        "cool_plate_temp": (35, 35) if low else (0, 0),
+        "textured_cool_plate_temp": (40, 40) if low else (0, 0),
+        "eng_plate_temp": (hot, hot1),
+    }
+    out = {}
+    for k, (other, first) in vals.items():
+        out[k], out[k + "_initial_layer"] = other, first
+    return out
+
+
+def fill_plates(settings: dict) -> list[str]:
+    """Add the plates a profile doesn't have yet (never changes one it has). Returns the keys added."""
+    added = []
+    for k, v in plate_defaults(settings).items():
+        if settings.get(k) in (None, ""):
+            settings[k] = v
+            added.append(k)
+    return added
+
+
 def material_names() -> list[str]:
     return list(MATERIALS)
 
