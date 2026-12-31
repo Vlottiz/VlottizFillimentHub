@@ -36,10 +36,9 @@ body { margin: 0; min-height: 100vh; color: var(--text); background: transparent
   radial-gradient(1px 1px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 140px 80px, #dcd6ff, transparent),
   radial-gradient(1.2px 1.2px at 90px 190px, #fff, transparent), radial-gradient(1px 1px at 200px 150px, #ffe6d6, transparent),
   radial-gradient(.8px .8px at 60px 120px, #fff, transparent); }
-.sky::after { opacity: .3; background-size: 410px 410px; animation: twinkle 7s ease-in-out infinite alternate; background-image:
+.sky::after { opacity: .3; background-size: 410px 410px; background-image:
   radial-gradient(1.6px 1.6px at 70px 300px, #fff, transparent), radial-gradient(1.4px 1.4px at 330px 60px, #cfe8ff, transparent),
   radial-gradient(1.2px 1.2px at 250px 230px, #fff, transparent); }
-@keyframes twinkle { from { opacity: .15; } to { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .sky::after { animation: none; } * { transition: none !important; } }
 
 h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.02em; }
@@ -696,3 +695,7 @@ input.switch:checked::after { transform: translateX(16px); }
   #view-profiles .split > aside { position: static; max-height: none; display: block; }
   #view-profiles #profile-list { overflow: visible; margin: 0; padding: 0; }
 }
+
+/* Nothing keeps animating on its own: an endless animation behind the frosted glass makes the graphics card
+   redraw every blur, every frame, even while Orbit just sits there. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

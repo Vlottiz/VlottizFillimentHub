@@ -490,7 +490,7 @@ class OllamaManager:
     def chat(self, messages: list[dict], schema: dict | None = None, timeout: float = 300, temperature: float = 0) -> str:
         body = {"model": self.settings["model"], "messages": messages, "stream": False,
                 "options": {"temperature": temperature, "num_ctx": int(self.settings.get("context") or 16384)},
-                "keep_alive": "10m"}
+                "keep_alive": "2m"}  # then the model leaves the graphics card
         if schema:
             body["format"] = schema
         r = httpx.post(self.url + "/api/chat", json=body, timeout=httpx.Timeout(30, read=timeout))

@@ -132,6 +132,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         if request.method == "GET" or not request.url.path.startswith("/api/"):
             return await call_next(request)
         seen: set = set()
+        live = plugin_live()
+        before = bundle_stamps() if live else {}
         token = _touched.set(seen)
         try:
             resp = await call_next(request)
@@ -144,7 +146,28 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     await run_in_threadpool(sync_orca, pid)
                 except Exception:  # never let this break the request that changed the profile
                     pass
+        if live:
+            after = bundle_stamps()
+            changed = {b for b in set(before) | set(after) if before.get(b) != after.get(b)}
+            if changed:
+                orca_reload(changed)
         return resp
+
+    def bundle_stamps() -> dict:
+        """When each of Orbit's bundles (in the Orca account in use) last changed."""
+        active = orca.active_user_dir()
+        out = {}
+        try:
+            for d in orca.bundle_family(bundle_info()[0]):
+                if active and d.parent.parent != active.parent:
+                    continue
+                try:
+                    out[d.name] = (d / "bundle_metadata.json").stat().st_mtime_ns
+                except OSError:
+                    out[d.name] = None
+        except OSError:
+            pass
+        return out
 
     if not db.one("SELECT id FROM printers LIMIT 1"):
         db.insert("printers", {"name": SNAPMAKER_U1["name"], "data": SNAPMAKER_U1["data"]})
@@ -1071,7 +1094,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             msg = (f"Added {hf_name}." if hf_note else f"{hf_name} is already in Orca and up to date.") + \
                 (f" Removed the normal preset." if copies else "") + \
                 (f" It's under Bundle presets › {bundle_for(p)[1]}." if bundle else "") + \
-                (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
+                orca_seen_note(bundle)
             return {"path": str(dest / (orca.safe_filename(hf_name) + ".json")), "status": "installed" if hf_note else "up_to_date",
                     "removed": [{"name": c["name"], "kind": c["kind"], "path": c["path"]} for c in copies], "message": msg}
         if len(copies) == 1 and Path(copies[0]["path"]) == target and copies[0]["content"] == preset:
@@ -1090,8 +1113,14 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         msg = ("Updated in Orca." if updated else "Installed.") + \
             (f" It's under Bundle presets › {bundle_for(p)[1]}." if bundle else "") + hf_note + \
             (f" Removed {len(removed)} older cop{'y' if len(removed) == 1 else 'ies'}." if removed else "") + \
-            (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
+            orca_seen_note(bundle)
         return {"path": str(path), "status": "updated" if updated else "installed", "removed": removed, "message": msg}
+
+    def orca_seen_note(bundle: bool) -> str:
+        """When you'll see a change in Orca."""
+        if bundle and plugin_live():
+            return " Orca shows it in a moment."
+        return " Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca."
 
     def sync_orca(pid: int) -> bool:
         """Rewrite this profile's presets that are in Orca (normal, HF or both) if they're out of date."""
@@ -1829,6 +1858,21 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def plugin_connected() -> bool:
         return time.time() - plugin["last_seen"] < 8
 
+    def plugin_live() -> bool:
+        """The plugin is running in Orca and can reload Orbit's bundles (0.4.0 and newer)."""
+        return plugin_connected() and not older(plugin["version"], "0.4.0")
+
+    def orca_reload(bids) -> None:
+        """Ask the plugin to reload these bundles, so Orca shows Orbit's changes without a restart.
+        A bundle with a toolhead load already waiting is skipped: loading reloads it anyway."""
+        waiting = {c.get("bundle_id") for c in plugin["commands"] if c["state"] == "queued" and c.get("bundle_id")}
+        bids = set(bids) - waiting
+        if not bids:
+            return
+        cmd = {"id": secrets.token_hex(4), "slot": None, "names": [], "bundle_id": None, "reload": sorted(bids),
+               "label": "Refresh Orbit's presets", "state": "queued", "error": None, "at": time.time()}
+        plugin["commands"] = [c for c in plugin["commands"] if time.time() - c["at"] < 600][-20:] + [cmd]
+
     def queue_orca_load(p: dict, slot: int, nozzle: str = nozzles.STANDARD) -> dict:
         """Ask the Orca plugin to put this filament in a slot. The preset goes into the
         VlottizFF local bundle first, so Orca can load it without a restart."""
@@ -1885,7 +1929,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         todo = [c for c in plugin["commands"] if c["state"] == "queued"]
         for c in todo:
             c["state"] = "sent"
-        return {"commands": [{k: c[k] for k in ("id", "slot", "names", "bundle_id", "label")} for c in todo]}
+        return {"commands": [{k: c.get(k) for k in ("id", "slot", "names", "bundle_id", "label", "reload")} for c in todo]}
 
     @app.get("/api/orca/plugin")
     def plugin_status():
