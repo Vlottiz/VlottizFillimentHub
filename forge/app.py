@@ -179,10 +179,23 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             return ""
         return r.get("message", "")
 
+    def bundle_for(p: dict) -> tuple[str, str]:
+        """(folder id, name Orca shows) of the bundle this profile goes in: Orbit's bundle, or with
+        "Split by material" on, its material's own one ("Vlottiz Orbit · PLA")."""
+        bid, bname = bundle_info()
+        if not orca_group().get("by_material"):
+            return bid, bname
+        material = (p.get("material") or "").strip() or "Other"
+        return f"{bid}-{orca.bundle_id(material)}", f"{bname} · {material}"
+
+    def is_orbit_bundle(bid: str) -> bool:
+        base = bundle_info()[0]
+        return bid == base or bid.startswith(base + "-")
+
     def slot_name(p: dict, nozzle: str = nozzles.STANDARD) -> str:
         """The name Orca uses for this profile's preset in a filament slot."""
         if in_bundle_mode():
-            return f"_local/{bundle_info()[0]}/{preset_for(p, in_bundle=True, nozzle=nozzle)['name']}"
+            return f"_local/{bundle_for(p)[0]}/{preset_for(p, in_bundle=True, nozzle=nozzle)['name']}"
         return preset_for(p, nozzle=nozzle)["name"]
 
     def hf_rated(profile: dict) -> float:
@@ -935,7 +948,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         p = get_profile(pid)
         bundle = in_bundle_mode()
         want = preset_for(p, in_bundle=bundle)
-        bid = bundle_info()[0] if bundle else None
+        bid = bundle_for(p)[0] if bundle else None
         home = lambda c: (c["kind"] == "bundle" and Path(c["path"]).parent.parent.name == bid) if bundle else c["kind"] == "user"
         copies = [{"path": c["path"], "name": c["name"], "kind": c["kind"], "account": c["account"],
                    "up_to_date": c["content"] == want and home(c)} for c in _orca_copies(p)]
@@ -978,7 +991,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         bundle = in_bundle_mode()
         account_dir = Path(body.target_dir).parent
         if bundle:  # Orbit's own bundle: Orca shows it as a sub-menu, names exactly as here
-            bid, bname = bundle_info()
+            bid, bname = bundle_for(p)
             dest = account_dir / "_local" / bid / "filament"
             write = lambda pr: orca.write_local_bundle([pr], bname, account_dir, bid=bid) and dest / (orca.safe_filename(pr["name"]) + ".json")
         else:
@@ -1022,7 +1035,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             hf_name = preset_for(p, in_bundle=bundle, nozzle=nozzles.HIGH_FLOW)["name"]
             msg = (f"Added {hf_name}." if hf_note else f"{hf_name} is already in Orca and up to date.") + \
                 (f" Removed the normal preset." if copies else "") + \
-                (f" It's under Bundle presets › {bundle_info()[1]}." if bundle else "") + \
+                (f" It's under Bundle presets › {bundle_for(p)[1]}." if bundle else "") + \
                 (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
             return {"path": str(dest / (orca.safe_filename(hf_name) + ".json")), "status": "installed" if hf_note else "up_to_date",
                     "removed": [{"name": c["name"], "kind": c["kind"], "path": c["path"]} for c in copies], "message": msg}
@@ -1040,7 +1053,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         db.insert("exports", {"profile_id": pid, "preset_name": p["name"],
                               "content": json.dumps(preset, indent=4), "target": str(path)})
         msg = ("Updated in Orca." if updated else "Installed.") + \
-            (f" It's under Bundle presets › {bundle_info()[1]}." if bundle else "") + hf_note + \
+            (f" It's under Bundle presets › {bundle_for(p)[1]}." if bundle else "") + hf_note + \
             (f" Removed {len(removed)} older cop{'y' if len(removed) == 1 else 'ies'}." if removed else "") + \
             (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
         return {"path": str(path), "status": "updated" if updated else "installed", "removed": removed, "message": msg}
@@ -1732,7 +1745,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                     if target:
                         drop_old_hf(p)
                         if in_bundle_mode():
-                            bid, bname = bundle_info()
+                            bid, bname = bundle_for(p)
                             orca.write_local_bundle([preset], bname, target.parent, bid=bid)
                         else:
                             orca.install(preset, target)
@@ -1773,7 +1786,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         target = orca.active_user_dir()
         if not target:
             raise HTTPException(409, "Orca's settings folder wasn't found on this computer")
-        bid, bundle_name = bundle_info()
+        bid, bundle_name = bundle_for(p)
         preset = preset_for(p, in_bundle=True, nozzle=nozzle)
         if nozzle == nozzles.HIGH_FLOW:
             try:
@@ -3551,53 +3564,65 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         in_bundle: bool | None = None
         move: bool = True
         auto_add: bool | None = None
+        by_material: bool | None = None
+
+    def _misplaced(p: dict) -> list[dict]:
+        """This profile's presets in Orca (normal and HF) that Orbit put somewhere other than where they
+        go now: User presets vs Orbit's sub-menu, or the wrong per-material sub-menu. Copies in bundles
+        Orbit didn't make are left to Install (which tidies them) and not counted here."""
+        bundle = in_bundle_mode()
+        home_bid = bundle_for(p)[0] if bundle else None
+        out = []
+        for nozzle, cs in ((nozzles.STANDARD, _orca_copies(p)), (nozzles.HIGH_FLOW, _hf_copies(p))):
+            for c in cs:
+                where = Path(c["path"]).parent.parent.name if c["kind"] == "bundle" else None
+                if c["kind"] == "bundle" and not is_orbit_bundle(where):
+                    continue
+                if (c["kind"] == "user" and not bundle) or (where and bundle and where == home_bid):
+                    continue
+                out.append({**c, "nozzle": nozzle, "bid": where})
+        return out
 
     @app.get("/api/orca/place")
     def get_place():
-        """Where your presets go in Orca, and how many are still in the other place."""
-        bundle = in_bundle_mode()
-        bid, bname = bundle_info()
-        elsewhere = 0
-        for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL"):
-            cs = _orca_copies(p)
-            if any((c["kind"] == "user") if bundle else (c["kind"] == "bundle" and Path(c["path"]).parent.parent.name == bid)
-                   for c in cs):
-                elsewhere += 1
-        return {"in_bundle": bundle, "bundle": bname, "elsewhere": elsewhere, "orca_running": orca.orca_running(),
-                "auto_add": bool(orca_group().get("auto_add"))}
+        """Where your presets go in Orca, and how many are still somewhere else."""
+        active = orca.active_user_dir()
+        elsewhere = sum(1 for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL")
+                        if any(not active or c["account"] == active.parent.name for c in _misplaced(p)))
+        g = orca_group()
+        return {"in_bundle": in_bundle_mode(), "bundle": bundle_info()[1], "elsewhere": elsewhere,
+                "orca_running": orca.orca_running(), "auto_add": bool(g.get("auto_add")),
+                "by_material": bool(g.get("by_material"))}
 
     @app.put("/api/orca/place")
     def set_place(body: PlaceIn):
         """Choose where your presets go in Orca: Orbit's own sub-menu (Bundle presets › <you> Orbit,
-        named exactly as in Orbit) or User presets (named with your username in front).
-        move: also move the ones already in Orca (each old file backed up), and their filament slots
-        if Orca is closed."""
-        change = {k: v for k, v in (("in_bundle", body.in_bundle), ("auto_add", body.auto_add)) if v is not None}
+        named exactly as in Orbit; with by_material one sub-menu per material) or User presets (named
+        with your username in front). move: also move the ones already in Orca (each old file backed
+        up), and their filament slots if Orca is closed."""
+        change = {k: v for k, v in (("in_bundle", body.in_bundle), ("auto_add", body.auto_add),
+                                    ("by_material", body.by_material)) if v is not None}
         db.set_setting("orca_group", {**(db.get_setting("orca_group") or {}), **change})
-        if body.in_bundle is None:  # only the auto-add switch changed
+        if body.in_bundle is None and body.by_material is None:  # only the auto-add switch changed
             return {**get_place(), "moved": [], "slots_updated": 0}
-        bid, bname = bundle_info()
         moved, renames = [], {}
         if body.move:
             for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL"):
-                copies = _orca_copies(p)
-                if body.in_bundle:  # user presets -> Orbit's bundle
-                    wrong = [c for c in copies if c["kind"] == "user"]
-                else:  # Orbit's bundle -> user presets
-                    wrong = [c for c in copies if c["kind"] == "bundle" and Path(c["path"]).parent.parent.name == bid]
+                wrong = _misplaced(p)
                 for account in sorted({c["account"] for c in wrong}):
                     fdir = next((d for d in orca.install_dirs() if d.parent.name == account), None)
                     if not fdir:
                         continue
-                    old_names = {c["name"] for c in wrong if c["account"] == account}
-                    had_hf = bool([c for c in _hf_copies(p) if c["account"] == account])
-                    install_profile(p["id"], InstallIn(target_dir=str(fdir)))
-                    for o in old_names:
-                        renames[o] = slot_name(p)
-                        renames[f"_local/{bid}/{o}"] = slot_name(p)
-                    if had_hf:
-                        for in_b in (False, True):
-                            renames[preset_for(p, in_bundle=in_b, nozzle=nozzles.HIGH_FLOW)["name"]] = slot_name(p, nozzles.HIGH_FLOW)
+                    mine = [c for c in wrong if c["account"] == account]
+                    kinds = {c["nozzle"] for c in mine}
+                    # keep the same presets: a profile that only had its HF preset in Orca still only has that
+                    have_std = nozzles.STANDARD in kinds or any(c["account"] == account for c in _orca_copies(p))
+                    have_hf = nozzles.HIGH_FLOW in kinds or any(c["account"] == account for c in _hf_copies(p))
+                    which = "both" if have_std and have_hf else ("high_flow" if have_hf else "standard")
+                    install_profile(p["id"], InstallIn(target_dir=str(fdir), which=which))
+                    for c in mine:
+                        old = f"_local/{c['bid']}/{c['name']}" if c["bid"] else c["name"]
+                        renames[old] = slot_name(p, c["nozzle"])
                     moved.append(p["name"])
         slots = 0
         if renames and not orca.orca_running():
@@ -3606,7 +3631,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             except (OSError, ValueError):
                 slots = 0
         try:
-            orca.remove_empty_orbit_bundles(keep=bundle_info()[0] if body.in_bundle else "")
+            orca.remove_empty_orbit_bundles(keep="")
         except OSError:
             pass
         return {**get_place(), "moved": moved, "slots_updated": slots}
@@ -3662,16 +3687,25 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             new = {**(db.get_setting("orca_group") or {}), "name": name, "confirmed": True}
             db.set_setting("orca_group", new)
             bid, bname = bundle_info()
-            renamed = [a for a in orca.account_dirs() if orca.rename_local_bundle(bid, bname, a)]
-            # the presets carry your name as their vendor: rewrite the ones in the bundle (same file names)
-            for acct in renamed:
-                fdir = acct / "_local" / bid / "filament"
+            renamed = []
+            for d in orca.bundle_family(bid):
+                try:
+                    was = json.loads((d / "bundle_metadata.json").read_text(encoding="utf-8")).get("name") or ""
+                except (OSError, ValueError):
+                    continue
+                material = was.split(" · ", 1)[1] if " · " in was else ""
+                if orca.rename_local_bundle(d.name, f"{bname} · {material}" if material else bname, d.parent.parent):
+                    renamed.append(d)
+            # the presets carry your name as their vendor: rewrite the ones in the bundles (same file names)
+            for d in renamed:
+                fdir = d / "filament"
                 for p in db.all("SELECT * FROM profiles WHERE trial_of IS NULL"):
                     fresh = [pr for pr in (preset_for(p, in_bundle=True),
                                            preset_for(p, in_bundle=True, nozzle=nozzles.HIGH_FLOW))
                              if (fdir / (orca.safe_filename(pr["name"]) + ".json")).is_file()]
                     if fresh:
-                        orca.write_local_bundle(fresh, bname, acct, bid=bid)
+                        meta = json.loads((d / "bundle_metadata.json").read_text(encoding="utf-8"))
+                        orca.write_local_bundle(fresh, meta.get("name") or bname, d.parent.parent, bid=d.name)
             return {**get_username(), "moved": [], "bundle_renamed": bool(renamed), "bundle": bname, "group": orca_group()}
         if body.move_orca and old["name"] != name and orca.active_user_dir():
             # rename what's already in Orca: remove the old-name copies, install under the new name

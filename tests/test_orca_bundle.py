@@ -171,3 +171,42 @@ def test_add_to_orca_normal_hf_or_both_and_remove(client):
     client.post(f"/api/profiles/{p['id']}/uninstall")
     assert fdir() == [] and client.get(f"/api/profiles/{p['id']}/orca-status").json()["kinds"] == []
     assert client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client), "which": "x"}).status_code == 400
+
+
+def test_split_by_material_moves_presets_and_slots(client, monkeypatch):
+    monkeypatch.setattr(orca_mod, "orca_running", lambda: False)
+    client.put("/api/printers/1/toolheads/2/nozzle", json={"type": "high_flow"})
+    pla = _profile(client)  # added automatically: normal + HF
+    f = client.post("/api/filaments", json={"brand": "eSUN", "name": "PETG Black", "material": "PETG", "spec": {}}).json()
+    petg = client.post("/api/profiles", json={"filament_id": f["id"], "printer_id": 1}).json()
+    local = client.root / "user" / "default" / "_local"
+    write_conf(client.root, U1, [f"_local/vlottiz/{pla['name']}", f"_local/vlottiz/HF {pla['name']}", f"_local/vlottiz/{petg['name']}"],
+               "#223355,#223355,#000000")
+
+    r = client.put("/api/orca/place", json={"by_material": True}).json()
+    assert r["by_material"] and sorted(r["moved"]) == sorted([pla["name"], petg["name"]]) and r["elsewhere"] == 0
+    names = lambda bid: sorted(x.name for x in (local / bid / "filament").glob("*.json"))
+    assert sorted(d.name for d in local.iterdir()) == ["vlottiz-petg", "vlottiz-pla"], "the empty one-for-all bundle is tidied"
+    assert names("vlottiz-pla") == sorted([pla["name"] + ".json", "HF " + pla["name"] + ".json"])
+    assert names("vlottiz-petg") == sorted([petg["name"] + ".json", "HF " + petg["name"] + ".json"])
+    assert json.loads((local / "vlottiz-pla" / "bundle_metadata.json").read_text())["name"] == "Vlottiz Orbit · PLA"
+    slots = orca_link.printer_slots(orca_link.read_conf(client.root))[U1]["filaments"]
+    assert slots == [f"_local/vlottiz-pla/{pla['name']}", f"_local/vlottiz-pla/HF {pla['name']}", f"_local/vlottiz-petg/{petg['name']}"]
+    st = client.get(f"/api/profiles/{pla['id']}/orca-status").json()
+    assert st["all_up_to_date"] and st["kinds"] == ["standard", "high_flow"]
+    # a new profile goes into its material's sub-menu
+    f2 = client.post("/api/filaments", json={"brand": "Sunlu", "name": "TPU Clear", "material": "TPU", "spec": {}}).json()
+    tpu = client.post("/api/profiles", json={"filament_id": f2["id"], "printer_id": 1}).json()
+    assert "Bundle presets › Vlottiz Orbit · TPU" in tpu["orca_added"]
+
+    # renaming your username renames every sub-menu, folders stay
+    client.put("/api/settings/username", json={"username": "Nick"})
+    assert json.loads((local / "vlottiz-petg" / "bundle_metadata.json").read_text())["name"] == "Nick Orbit · PETG"
+    assert client.get(f"/api/profiles/{petg['id']}/orca-status").json()["all_up_to_date"]
+
+    # switched off: all back in one sub-menu
+    r = client.put("/api/orca/place", json={"by_material": False}).json()
+    assert r["elsewhere"] == 0 and sorted(d.name for d in local.iterdir()) == ["vlottiz"]
+    assert len(names("vlottiz")) == 6  # PLA, PETG and TPU, each normal + HF
+    slots = orca_link.printer_slots(orca_link.read_conf(client.root))[U1]["filaments"]
+    assert slots == [f"_local/vlottiz/{pla['name']}", f"_local/vlottiz/HF {pla['name']}", f"_local/vlottiz/{petg['name']}"]

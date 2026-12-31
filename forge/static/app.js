@@ -3247,17 +3247,22 @@ async function renderBackup() {
               ${place.in_bundle ? `one line, <b>Bundle presets › ${esc(place.bundle)}</b> (like OrcaGen), named exactly as in Orbit.`
                 : "each filament as its own line in <b>User presets</b>, with your username in front."}
               Switching moves the ones already in Orca (old files are kept in Snapshots).</span></span></label>
+          ${place.in_bundle ? `<label class="choice switch-row"><input type="checkbox" class="switch" name="by_material" ${place.by_material ? "checked" : ""}>
+            <span><b>Split it by material</b>
+            <span class="small muted">${place.by_material ? `On: one sub-menu per material, <b>${esc(place.bundle)} · PLA</b>, <b>${esc(place.bundle)} · PETG</b> and so on.`
+              : `Off: all your filaments are in one sub-menu. On: one per material (<b>${esc(place.bundle)} · PLA</b>, <b>· PETG</b>…), side by side under Bundle presets.`}
+              Switching moves the ones already in Orca.</span></span></label>` : ""}
           <label class="choice switch-row"><input type="checkbox" class="switch" name="auto_add" ${place.auto_add ? "checked" : ""}>
             <span><b>Add new profiles to Orca automatically</b>
             <span class="small muted">When you make or duplicate a profile it goes straight into
-              ${place.in_bundle ? esc(place.bundle) : "User presets"}, no need to press Install into Orca.</span></span></label>
-          ${place.elsewhere ? `<p class="note small">${place.elsewhere === 1 ? "1 filament is" : `${place.elsewhere} filaments are`} still in
-            ${place.in_bundle ? "User presets" : `the ${esc(place.bundle)} sub-menu`}.
+              ${!place.in_bundle ? "User presets" : place.by_material ? "its material's sub-menu" : esc(place.bundle)}, no need to press Add to Orca.</span></span></label>
+          ${place.elsewhere ? `<p class="note small">${place.elsewhere === 1 ? "1 filament isn't" : `${place.elsewhere} filaments aren't`} where
+            this says yet${place.in_bundle ? "" : ` (still in the ${esc(place.bundle)} sub-menu)`}.
             <button type="button" class="primary small" id="place-move">Move ${place.elsewhere === 1 ? "it" : "them"} now</button>
             <span class="muted">Each old file is kept in Snapshots below.</span></p>` : ""}
           ${place.orca_running ? `<p class="small muted">Orca is open: close it before switching, so your filament slots are moved too.</p>` : ""}
-          <p class="small muted">Orca can only make one level of sub-menus, so the filaments inside aren't split by material.
-            To sort the rest of your list by material: Orca → Preferences → <b>Group user filament presets → By type</b>.
+          <p class="small muted">Orca can't put sub-menus inside sub-menus, so splitting by material makes several Orbit sub-menus
+            side by side. To sort your User presets by material: Orca → Preferences → <b>Group user filament presets → By type</b>.
             If you edit one of these in Orca and save it, Orca saves your edit as a new User preset: change filaments in Orbit instead.</p>
         </form>
       </div>
@@ -3340,15 +3345,17 @@ async function renderBackup() {
   example();
   const setPlace = async (body) => {
     const r = await api("/api/orca/place", { method: "PUT", json: body });
-    if ("auto_add" in body) toast(r.auto_add ? `New profiles now go straight into ${r.in_bundle ? r.bundle : "User presets"}` : "New profiles are only added to Orca when you press Install into Orca");
+    if ("auto_add" in body) toast(r.auto_add ? `New profiles now go straight into ${r.in_bundle ? r.bundle : "User presets"}` : "New profiles are only added to Orca when you press Add to Orca");
     else toast(r.moved.length ? `Moved ${r.moved.length} filament${r.moved.length === 1 ? "" : "s"}${r.slots_updated ? ` and ${r.slots_updated} filament slot${r.slots_updated === 1 ? "" : "s"}` : ""}. `
       + (r.orca_running ? "Restart Orca to see them." : "They're there next time you open Orca.")
-      : r.in_bundle ? `Filaments now go into Bundle presets › ${r.bundle}` : "Filaments now go into User presets");
+      : !r.in_bundle ? "Filaments now go into User presets"
+      : r.by_material ? `Filaments now go into one sub-menu per material: ${r.bundle} · PLA, · PETG…` : `Filaments now go into Bundle presets › ${r.bundle}`);
     renderBackup();
   };
   $("#place-form").onchange = guard(async (ev) => {
     if (ev.target.name === "in_bundle") await setPlace({ in_bundle: ev.target.checked, move: true });
     if (ev.target.name === "auto_add") await setPlace({ auto_add: ev.target.checked });
+    if (ev.target.name === "by_material") await setPlace({ by_material: ev.target.checked, move: true });
   });
   const mv = $("#place-move");
   if (mv) mv.onclick = guard(() => setPlace({ in_bundle: place.in_bundle, move: true }));
