@@ -889,6 +889,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     class InstallIn(BaseModel):
         target_dir: str
+        # which presets: "standard", "high_flow" or "both". Exactly those end up in Orca (the other one is
+        # removed). Left out: the normal one, plus the High flow one if you have high-flow toolheads.
+        which: str | None = None
 
     def _orca_copies(p: dict) -> list[dict]:
         return orca.find_copies(orca.name_variants(p["name"], orca_group()))
@@ -939,9 +942,26 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         # only the Orca account in use counts: copies in your other Orca accounts don't show up in Orca
         active = orca.active_user_dir()
         counted = [c for c in copies if not active or c["account"] == active.parent.name]
-        return {"copies": counted, "installed": bool(counted),
-                "up_to_date": any(c["up_to_date"] for c in counted) and len(counted) == 1,
+        want_hf = preset_for(p, in_bundle=bundle, nozzle=nozzles.HIGH_FLOW)
+        hf = [c for c in _hf_copies(p) if not active or c["account"] == active.parent.name]
+        hf_ok = len(hf) == 1 and hf[0]["content"] == want_hf and home(hf[0])
+        up = any(c["up_to_date"] for c in counted) and len(counted) == 1
+        kinds = ([nozzles.STANDARD] if counted else []) + ([nozzles.HIGH_FLOW] if hf else [])
+        return {"copies": counted, "installed": bool(counted), "up_to_date": up,
+                "hf_copies": len(hf), "hf_up_to_date": hf_ok, "kinds": kinds,
+                # everything of this profile that's in Orca is current (whichever presets those are)
+                "all_up_to_date": bool(kinds) and (up or not counted) and (hf_ok or not hf),
+                "any_high_flow": any_high_flow(), "has_standard_toolheads": has_standard_toolheads(),
                 "orca_running": orca.orca_running(), "in_bundle": bundle}
+
+    def has_standard_toolheads() -> bool:
+        """Is any toolhead a standard hotend? (Toolheads are standard unless set to High flow.)"""
+        for pr in db.all("SELECT * FROM printers"):
+            noz = pr["data"].get("nozzles") or {}
+            if any(nozzles.normalise(noz.get(str(i))) != nozzles.HIGH_FLOW
+                   for i in range(1, int(pr["data"].get("toolheads") or 1) + 1)):
+                return True
+        return False
 
     @app.post("/api/profiles/{pid}/install")
     def install_profile(pid: int, body: InstallIn):
@@ -968,8 +988,19 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         target = dest / (orca.safe_filename(preset["name"]) + ".json")
         account = account_dir.name
         copies = [c for c in _orca_copies(p) if c["account"] == account]  # other Orca accounts are left alone
+        which = (body.which or "").strip().lower() or None
+        if which not in (None, "standard", "high_flow", "both"):
+            raise HTTPException(400, "Pick standard, high_flow or both.")
+        want_std = which in (None, "standard", "both")
+        want_hf = which in ("high_flow", "both") or (which is None and any_high_flow())
         hf_note = ""
-        if any_high_flow():  # you have high-flow toolheads: its HF preset goes in too, ready to pick
+        if which == "standard":  # just the normal one: its High flow preset comes out (backed up)
+            for c in _hf_copies(p):
+                if c["account"] == account:
+                    _snapshot_file(c["path"], c["name"])
+                    orca.remove_copy(Path(c["path"]))
+                    hf_note = " Removed its High flow preset."
+        if want_hf:  # its HF preset goes in too, ready to pick for a high-flow toolhead
             hf_preset = preset_for(p, in_bundle=bundle, nozzle=nozzles.HIGH_FLOW)
             hf_file = dest / (orca.safe_filename(hf_preset["name"]) + ".json")
             try:
@@ -984,6 +1015,17 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                         orca.remove_copy(Path(c["path"]))
                 write(hf_preset)
                 hf_note = f" Also added {hf_preset['name']} for your high-flow toolheads."
+        if not want_std:  # just the High flow one: the normal one comes out (backed up)
+            for c in copies:
+                _snapshot_file(c["path"], c["name"])
+                orca.remove_copy(Path(c["path"]))
+            hf_name = preset_for(p, in_bundle=bundle, nozzle=nozzles.HIGH_FLOW)["name"]
+            msg = (f"Added {hf_name}." if hf_note else f"{hf_name} is already in Orca and up to date.") + \
+                (f" Removed the normal preset." if copies else "") + \
+                (f" It's under Bundle presets › {bundle_info()[1]}." if bundle else "") + \
+                (" Restart OrcaSlicer to see it." if orca.orca_running() else " It shows up next time you open Orca.")
+            return {"path": str(dest / (orca.safe_filename(hf_name) + ".json")), "status": "installed" if hf_note else "up_to_date",
+                    "removed": [{"name": c["name"], "kind": c["kind"], "path": c["path"]} for c in copies], "message": msg}
         if len(copies) == 1 and Path(copies[0]["path"]) == target and copies[0]["content"] == preset:
             return {"path": str(target), "status": "updated" if hf_note else "up_to_date", "removed": [],
                     "message": hf_note.strip() if hf_note else "Already in Orca and up to date. Nothing to do."}

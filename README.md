@@ -387,6 +387,10 @@ printer's filaments in Orca. Pushing a filament *into* an Orca slot from the app
   filament slots are moved to the new names too.
 - **Add new profiles to Orca automatically** (on for new users): a profile you make or duplicate goes straight into
   Orca, wherever the first switch says, with no need to press **Install into Orca**.
+- **On a profile:** **Add to Orca** asks which presets you want: **Normal**, **High flow** (its HF values) or **Both**
+  (for printers where some toolheads are high flow and some aren't). It picks the one that matches your toolheads.
+  Once it's in, the button reads **✓ In Orca**: click it to take the profile out of Orca again (the file is kept in
+  Snapshots), and it goes back to **Add to Orca**.
 - Orca only makes one level of sub-menus, so the filaments inside aren't split by material. To sort the rest of your
   list by material: Orca → Preferences → **Group user filament presets → By type**.
 - If you edit one of these in Orca and save it, Orca saves your edit as a new User preset. Change filaments in Orbit

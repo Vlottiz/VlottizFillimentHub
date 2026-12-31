@@ -142,3 +142,32 @@ def test_tidy_leaves_other_bundles_alone(client):
             (local / bid / "filament" / "a.json").write_text("{}")
     assert orca_mod.remove_empty_orbit_bundles(keep="vlottiz", root=client.root) == ["default/_local/filament-forge"]
     assert sorted(d.name for d in local.iterdir()) == ["old", "orcagen"]
+
+
+def test_add_to_orca_normal_hf_or_both_and_remove(client):
+    client.put("/api/orca/place", json={"auto_add": False})
+    client.put("/api/printers/1/toolheads/2/nozzle", json={"type": "high_flow"})
+    p = _profile(client)
+    st = client.get(f"/api/profiles/{p['id']}/orca-status").json()
+    assert st["kinds"] == [] and st["any_high_flow"] and st["has_standard_toolheads"]
+    fdir = lambda: sorted(f.name for f in (client.root / "user/default/_local/vlottiz/filament").glob("*.json"))
+    add = lambda which: client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client), "which": which}).json()
+
+    r = add("high_flow")
+    assert fdir() == ["HF " + p["name"] + ".json"] and r["message"].startswith("Added HF ")
+    st = client.get(f"/api/profiles/{p['id']}/orca-status").json()
+    assert st["kinds"] == ["high_flow"] and st["all_up_to_date"] and not st["installed"]
+
+    add("both")
+    assert fdir() == sorted([p["name"] + ".json", "HF " + p["name"] + ".json"])
+    st = client.get(f"/api/profiles/{p['id']}/orca-status").json()
+    assert st["kinds"] == ["standard", "high_flow"] and st["all_up_to_date"]
+
+    r = add("standard")
+    assert fdir() == [p["name"] + ".json"] and "Removed its High flow preset" in r["message"]
+    assert client.get(f"/api/profiles/{p['id']}/orca-status").json()["kinds"] == ["standard"]
+
+    # "✓ In Orca" clicked: out of Orca again
+    client.post(f"/api/profiles/{p['id']}/uninstall")
+    assert fdir() == [] and client.get(f"/api/profiles/{p['id']}/orca-status").json()["kinds"] == []
+    assert client.post(f"/api/profiles/{p['id']}/install", json={"target_dir": _target(client), "which": "x"}).status_code == 400

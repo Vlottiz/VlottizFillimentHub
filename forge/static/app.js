@@ -1472,7 +1472,7 @@ const renderProfile = guard(async (id) => {
 
     <div class="actions main-actions">
       <button class="primary save-btn" id="pf-save" hidden>Save changes</button>
-      <button class="primary" id="pf-install">Install into Orca</button>
+      <button class="primary" id="pf-install">Add to Orca</button>
       <button id="pf-cal">Calibrate</button>
       <button id="pf-lookup" title="See what Orca's own profiles and people online use for this filament">Find settings</button>
       <button id="pf-fix">Fix a print problem</button>
@@ -1624,7 +1624,19 @@ const renderProfile = guard(async (id) => {
     openDialog(`<h2>Orca preset preview</h2><pre class="json">${esc(JSON.stringify(j, null, 2))}</pre>
       <div class="actions"><button value="cancel">Close</button></div>`, () => {});
   });
-  $("#pf-install").onclick = () => installDialog(p);
+  $("#pf-install").onclick = guard(async () => {
+    const b = $("#pf-install");
+    if (b.dataset.state === "in") {  // "✓ In Orca": click takes it out again (backed up in Orca snapshots)
+      const r = await api(`/api/profiles/${p.id}/uninstall`, { method: "POST" });
+      toast(r.message);
+      showOrcaStatus(p);
+    } else if (b.dataset.state === "stale") {  // update what's there: the same presets
+      const r = await api(`/api/profiles/${p.id}/install`, { json: { target_dir: state.meta.orca_active_dir || state.meta.orca_filament_dirs[0],
+        which: b.dataset.kinds === "standard,high_flow" ? "both" : b.dataset.kinds } });
+      toast(r.message);
+      showOrcaStatus(p);
+    } else installDialog(p);
+  });
   $("#pf-uninstall").onclick = guard(async () => {
     if (!confirm(`Remove "${p.orca_name || p.name}" from Orca? It stays in this app, and the Orca file is backed up in Orca snapshots.`)) return;
     const r = await api(`/api/profiles/${p.id}/uninstall`, { method: "POST" });
@@ -1687,19 +1699,28 @@ async function showOrcaStatus(p) {
   let st;
   try { st = await api(`/api/profiles/${p.id}/orca-status`); } catch { return; }
   if (!$("#pf-orca-status") || state.current !== p.id) return;  // moved on to another profile
-  const n = st.copies.length;
-  box.className = "chip orca-status " + (!n ? "none" : st.up_to_date ? "ok" : "stale");
-  box.textContent = !n ? "Not in Orca yet"
-    : st.up_to_date ? "✓ In Orca, up to date"
-    : n > 1 ? `In Orca ${n} times (Install tidies it up)`
-    : "Changed since installed: update it";
-  btn.textContent = !n ? "Install into Orca" : st.up_to_date ? "✓ In Orca" : "Update in Orca";
-  rm.hidden = !n;
-  if (st.orca_running && n && !st.up_to_date) box.textContent += " (Orca is open: restart it after)";
+  const n = st.copies.length, kinds = st.kinds || [], ok = st.all_up_to_date;
+  const what = kinds.length === 2 ? " (normal + HF)" : kinds[0] === "high_flow" ? " (HF only)" : "";
+  box.className = "chip orca-status " + (!kinds.length ? "none" : ok ? "ok" : "stale");
+  box.textContent = !kinds.length ? "Not in Orca yet"
+    : ok ? `✓ In Orca, up to date${what}`
+    : n > 1 ? `In Orca ${n} times (Update tidies it up)`
+    : `Changed since added${what}: update it`;
+  btn.dataset.state = !kinds.length ? "out" : ok ? "in" : "stale";
+  btn.dataset.kinds = kinds.join(",");
+  btn.textContent = !kinds.length ? "Add to Orca" : ok ? "✓ In Orca" : "Update in Orca";
+  btn.title = ok ? "Click to remove it from Orca (the file is backed up in Orca snapshots)" : "";
+  rm.hidden = !kinds.length || ok;
+  if (st.orca_running && kinds.length && !ok) box.textContent += " (Orca is open: restart it after)";
 }
 
-function installDialog(p) {
+async function installDialog(p) {
   const dirs = state.meta.orca_filament_dirs;
+  const st = await api(`/api/profiles/${p.id}/orca-status`).catch(() => ({}));
+  // which presets: both when your toolheads are a mix of high flow and standard
+  const pick = st.any_high_flow ? (st.has_standard_toolheads ? "both" : "high_flow") : "standard";
+  const opt = (v, label, hint) => `<label class="choice"><input type="radio" name="which" value="${v}" ${v === pick ? "checked" : ""}>
+    <span><span>${v === "both" ? nozzleIcon("standard", 20) + nozzleIcon("high_flow", 20) : nozzleIcon(v, 20)}</span> <b>${label}</b> <span class="small muted">${hint}</span></span></label>`;
   if (!dirs.length) {
     openDialog(`<h2>Install into Orca</h2>
       <p>Couldn't find OrcaSlicer's user preset folder${state.meta.orca_config_dir ? ` under <code>${esc(state.meta.orca_config_dir)}</code>` : ""}.</p>
@@ -1708,8 +1729,15 @@ function installDialog(p) {
       <div class="actions"><button value="cancel">Close</button></div>`, () => {});
     return;
   }
-  openDialog(`<h2>Install into Orca</h2>
-    <p>Writes <b>${esc(p.orca_name || p.name)}</b> into Orca's user filament folder. If this profile is already in Orca it's
+  openDialog(`<h2>Add to Orca</h2>
+    <label>Which presets</label>
+    <div class="choice-row which-row">
+      ${opt("standard", "Normal", "for standard hotends")}
+      ${opt("high_flow", "High flow", "HF values, for high-flow hotends")}
+      ${opt("both", "Both", "when some toolheads are high flow and some aren't")}
+    </div>
+    <p>Writes <b>${esc(st.in_bundle ? p.name : (p.orca_name || p.name))}</b> into ${st.in_bundle
+      ? `Orbit's sub-menu in Orca (<b>Bundle presets</b>)` : "Orca's user filament folder"}. If this profile is already in Orca it's
     updated in place, and any older copies of it (e.g. under its old name, or from an imported bundle) are removed, so it never shows
     up twice. Anything the app replaces or removes is backed up in <b>Orca &amp; backup → Snapshots</b> first.</p>
     <label>Orca account folder</label>
@@ -1719,9 +1747,9 @@ function installDialog(p) {
     Orca is using. <b>Close Orca first</b>, or restart it afterwards: it only reads this folder when it starts.</p>
     ${p.printer?.orca_printer ? `<p class="small muted">It will show up when <b>${esc(p.printer.orca_printer)}</b> is the selected printer.</p>`
       : `<p class="small" style="color:var(--warn)">This profile has no printer, so Orca may not know which printer it's for. Pick one on the profile page.</p>`}
-    <div class="actions"><button class="primary" value="go">Install</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+    <div class="actions"><button class="primary" value="go">Add to Orca</button><button value="cancel" formnovalidate>Cancel</button></div>`,
   async (fd) => {
-    const r = await api(`/api/profiles/${p.id}/install`, { json: { target_dir: fd.get("dir") } });
+    const r = await api(`/api/profiles/${p.id}/install`, { json: { target_dir: fd.get("dir"), which: fd.get("which") } });
     toast(r.message);
     showOrcaStatus(p);
   });
