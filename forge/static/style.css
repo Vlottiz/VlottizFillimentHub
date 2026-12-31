@@ -681,3 +681,18 @@ input.switch:checked::after { transform: translateX(16px); }
 .which-row .choice { display: flex; gap: 8px; align-items: flex-start; padding: 10px; cursor: pointer; color: var(--text); }
 .which-row .choice > span { display: flex; flex-direction: column; gap: 2px; }
 .which-row .nozzle-icon { margin-bottom: 2px; }
+
+/* Profiles: the list scrolls on its own, beside the profile you're looking at (search and sort stay put) */
+#view-profiles .split > aside {
+  position: sticky; top: 80px; max-height: calc(100vh - 96px); display: flex; flex-direction: column; min-height: 0;
+}
+#view-profiles #profile-list {
+  flex: 1 1 auto; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; padding: 2px 6px 2px 2px; margin: -2px -6px -2px -2px;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .18) transparent;
+}
+#view-profiles #profile-list::-webkit-scrollbar { width: 6px; }
+#view-profiles #profile-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); border-radius: 6px; }
+@media (max-width: 900px) {
+  #view-profiles .split > aside { position: static; max-height: none; display: block; }
+  #view-profiles #profile-list { overflow: visible; margin: 0; padding: 0; }
+}

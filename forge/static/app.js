@@ -3708,3 +3708,17 @@ async function linkDialog(p) {
     state.current = p.id; loadProfiles();
   });
 }
+
+/* Profiles: the list scrolls on its own; keep it between the top bar and the end of the page */
+function fitProfileList() {
+  const a = document.querySelector("#view-profiles.active .split > aside");
+  if (!a) return;
+  if (getComputedStyle(a).position !== "sticky") { a.style.maxHeight = ""; return; }  // narrow screens: one column
+  const bottom = a.parentElement.getBoundingClientRect().bottom;
+  a.style.maxHeight = Math.max(240, Math.min(innerHeight - 96, bottom - 80)) + "px";
+}
+let fitQueued = false;
+const fitSoon = () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitProfileList(); }); } };
+addEventListener("scroll", fitSoon, { passive: true });
+addEventListener("resize", fitSoon);
+new MutationObserver(fitSoon).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
