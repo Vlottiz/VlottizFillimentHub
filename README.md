@@ -263,6 +263,13 @@ The filament's name is printed under the code (you can change the text in the di
 
 ## Reaching 100%
 
+**Bed temperatures** (profile → Settings) list every plate Orca has, the way Orca shows them: Cool Plate (SuperTack),
+Cool Plate, Textured Cool Plate, Engineering Plate, Smooth PEI / High Temp Plate and Textured PEI Plate, each with a first
+layer and an other-layers value. 0 means the filament isn't for that plate (Orca warns if you slice on it). New
+profiles start from the material (PLA: 35 °C on the cool plates; PETG: 70 °C on SuperTack, not for the cool plates;
+Engineering follows the smooth PEI value). Profiles from before get these once, and Orca is updated. The chamber's
+target and minimal temperatures are there too (blank uses the printer's).
+
 The confidence score reaches 100% when every key setting is either **calibrated** or **proven in a print**. Each profile lists what's holding it back, biggest gains first: run the calibration that sets it, or for settings no test covers (bed temperatures, fans), click **It worked in a print** once a print has come out well.
 
 Which values were calibrated is saved in the preset's **Notes** (visible in Orca's filament settings), so it survives exporting and importing again.

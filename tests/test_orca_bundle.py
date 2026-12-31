@@ -249,3 +249,46 @@ def test_changing_material_moves_preset_and_its_slots(client, monkeypatch):
     assert slots == [f"_local/vlottiz-petg/{p['name']}"]
     inst = {r["id"]: r for r in client.get("/api/orca/installed").json()}[p["id"]]
     assert inst["in_orca"] and not inst["hf_in_orca"]
+
+
+def test_every_bed_plate_reaches_orca(client, monkeypatch):
+    """All six plates Orca shows (SuperTack, Cool, Textured Cool, Engineering, Smooth PEI, Textured PEI) are filled in."""
+    p = _profile(client)
+    s = client.get(f"/api/profiles/{p['id']}").json()["settings"]
+    assert (s["cool_plate_temp"], s["textured_cool_plate_temp"], s["supertack_plate_temp"]) == (35, 40, 35)
+    assert s["eng_plate_temp"] == s["hot_plate_temp"] and s["eng_plate_temp_initial_layer"] == s["hot_plate_temp_initial_layer"]
+    preset = json.loads(next((client.root / "user" / "default" / "_local").rglob(f"{p['name']}.json")).read_text())
+    for k in ("supertack_plate_temp", "cool_plate_temp", "textured_cool_plate_temp", "eng_plate_temp",
+              "hot_plate_temp", "textured_plate_temp"):
+        assert preset[k] and preset[k + "_initial_layer"], k
+    # your own value for a plate is kept, and goes to Orca
+    client.put(f"/api/profiles/{p['id']}", json={"settings": {"eng_plate_temp": 55, "chamber_temperature": 40}})
+    preset = json.loads(next((client.root / "user" / "default" / "_local").rglob(f"{p['name']}.json")).read_text())
+    assert preset["eng_plate_temp"] == ["55"] and preset["chamber_temperature"] == ["40"]
+
+
+def test_petg_and_abs_plates_and_old_profiles_get_filled(client):
+    from forge import materials
+    petg = {"filament_type": "PETG", "hot_plate_temp": 75, "hot_plate_temp_initial_layer": 80}
+    d = materials.plate_defaults(petg)
+    assert d["supertack_plate_temp"] == 70 and d["cool_plate_temp"] == 0 and d["eng_plate_temp_initial_layer"] == 80
+    abs_ = materials.plate_defaults({"filament_type": "ABS", "hot_plate_temp": 100})
+    assert abs_["supertack_plate_temp"] == 0 and abs_["eng_plate_temp"] == 100
+    mine = {"filament_type": "PLA", "hot_plate_temp": 60, "cool_plate_temp": 30}
+    assert "cool_plate_temp" not in materials.fill_plates(mine) and mine["cool_plate_temp"] == 30
+
+
+def test_profiles_from_before_get_the_other_plates_once(client):
+    from forge import materials
+    p = _profile(client)
+    pid = p["id"]
+    got = client.get(f"/api/profiles/{pid}").json()["settings"]
+    client.put(f"/api/profiles/{pid}", json={"settings": {k: None for k in materials.plate_defaults(got)}})  # an old profile
+    s = client.get(f"/api/profiles/{pid}").json()["settings"]
+    assert "eng_plate_temp" not in s and "cool_plate_temp" not in s
+    assert client.app.state.fill_missing_plates() == [pid]
+    s = client.get(f"/api/profiles/{pid}").json()["settings"]
+    assert s["eng_plate_temp"] == s["hot_plate_temp"] and s["cool_plate_temp"] == 35
+    preset = json.loads(next((client.root / "user" / "default" / "_local").rglob(f"{p['name']}.json")).read_text())
+    assert preset["eng_plate_temp"] == [str(s["hot_plate_temp"])], "Orca gets them too"
+    assert client.app.state.fill_missing_plates() == []  # only once

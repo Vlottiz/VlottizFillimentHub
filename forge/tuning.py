@@ -116,8 +116,7 @@ def _printer_layer(settings: dict, printer: dict | None, notes: list[str]) -> di
                 notes.append(f"{k} capped to {int(nmax - 5)} °C (hotend max {int(nmax)} °C).")
     bmax = printer.get("bed_max_temp")
     if bmax:
-        for k in ("hot_plate_temp", "hot_plate_temp_initial_layer",
-                  "textured_plate_temp", "textured_plate_temp_initial_layer"):
+        for k in [p + s for p in materials.PLATE_KEYS for s in ("", "_initial_layer")]:
             if settings.get(k) and settings[k] > bmax:
                 out[k] = int(bmax)
         if any(k.endswith("plate_temp") for k in out):
@@ -172,6 +171,8 @@ def build(material: str, spec: dict | None = None, printer: dict | None = None,
         settings["filament_cost"] = float(cost_per_kg)
         sources["filament_cost"] = "manual"
 
+    for k in materials.fill_plates(settings):
+        sources[k] = "baseline"
     for k, v in _printer_layer(settings, printer, notes).items():
         settings[k] = v
         sources[k] = "printer"
