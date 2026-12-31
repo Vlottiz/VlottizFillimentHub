@@ -440,10 +440,19 @@ def write_local_bundle(presets: list[dict], name: str, account_dir: Path, bid: s
     return bid, [f"_local/{bid}/{safe_filename(p['name'])}" for p in presets]  # Orca names them after the file
 
 
+def bundle_family(bid: str, root: Path | None = None) -> list[Path]:
+    """Orbit's bundle folders in every account: <bid> and, when split by material, <bid>-<material>."""
+    out = []
+    for a in account_dirs(root):
+        base = a / "_local"
+        if base.is_dir():
+            out += sorted(d for d in base.iterdir() if d.is_dir() and (d.name == bid or d.name.startswith(bid + "-")))
+    return out
+
+
 def bundle_has_presets(bid: str, root: Path | None = None) -> bool:
-    """Does any Orca account have presets in the local bundle <bid>?"""
-    return any(any((a / "_local" / bid / t).glob("*.json")) for a in account_dirs(root)
-               for t in ("filament", "process", "machine"))
+    """Does any Orca account have presets in Orbit's bundle <bid> (or its per-material bundles)?"""
+    return any(any((d / t).glob("*.json")) for d in bundle_family(bid, root) for t in ("filament", "process", "machine"))
 
 
 _ORBIT_MADE = re.compile(r"presets from (Orbit|Filament Forge)\b")
