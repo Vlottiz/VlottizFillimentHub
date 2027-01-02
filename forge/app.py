@@ -2653,7 +2653,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     # ---------------------------------------------------------------- alerts
     app.state.notify = None  # set by the desktop app: shows a Windows notification from the tray icon
     app.state.ask_print_anyway = ask.print_anyway  # "Print anyway?" for the Flatpak hook (tests replace it)
-    NOTIFY_KINDS = {"fit": "Won't fit", "low": "Not enough filament", "new_filament": "New filament in Orca", "share": "From a friend"}
+    NOTIFY_KINDS = {"fit": "Won't fit", "low": "Not enough filament", "new_filament": "New filament in Orca", "share": "From a friend",
+                    "fan": "Stepper driver fan"}
 
     def alert(kind: str, message: str, data: dict | None = None) -> None:
         db.insert("alerts", {"kind": kind, "message": message, "data": data or {}})
@@ -3267,9 +3268,36 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def sample_fans() -> None:
         fans = {pid: u["driver_fan"]["host"] for pid, u in db.get_setting("upgrades", {}).items()
                 if (u.get("driver_fan") or {}).get("host")}
-        fan_history.sample(fans, **({"http": app.state.upgrade_http} if app.state.upgrade_http else {}))
+        said = fan_history.sample(fans, **({"http": app.state.upgrade_http} if app.state.upgrade_http else {}))
+        for pid, what, f in fan_watch.check(said, fans, mid_print):
+            fan_alert(pid, what, f)
 
     app.state.sample_fans = sample_fans
+    fan_watch = upgrades.FanWatch()
+    app.state.fan_watch = fan_watch
+
+    def mid_print(pid: str) -> bool:
+        """Is this printer printing (or paused)? Not linked, or switched off: no."""
+        try:
+            _pr, base = printer_base(int(pid))
+            st = moonraker.query(base, ["print_stats"], **_mk(app.state.printer_get))
+        except (HTTPException, OSError, ValueError):
+            return False
+        return (st.get("print_stats") or {}).get("state") in ("printing", "paused")
+
+    def fan_alert(pid: str, what: str, f: dict | None) -> None:
+        pr = db.one("SELECT name FROM printers WHERE id = ?", (int(pid),))
+        name = pr["name"].split(" (")[0] if pr else "your printer"
+        temp = f" The drivers are at {f['driver_temp']:.0f} °C." if f and f["driver_temp"] is not None else ""
+        message = {
+            "stalled": f"The stepper driver fan on {name} isn't turning.{temp} Check for a loose plug or something in the blades.",
+            "hot": f"The stepper drivers on {name} are hot:{temp.removeprefix(' The drivers are at').removesuffix('.')}. Check the fan is running and its air isn't blocked.",
+            "gone": f"The stepper driver fan on {name} stopped answering during a print. Check it has power and is turning.",
+        }[what]
+        for a in db.all("SELECT * FROM alerts WHERE kind = 'fan' AND seen = 0"):
+            if (a["data"] or {}).get("printer_id") == int(pid) and a["data"].get("problem") == what:
+                return  # you haven't dismissed the last one yet
+        alert("fan", message, {"printer_id": int(pid), "problem": what})
 
     def _fan_loop():
         while not share_stop.wait(fan_history.EVERY):

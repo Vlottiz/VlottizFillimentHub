@@ -167,3 +167,52 @@ def test_fan_graph(client):
     client.put(url, json={"installed": False})
     client.app.state.sample_fans()
     assert h.rows == {} and client.get(url + "/history").status_code == 409
+
+
+def test_fan_warnings(client):
+    """Each problem is said once, after it has lasted; a fan that's off while nothing prints is no problem."""
+    net = Net(fan_local=FAN)
+    _fit(client, net, "driver_fan", "fan.local")
+    fan, w, fans = net.hosts["fan.local"]["/api/status"], upgrades.FanWatch(), {"1": "fan.local"}
+    h, printing = upgrades.FanHistory(), [False]
+
+    def run(t0, secs, **st):
+        fan.update(st)
+        return [x[1] for t in range(t0, t0 + secs, 5) for x in w.check(h.sample(fans, http=net, now=t), fans, lambda _p: printing[0], now=t)]
+    assert run(0, 60) == []
+    assert run(60, 10, stalled=True) == [] and run(70, 60) == ["stalled"]
+    assert run(130, 20, stalled=False) == [] and run(150, 30, stalled=True) == []        # the same problem, back again
+    assert run(180, 310, stalled=False) == [] and run(490, 30, stalled=True) == ["stalled"]
+    assert run(520, 60, stalled=False, tempX=95.0) == ["hot"]
+    assert run(580, 400, tempX=85.0) == [] and run(980, 60, tempX=95.0) == []            # still hot, not news
+    assert run(1040, 400, tempX=60.0) == [] and run(1440, 60, tempX=95.0) == ["hot"]
+    run(1500, 400, tempX=60.0)
+    gone = net.hosts.pop("fan.local")
+    assert run(1900, 300) == []
+    printing[0] = True
+    assert run(2200, 120) == ["gone"]
+    net.hosts["fan.local"] = gone
+    assert w.check({}, {}, None) == [] and w.state == {}                                 # no longer yours: forgotten
+
+
+def test_fan_warning_reaches_you(client):
+    from tests.test_printer_live import LivePrinter
+    net, told = Net(fan_local=FAN), []
+    _fit(client, net, "driver_fan", "fan.local")
+    st = client.app.state
+    st.notify, st.fan_watch.AFTER = (lambda title, text: told.append((title, text))), {"stalled": 0, "hot": 0, "gone": 0}
+    net.hosts["fan.local"]["/api/status"].update(stalled=True, tempX=97.0)
+    st.sample_fans()
+    st.sample_fans()
+    got = {a["data"]["problem"]: a["message"] for a in client.get("/api/alerts").json()}
+    assert set(got) == {"stalled", "hot"} and len(told) == 2 and told[0][0] == "Stepper driver fan"
+    assert "97 °C" in got["stalled"] and "are hot: 97 °C. Check" in got["hot"]
+    net.hosts.clear()
+    st.fan_history.pause.clear()
+    st.sample_fans()  # not linked to the printer: can't tell if it's printing, so no alarm
+    assert len(told) == 2
+    st.printer_get = LivePrinter("printing")
+    client.put("/api/printers/1/host", json={"host": "192.168.1.50"})
+    st.fan_history.pause.clear()
+    st.sample_fans()
+    assert len(told) == 3 and "stopped answering during a print" in told[2][1]

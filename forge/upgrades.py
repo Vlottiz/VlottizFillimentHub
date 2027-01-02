@@ -217,10 +217,12 @@ class FanHistory:
         self.pause: dict[tuple[str, str], float] = {}
         self.lock = threading.Lock()
 
-    def sample(self, fans: dict[str, str], http=_http, now: float | None = None) -> None:
-        """Take one reading of every fan ({printer id: address}), and forget fans you no longer have."""
+    def sample(self, fans: dict[str, str], http=_http, now: float | None = None) -> dict[tuple[str, str], dict | None]:
+        """Take one reading of every fan ({printer id: address}), and forget fans you no longer have.
+
+        Returns what each fan said, or None if it didn't answer (fans being left alone for now aren't in it)."""
         now = time.time() if now is None else now
-        keys = set(fans.items())
+        keys, said = set(fans.items()), {}
         with self.lock:
             self.rows = {k: v for k, v in self.rows.items() if k in keys}
         for key in keys:
@@ -232,11 +234,13 @@ class FanHistory:
                     raise NoAnswer(key[1])
             except UpgradeError:
                 self.pause[key] = now + self.PAUSE
+                said[key] = None
                 continue
-            f = _read_fan(st, {}, key[1], http)
+            f = said[key] = _read_fan(st, {}, key[1], http)
             with self.lock:
                 self.rows.setdefault(key, deque(maxlen=self.HOURS * 3600 // self.EVERY)).append(
                     (now, f["driver_temp"], f["chamber_temp"], f["fan"], f["rpm"]))
+        return said
 
     def points(self, pid: str, host: str, minutes: int, now: float | None = None) -> dict:
         """Evenly spaced averages over the last minutes. Nothing was read: None, so the line has a gap."""
@@ -257,6 +261,48 @@ class FanHistory:
             return round(sum(vals) / len(vals), 1) if vals else None
         return {"start": start, "end": now, "minutes": minutes,
                 "points": [[round(start + (i + .5) * step, 1), *(mean(g, k) for k in range(1, 5))] for i, g in enumerate(groups)]}
+
+
+# ------------------------------------------------------------- when the driver fan needs you
+class FanWatch:
+    """Spots a driver fan that needs attention, and says so once, not every few seconds.
+
+    stalled: it should be turning and isn't. hot: the drivers stay hot. gone: no answer while a print is running."""
+    HOT, COOL = 90, 80                                 # °C: too hot from HOT, over again below COOL
+    AFTER = {"stalled": 10, "hot": 30, "gone": 60}     # seconds it has to last, so a blip isn't an alert
+    AGAIN = 300                                        # seconds it has to be fine before the same problem is news again
+
+    def __init__(self) -> None:
+        self.state: dict[tuple, dict] = {}
+
+    def check(self, said: dict[tuple[str, str], dict | None], fans: dict[str, str], printing, now: float | None = None) -> list[tuple[str, str, dict | None]]:
+        """New problems as (printer id, problem, reading). `printing(pid)` is only asked about a fan that's gone quiet."""
+        now = time.time() if now is None else now
+        keys = set(fans.items())
+        self.state = {k: v for k, v in self.state.items() if k[0] in keys}
+        out = []
+        for key, f in said.items():
+            temp = f and f["driver_temp"]
+            hot = self.state.get((key, "hot"))
+            limit = self.COOL if hot and hot["told"] else self.HOT
+            now_bad = {"gone": f is None} if f is None else {
+                "gone": False, "stalled": f["stalled"], "hot": temp is not None and temp >= limit}
+            for what, bad in now_bad.items():
+                st = self.state.get((key, what))
+                if not bad:
+                    if st and (not st["told"] or now - st["last"] >= self.AGAIN):
+                        del self.state[(key, what)]
+                    elif st:
+                        st["since"] = None
+                    continue
+                st = self.state.setdefault((key, what), {"since": now, "last": now, "told": False})
+                st["last"] = now
+                if st["since"] is None:
+                    st["since"] = now
+                if not st["told"] and now - st["since"] >= self.AFTER[what] and (what != "gone" or printing(key[0])):
+                    st["told"] = True
+                    out.append((key[0], what, f))
+        return out
 
 
 # ------------------------------------------------------------- finding it
