@@ -535,6 +535,19 @@ Once Orbit can reach your printer (see above), its card on **Printers** also sho
 
 **Recent prints** (Spools page) shows 10, 25, 50 or 100 prints a page, with Newer / Older.
 
+### Upgrades: light bar and stepper driver fan
+Have one of these on your printer? Switch it on in **Settings → Upgrades** (or tick it when you add the printer) and its
+controls show on the printer's card. Not switched on: you never see it. You can change it any time.
+
+- **PopStatus light bar** (BIQU): on/off, brightness, night mode, and follow the printer or always show one effect. The bar
+  needs [Pulsar](https://github.com/Vlottiz/U1-StatusBar) firmware (popstatus-custom works too, without night mode). The
+  firmware it ships with can't be controlled by other apps.
+- **Stepper driver fan**: an ESP32 running the [TMC2240 fan controller](https://github.com/Korvix/esp32-tmc2240-fan-controller).
+  Driver and chamber temperature, fan speed, a 10-second fan test, and its target temperature or fan curves (curves need the
+  fan-curve version of the firmware; chamber temperature too).
+
+**Find it** looks for the upgrade on your home network. If it doesn't turn up, type its address instead.
+
 ### Usage charts
 
 **Spools → Usage**:
