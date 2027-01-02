@@ -84,6 +84,7 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
             if (db.get_setting("phone") or {}).get("enabled"):
                 phone_srv.start()
             share_worker.start()
+            threading.Thread(target=_fan_loop, name="fan-history", daemon=True).start()
             try:
                 keep_hook(force=True)
             except Exception:  # noqa: BLE001 - never stop the app starting over this
@@ -3259,6 +3260,27 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     def read_upgrade(pid: int, kind: str):
         host = upgrade_host(pid, kind)
         return {**upgrade_call(upgrades.read, kind, host), "host": host}
+
+    fan_history = upgrades.FanHistory()
+    app.state.fan_history = fan_history
+
+    def sample_fans() -> None:
+        fans = {pid: u["driver_fan"]["host"] for pid, u in db.get_setting("upgrades", {}).items()
+                if (u.get("driver_fan") or {}).get("host")}
+        fan_history.sample(fans, **({"http": app.state.upgrade_http} if app.state.upgrade_http else {}))
+
+    app.state.sample_fans = sample_fans
+
+    def _fan_loop():
+        while not share_stop.wait(fan_history.EVERY):
+            try:
+                sample_fans()
+            except Exception:  # noqa: BLE001 - a graph must never stop the app
+                pass
+
+    @app.get("/api/printers/{pid}/upgrades/driver_fan/history")
+    def fan_graph(pid: int, minutes: int = 10):
+        return fan_history.points(str(pid), upgrade_host(pid, "driver_fan"), minutes)
 
     @app.post("/api/printers/{pid}/upgrades/{kind}")
     def change_upgrade(pid: int, kind: str, body: dict):

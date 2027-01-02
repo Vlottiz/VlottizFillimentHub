@@ -6,8 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orbit</title>
 <style>
-  :root { --sky-0: #05060f; --sky-1: #0b0d22; --glass: rgba(255,255,255,.05); --glass-2: rgba(255,255,255,.09);
-    --line: rgba(255,255,255,.1); --line-2: rgba(255,255,255,.18); --text: #f3f1fb; --muted: #a9a6c4;
+  :root { --sky-0: #05060f; --sky-1: #0b0d22; --glass: rgba(168,160,255,.055); --glass-2: rgba(176,168,255,.11);
+    --line: rgba(196,190,255,.11); --line-2: rgba(200,194,255,.2); --text: #f3f1fb; --muted: #aba8c6;
     --accent: #ffa37a; --ink: #2a1020; --good: #6ee7b7; --bad: #ff6b81; --glow: rgba(255,140,120,.35);
     --grad: linear-gradient(135deg, #ffc38a 0%, #ff9a7a 45%, #ff7aa2 100%); color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -26,36 +26,35 @@
     letter-spacing: -.02em; margin-bottom: 16px; }
   .brand::before { content: ""; width: 22px; height: 22px; border-radius: 50%; flex: none;
     background: radial-gradient(circle at 35% 30%, #ffe1b8, #ff9e7a 55%, #b45bd6); box-shadow: 0 0 14px rgba(255,150,120,.5); }
-  .card { background: var(--glass); border: 1px solid var(--line); border-radius: 24px; padding: 20px; margin: 12px 0;
-    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 10px 40px -12px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.06); }
+  .card { background: var(--glass); border: 1px solid var(--line); border-radius: 18px; padding: 20px; margin: 12px 0;
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px -12px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05); }
   h1 { font: 650 22px -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif; letter-spacing: -.02em; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; }
-  .swatch, .sw { width: 26px; height: 26px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); flex: none;
-    box-shadow: inset 0 -3px 6px rgba(0,0,0,.25), inset 0 2px 4px rgba(255,255,255,.35); }
+  .swatch, .sw { width: 26px; height: 26px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); flex: none; }
   .muted { color: var(--muted); } .small { font-size: 14px; }
   .ok { color: var(--good); } .err, .error { color: var(--bad); }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 18px 0; }
   dt { color: var(--muted); } dd { margin: 0; font-weight: 600; }
   .cal { color: var(--good); font-size: 12px; font-weight: 600; margin-left: 6px; }
   button, a.button, .btn { display: block; width: 100%; text-align: center; text-decoration: none; font: 600 16px inherit; font-family: inherit;
-    padding: 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--glass-2); color: var(--text); margin-top: 10px; cursor: pointer; }
+    padding: 13px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--glass-2); color: var(--text); margin-top: 10px; cursor: pointer; }
   button:active, a.button:active, .btn:active { transform: scale(.98); }
   button:disabled { opacity: .45; }
-  button.primary, a.button.primary, .btn.primary { background: var(--grad); border-color: transparent; color: var(--ink); box-shadow: 0 6px 22px -6px var(--glow); }
+  button.primary, a.button.primary, .btn.primary { background: var(--grad); border-color: transparent; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.3); }
   .how { margin-top: 18px; font-size: 14px; color: var(--muted); }
   input[type=file] { display: none; }
 
   .ths { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 10px; }
-  .th { margin: 0; text-align: left; font-weight: 400; border-radius: 18px; }
+  .th { margin: 0; text-align: left; font-weight: 400; border-radius: 12px; }
   .th b { display: block; font-size: 18px; }
   .sps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .sp { width: auto; margin: 0; padding: 10px 16px; font-weight: 500; }
   .sp.sel, .th.sel { border-color: var(--accent); background: rgba(255,163,122,.12); box-shadow: 0 0 0 1px var(--accent) inset; }
   .status div { margin: 3px 0; }
   .big { font: 700 34px -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif; letter-spacing: -.02em; margin-top: 10px; }
-  .meter { height: 8px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; margin-top: 8px; }
-  .meter span { display: block; height: 100%; background: linear-gradient(90deg, #6ee7b7, #7fd6ff); }
+  .meter { height: 6px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; margin-top: 8px; }
+  .meter span { display: block; height: 100%; background: var(--good); }
   .row { display: flex; gap: 8px; margin-top: 10px; }
-  .row input { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line-2);
+  .row input { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2);
     background: rgba(0,0,0,.25); color: var(--text); }
   .row button { width: auto; margin: 0; padding: 12px 18px; }
 </style>
@@ -65,7 +64,7 @@
   <div class="brand">Orbit</div>
   <div id="conn" class="small muted">Connecting to your PC…</div>
   <div id="view"></div>
-  <label class="btn" for="cam">📷 Take a photo of a swatch</label>
+  <label class="btn" for="cam"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-4px;margin-right:8px"><path d="M4 7.5h3.5L9 5h6l1.5 2.5H20V19H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Take a photo of a swatch</label>
   <input id="cam" type="file" accept="image/*" capture="environment">
 </main>
 <script>
