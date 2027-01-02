@@ -63,7 +63,7 @@ function openDialog(html, onSubmit) {
 
 /* ---------- navigation ---------- */
 const SETTINGS_TABS = { health: () => renderHealth(), orca: () => renderBackup(), backup: () => renderBackup(), connect: () => renderConnect(), ai: () => renderAI(),
-  look: () => renderLook(), updates: () => renderUpdates() };
+  look: () => renderLook(), updates: () => renderUpdates(), upgrades: () => renderUpgrades() };
 
 function show(view) {
   if (SETTINGS_TABS[view]) { state.settingsTab = view; view = "settings"; }  // old names: "backup", "ai"
@@ -2061,6 +2061,7 @@ async function renderPrinters() {
             ${v ? `<button type="button" class="link small" data-unload="${p.id}:${i + 1}">unload</button>` : ""}</div>`; }).join("")}</div>` : ""}
       <div class="print-sync" data-sync="${p.id}"><span class="muted small">Checking the printer…</span></div>
       <div class="live" data-live="${p.id}" hidden></div>
+      <div class="upgrades" data-upgrades="${p.id}" hidden></div>
       <details class="quiet"><summary>All printer details</summary>
         <dl class="kv">${PRINTER_FIELDS.map(([k, l]) => `<dt>${esc(l)}</dt><dd>${val(p, k) ?? `<span class="muted">not set</span>`}</dd>`).join("")}</dl>
         ${p.data.notes ? `<p class="small muted">${esc(p.data.notes)}</p>` : ""}
@@ -2073,6 +2074,209 @@ async function renderPrinters() {
         <button class="danger link" data-act="del" data-id="${p.id}">Delete</button>
       </div></div>`).join("") || `<div class="empty"><b>No printers yet.</b> Link one from Orca, or add it by hand.</div>`;
   state.printers.forEach((p) => drawPrintSync(p));
+  drawUpgrades();
+}
+
+/* ---------- upgrades: the light bar and the stepper driver fan. Only the ones you said you have are shown. ---------- */
+const hasUpgrade = (pid, kind) => state.upgrades?.printers[pid]?.[kind];
+async function loadUpgrades() { state.upgrades = await api("/api/upgrades"); }
+
+async function drawUpgrades() {
+  await loadUpgrades();
+  for (const p of state.printers) {
+    const box = document.querySelector(`[data-upgrades="${p.id}"]`);
+    if (!box) continue;
+    const mine = Object.keys(state.upgrades.kinds).filter((k) => hasUpgrade(p.id, k));
+    box.hidden = !mine.length;
+    box.innerHTML = mine.map((k) => `<div class="upgrade" data-upgrade="${k}"><span class="muted small">Checking the ${esc(state.upgrades.kinds[k].label.toLowerCase())}…</span></div>`).join("");
+    mine.forEach((k) => drawUpgrade(p, k));
+  }
+  clearInterval(state.upgradeTimer);
+  state.upgradeTimer = setInterval(() => {
+    if (document.hidden || !$("#view-printers").classList.contains("active")) return;
+    $$("[data-upgrades] [data-upgrade]").forEach((el) => {
+      if (el.contains(document.activeElement) || el.dataset.busy) return;  // you're using it: don't redraw under your hands
+      const p = state.printers.find((x) => x.id == el.parentElement.dataset.upgrades);
+      if (p) drawUpgrade(p, el.dataset.upgrade);
+    });
+  }, 5000);
+}
+
+async function drawUpgrade(p, kind, live) {
+  const el = document.querySelector(`[data-upgrades="${p.id}"] [data-upgrade="${kind}"]`);
+  if (!el) return;
+  const label = state.upgrades.kinds[kind].label;
+  if (!live) {
+    if (el.dataset.busy) return;
+    el.dataset.busy = "1";
+    try { live = await api(`/api/printers/${p.id}/upgrades/${kind}`); }
+    catch (e) {
+      el.innerHTML = `<div class="live-head"><span class="sdot bad"></span><b>${esc(label)}</b><span class="small muted">${esc(e.message)}</span></div>
+        <div class="live-controls"><button type="button" data-find>Find it</button><button type="button" data-set>Settings</button></div>`;
+      $("[data-find]", el).onclick = guard(async (ev) => { await findUpgrade(p, kind, ev.target); drawUpgrades(); });
+      $("[data-set]", el).onclick = () => show("upgrades");
+      return;
+    } finally { delete el.dataset.busy; }
+    if (el.contains(document.activeElement)) return;
+  }
+  const send = guard(async (change) => {
+    el.dataset.busy = "1";
+    try { live = await api(`/api/printers/${p.id}/upgrades/${kind}`, { json: change }); }
+    finally { delete el.dataset.busy; }
+    drawUpgrade(p, kind, live);
+  });
+  el.innerHTML = (kind === "status_bar" ? barHtml : fanHtml)(live, label);
+  (kind === "status_bar" ? barWire : fanWire)(el, live, send, p);
+}
+
+const BAR_STATE = { offline: "No printer", idle: "Ready" };
+const sentence = (v) => { const t = String(v || ""); return t.charAt(0).toUpperCase() + t.slice(1); };
+const ownPage = (live) => `<a class="small" href="http://${esc(live.host)}/" target="_blank" rel="noopener noreferrer">All its settings</a>`;
+
+function barHtml(b, label) {
+  const fx = b.effects.find((e) => e.id === b.look.effect), groups = [...new Set(b.effects.map((e) => e.group))];
+  const opts = (list) => list.map((e) => `<option value="${e.id}" ${e.id === b.look.effect ? "selected" : ""}>${esc(e.name)}${e.flashy ? " (flashes)" : ""}</option>`).join("");
+  return `<div class="live-head"><span class="sdot ${b.link ? "ok" : "off"}"></span><b>${esc(label)}</b>
+      <span class="small muted">${b.link ? esc(BAR_STATE[String(b.state).toLowerCase()] || sentence(b.state)) : "The bar can't see the printer"}</span>${ownPage(b)}</div>
+    <div class="upgrade-row">
+      <label class="opt"><input type="checkbox" class="switch" data-on ${b.on ? "checked" : ""}> Light</label>
+      ${b.night == null ? "" : `<label class="opt"><input type="checkbox" class="switch" data-night ${b.night ? "checked" : ""}> Night mode</label>`}
+      <label class="slide">Brightness <input type="range" min="1" max="100" value="${esc(b.master)}" data-master><output>${esc(b.master)}%</output></label>
+    </div>
+    <div class="upgrade-row">
+      <select data-manual aria-label="What the bar shows"><option value="0" ${b.manual ? "" : "selected"}>Follow the printer</option>
+        <option value="1" ${b.manual ? "selected" : ""}>Always one effect</option></select>
+      ${!b.manual ? "" : `<select data-effect aria-label="Effect">${b.triple ? `<option value="" selected>Three in one (set on its page)</option>` : ""}${
+          groups.length > 1 ? groups.map((g) => `<optgroup label="${esc(g)}">${opts(b.effects.filter((e) => e.group === g))}</optgroup>`).join("") : opts(b.effects)}</select>
+        ${b.triple ? "" : `${(fx?.colours ?? 2) > 0 ? `<input type="color" data-colour="c1" value="#${esc(b.look.c1)}" aria-label="First colour">` : ""}
+        ${(fx?.colours ?? 2) > 1 ? `<input type="color" data-colour="c2" value="#${esc(b.look.c2)}" aria-label="Second colour">` : ""}
+        <label class="slide">Speed <input type="range" min="1" max="100" value="${esc(b.look.speed)}" data-speed></label>`}`}
+    </div>`;
+}
+
+function barWire(el, b, send) {
+  const on = (sel, fn) => { const x = $(sel, el); if (x) x.onchange = () => { x.blur(); fn(x); }; };
+  on("[data-on]", (x) => send({ on: x.checked }));
+  on("[data-night]", (x) => send({ night: x.checked }));
+  on("[data-master]", (x) => send({ master: Number(x.value) }));
+  $("[data-master]", el).oninput = (ev) => { ev.target.nextElementSibling.textContent = `${ev.target.value}%`; };
+  on("[data-manual]", (x) => send({ manual: x.value === "1" }));
+  on("[data-speed]", (x) => send({ look: { speed: Number(x.value) } }));
+  on("[data-effect]", (x) => {
+    if (x.value === "") return;
+    const e = b.effects.find((y) => y.id === Number(x.value));
+    send({ look: { effect: e.id, ...(e.c1 ? { c1: e.c1, c2: e.c2 } : {}) } });  // start from the effect's own colours
+  });
+  $$("[data-colour]", el).forEach((c) => (c.onchange = () => { c.blur(); send({ look: { [c.dataset.colour]: c.value.slice(1) } }); }));
+}
+
+function fanHtml(f, label) {
+  const deg = (v) => (v == null ? "–" : `${Math.round(v)} °C`);
+  const doing = f.testing ? "Testing" : f.failsafe ? "Lost the printer: full speed" : f.stalled ? "The fan isn't turning"
+    : !f.printer_ok ? "The fan can't see the printer" : f.cooling ? `Cooling down, ${Math.ceil(f.cooldown_left / 60)} min at most` : f.fan > 0 ? "Cooling the drivers" : "Off, drivers are cool";
+  const bad = f.failsafe || f.stalled || !f.printer_ok;
+  return `<div class="live-head"><span class="sdot ${bad ? "bad" : "ok"}"></span><b>${esc(label)}</b>
+      <span class="small ${bad ? "warn-text" : "muted"}" style="display:inline">${esc(doing)}</span>${ownPage(f)}</div>
+    <div class="stats compact">
+      <div><small>Drivers</small><b title="Only known while the motors are on">${deg(f.driver_temp)}</b></div>
+      <div><small>Chamber</small><b>${deg(f.chamber_temp)}</b></div>
+      <div><small>Fan</small><b>${Math.round(f.fan ?? 0)}%</b></div>
+      <div><small>Speed</small><b>${esc(f.rpm ?? "–")} rpm</b></div></div>
+    <div class="live-controls">
+      <button type="button" data-tune>${f.curves ? "Fan curves" : "Target temperature"}</button>
+      ${f.testing ? `<button type="button" data-test="0">Stop test</button>`
+        : [30, 50, 100].map((n) => `<button type="button" data-test="${n}" title="Run the fan at ${n}% for 10 seconds">Test ${n}%</button>`).join("")}
+    </div>`;
+}
+
+function fanWire(el, f, send, p) {
+  $$("[data-test]", el).forEach((b) => (b.onclick = () => { b.blur(); send({ test: Number(b.dataset.test) }); }));
+  $("[data-tune]", el).onclick = () => fanDialog(p, f);
+}
+
+function fanDialog(p, f) {
+  const c = f.curves;
+  const points = (name, rows) => `<div class="curve">${rows.map(([t, s], i) => `<div><label>Point ${i + 1}</label>
+      <span><input name="${name}T${i}" type="number" step="1" required value="${esc(t)}" aria-label="Temperature"> °C</span>
+      <span><input name="${name}P${i}" type="number" step="1" min="0" max="100" required value="${esc(s)}" aria-label="Fan speed"> %</span></div>`).join("")}</div>`;
+  const target = `<div><label>Target temperature (°C)</label><input name="target" type="number" step="1" min="20" max="110" required value="${esc(f.target)}"></div>`;
+  const form = openDialog(!c ? `<h2>Driver fan on ${esc(p.name)}</h2><p class="muted">The fan changes its speed to hold the stepper drivers at this temperature.</p>${target}
+      <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`
+    : `<h2>Driver fan on ${esc(p.name)}</h2>
+      <div><label>How the fan is controlled</label><select name="mode"><option value="0" ${c.mode ? "" : "selected"}>Fan curve</option>
+        <option value="1" ${c.mode ? "selected" : ""}>Hold a target temperature</option></select></div>
+      <div data-when="1">${target}</div>
+      <div data-when="0"><h3>While the drivers are on</h3>${points("d", c.driver)}
+        <div><label>Fan off below (°C)</label><input name="driver_off" type="number" step="1" required value="${esc(c.driver_off)}"></div></div>
+      <h3>After a print</h3>
+      <label class="opt"><input type="checkbox" class="switch" name="cooldown" ${c.cooldown ? "checked" : ""}> Keep cooling, by chamber temperature</label>
+      <div data-cool>${points("c", c.chamber)}
+        <div class="row"><div><label>Stop below (°C)</label><input name="chamber_off" type="number" step="1" required value="${esc(c.chamber_off)}"></div>
+          <div><label>Stop after (minutes)</label><input name="cooldown_min" type="number" step="1" min="1" max="240" required value="${esc(c.cooldown_min)}"></div></div></div>
+      <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`,
+  async (fd) => {
+    const n = (k) => Number(fd.get(k)), rows = (k, len) => [...Array(len).keys()].map((i) => [n(`${k}T${i}`), n(`${k}P${i}`)]);
+    const change = !c ? { target: n("target") } : { mode: n("mode"), target: n("target"), driver: rows("d", c.driver.length), driver_off: n("driver_off"),
+      cooldown: fd.has("cooldown"), chamber: rows("c", c.chamber.length), chamber_off: n("chamber_off"), cooldown_min: n("cooldown_min") };
+    const live = await api(`/api/printers/${p.id}/upgrades/driver_fan`, { json: change });
+    toast("Saved on the fan");
+    drawUpgrade(p, "driver_fan", live);
+  });
+  if (!c) return;
+  const sync = () => {
+    $$("[data-when]", form).forEach((x) => (x.hidden = x.dataset.when !== form.elements.mode.value));
+    $("[data-cool]", form).hidden = !form.elements.cooldown.checked;
+  };
+  form.onchange = sync;
+  sync();
+}
+
+/* Look for it on the network. True when its address is now known. */
+async function findUpgrade(p, kind, btn) {
+  const label = state.upgrades.kinds[kind].label.toLowerCase();
+  if (btn) { btn.disabled = true; btn.textContent = "Looking…"; }
+  try {
+    const { found } = await api(`/api/printers/${p.id}/upgrades/${kind}/find`, { json: {} });
+    if (found.length === 1) { toast(`Found the ${label} at ${found[0]}`); return true; }
+    toast(found.length ? `Found ${found.length}: ${found.join(", ")}. Type the right one in Settings → Upgrades.`
+      : `No ${label} found. Check it's on and on the same Wi-Fi, or type its address.`, true);
+    return false;
+  } finally { if (btn) { btn.disabled = false; btn.textContent = "Find it"; } }
+}
+
+/* Settings → Upgrades: what each printer has. Not ticked: nothing about it shows anywhere. */
+async function renderUpgrades() {
+  await Promise.all([loadPrinters(), loadUpgrades()]);
+  const kinds = Object.entries(state.upgrades.kinds);
+  $("#upgrades-body").innerHTML = state.printers.map((p) => `<div class="card"><h2>${esc(p.name)}</h2>
+    <p class="small muted">Switch on what this printer has. Its controls then show on the Printers page.</p>
+    ${kinds.map(([k, d]) => { const mine = hasUpgrade(p.id, k); return `<div class="upgrade-set" data-p="${p.id}" data-k="${k}">
+      <label class="opt"><input type="checkbox" class="switch" ${mine ? "checked" : ""}><span><b>${esc(d.label)}</b>
+        <span class="small muted" style="display:block">${esc(d.about)}</span></span></label>
+      <div class="upgrade-row" ${mine ? "" : "hidden"}>
+        <input type="text" placeholder="Address, e.g. 192.168.1.60" aria-label="${esc(d.label)} address" value="${esc(mine?.host || "")}">
+        <button type="button" data-save>Save</button><button type="button" data-find>Find it</button>
+        <a class="small" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Firmware</a></div></div>`; }).join("")}</div>`).join("")
+    || `<div class="empty"><b>No printers yet.</b> Add one on the Printers page first.</div>`;
+  $$("#upgrades-body .upgrade-set").forEach((row) => {
+    const p = state.printers.find((x) => x.id == row.dataset.p), k = row.dataset.k, url = `/api/printers/${p.id}/upgrades/${k}`;
+    const host = $("input[type=text]", row);
+    const find = async () => { if (await findUpgrade(p, k, $("[data-find]", row))) renderUpgrades(); };
+    $(".switch", row).onchange = guard(async (ev) => {
+      const on = ev.target.checked;
+      await api(url, { method: "PUT", json: { installed: on, ...(on ? { host: host.value } : {}) } });
+      $(".upgrade-row", row).hidden = !on;
+      await loadUpgrades();
+      if (on && !host.value) await find();
+    });
+    $("[data-save]", row).onclick = guard(async () => {
+      await api(url, { method: "PUT", json: { installed: true, host: host.value } });
+      if (host.value.trim()) await api(url);  // is it really there?
+      toast("Saved");
+      renderUpgrades();
+    });
+    $("[data-find]", row).onclick = guard(find);
+  });
 }
 
 /* Counting prints from the printer itself (Moonraker's job history): works however the print was sent. */
@@ -2469,7 +2673,8 @@ const SRC_NAME = { orca: "Orca", builtin: "maker specs", cfg: "printer.cfg", web
 
 async function printerSetupDialog(first = false) {
   const status = await api("/api/settings/printer-setup").catch(() => ({ example_id: null }));
-  const st = { stage: "find", pick: null, name: "", fields: {}, src: {}, pages: [], cfgNote: "", results: [] };
+  const st = { stage: "find", pick: null, name: "", fields: {}, src: {}, pages: [], cfgNote: "", results: [], upgrades: new Set() };
+  await loadUpgrades();
   const form = openDialog(`<div id="ps"></div>`, () => false);
   const box = $("#ps", form);
   const finish = async () => { await api("/api/settings/printer-setup", { method: "PUT", json: { done: true } }); };
@@ -2569,12 +2774,17 @@ async function printerSetupDialog(first = false) {
           <div class="actions" style="margin-top:6px"><button type="button" id="ps-ai">Find missing details</button></div>
           <div id="ps-ai-out" class="small">${st.pages.length ? `From: ${st.pages.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>`).join(" · ")}` : ""}</div>
         </div>
+        <h3>Upgrades</h3>
+        <p class="small muted">Tick what it has to control it from Orbit. You can change this later in Settings → Upgrades.</p>
+        ${Object.entries(state.upgrades.kinds).map(([k, d]) => `<label class="opt"><input type="checkbox" data-upg="${k}" ${st.upgrades.has(k) ? "checked" : ""}>
+          <span>${esc(d.label)} <span class="small muted">${esc(d.about)}</span></span></label>`).join("")}
         ${status.example_id ? `<label class="toggle" style="margin-top:12px"><input type="checkbox" id="ps-rm-example" ${(st.fields.orca_printer || "").startsWith("Snapmaker U1") ? "" : "checked"}>
           Remove the example Snapmaker U1 that Orbit starts with</label>` : ""}
         <div class="actions"><button type="button" class="primary" id="ps-save">Save printer</button>
           <button type="button" class="link" id="ps-back">Back</button></div>`;
       const read = () => {
         st.name = $("#ps-name", box).value.trim();
+        st.upgrades = new Set($$("[data-upg]:checked", box).map((x) => x.dataset.upg));
         $$("[data-f]", box).forEach((el) => {
           const v = el.value.trim(), k = el.dataset.f;
           const val = v === "" ? null : k === "kinematics" ? v : Number(v.replace(",", "."));
@@ -2602,6 +2812,7 @@ async function printerSetupDialog(first = false) {
         if (!st.name) return toast("Give the printer a name", true);
         const data = { ...st.fields, toolheads: st.fields.toolheads || 1 };
         const pr = await api("/api/printers", { json: { name: st.name, data } });
+        for (const k of st.upgrades) await api(`/api/printers/${pr.id}/upgrades/${k}`, { method: "PUT", json: { installed: true } });
         if ($("#ps-rm-example", box)?.checked && status.example_id) await api(`/api/printers/${status.example_id}`, { method: "DELETE" });
         await finish();
         $("#dlg").close();

@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ask, backgrounds, cal_photo, calibration, fit, klipper, lookup, materials, moonraker, nozzles, orca, orca_link, paths, phone, printer_setup, share, spools, swatch, troubleshoot, tuning, updates
+from . import ask, backgrounds, cal_photo, calibration, fit, klipper, lookup, materials, moonraker, nozzles, orca, orca_link, paths, phone, printer_setup, share, spools, swatch, troubleshoot, tuning, updates, upgrades
 from . import walls as wallmod
 from .ai import extract as ai_extract
 from .ai.images import shrink as shrink_image
@@ -347,6 +347,9 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
     @app.delete("/api/printers/{pid}")
     def delete_printer(pid: int):
         db.delete("printers", pid)
+        fitted = db.get_setting("upgrades", {})
+        if fitted.pop(str(pid), None) is not None:  # a new printer can get this number
+            db.set_setting("upgrades", fitted)
         return {"ok": True}
 
     @app.post("/api/klipper/parse")
@@ -3189,6 +3192,78 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         import threading
         threading.Thread(target=work, name=f"printer-{body.action}", daemon=True).start()
         return {"ok": True, "action": job}
+
+    # ------------------------------------------------- upgrades: the light bar, the stepper driver fan
+    # Kept in settings, not in the printer's data: editing or re-linking a printer can't drop them.
+    app.state.upgrade_http = None  # tests replace how Orbit talks to the add-ons
+
+    def upgrade_of(pid: int, kind: str) -> dict:
+        if kind not in upgrades.KINDS:
+            raise HTTPException(404, "Orbit doesn't know that upgrade")
+        if not db.one("SELECT id FROM printers WHERE id = ?", (pid,)):
+            raise HTTPException(404, "Printer not found")
+        return db.get_setting("upgrades", {}).get(str(pid), {}).get(kind) or {}
+
+    def upgrade_call(fn, *args):
+        try:
+            return fn(*args, **({"http": app.state.upgrade_http} if app.state.upgrade_http else {}))
+        except upgrades.UpgradeError as e:
+            raise HTTPException(502 if isinstance(e, upgrades.NoAnswer) else 400, str(e)) from e
+
+    def save_upgrade(pid: int, kind: str, value: dict | None) -> None:
+        fitted = db.get_setting("upgrades", {})
+        mine = fitted.setdefault(str(pid), {})
+        if value is None:
+            mine.pop(kind, None)
+        else:
+            mine[kind] = value
+        db.set_setting("upgrades", fitted)
+
+    @app.get("/api/upgrades")
+    def list_upgrades():
+        """The upgrades Orbit knows, and which ones each printer has."""
+        return {"kinds": upgrades.KINDS, "printers": db.get_setting("upgrades", {})}
+
+    class UpgradeIn(BaseModel):
+        installed: bool
+        host: str | None = None
+
+    @app.put("/api/printers/{pid}/upgrades/{kind}")
+    def set_upgrade(pid: int, kind: str, body: UpgradeIn):
+        """Say a printer has an upgrade (and where it is), or that it doesn't: its controls are then hidden."""
+        before = upgrade_of(pid, kind)
+        try:
+            host = upgrades.clean_host(body.host) if body.host is not None else before.get("host")
+        except upgrades.UpgradeError as e:
+            raise HTTPException(400, str(e)) from e
+        save_upgrade(pid, kind, {"host": host or None} if body.installed else None)
+        return {"installed": body.installed, "host": host or None}
+
+    @app.post("/api/printers/{pid}/upgrades/{kind}/find")
+    def find_upgrade(pid: int, kind: str):
+        """Look for the upgrade on your network. One match is saved; more than one is yours to pick from."""
+        upgrade_of(pid, kind)
+        host, _ = printer_host(db.one("SELECT * FROM printers WHERE id = ?", (pid,)))
+        found = upgrade_call(upgrades.find, kind, [host, phone.lan_ip()])
+        if len(found) == 1:
+            save_upgrade(pid, kind, {"host": found[0]})
+        return {"found": found}
+
+    def upgrade_host(pid: int, kind: str) -> str:
+        host = upgrade_of(pid, kind).get("host")
+        if not host:
+            raise HTTPException(409, "Orbit doesn't know its address yet: find it, or type it in Settings → Upgrades")
+        return host
+
+    @app.get("/api/printers/{pid}/upgrades/{kind}")
+    def read_upgrade(pid: int, kind: str):
+        host = upgrade_host(pid, kind)
+        return {**upgrade_call(upgrades.read, kind, host), "host": host}
+
+    @app.post("/api/printers/{pid}/upgrades/{kind}")
+    def change_upgrade(pid: int, kind: str, body: dict):
+        host = upgrade_host(pid, kind)
+        return {**upgrade_call(upgrades.change, kind, host, body), "host": host}
 
     @app.post("/api/printers/{pid}/jobs/{jid}/count")
     def count_old_job(pid: int, jid: str):
