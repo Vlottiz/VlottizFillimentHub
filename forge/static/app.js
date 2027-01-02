@@ -353,6 +353,19 @@ async function installUpdate() {
     <p class="muted">It reopens by itself. You can close this window.</p></div></div>`);
 }
 
+/* GitHub's release text, as plain lines and bullets (its "Full Changelog" link says nothing to most people) */
+function releaseNotes(text) {
+  const lines = String(text || "").split(/\r?\n/).filter((l) => l.trim() && !/full changelog/i.test(l) && !/^\s*<!--.*-->\s*$/.test(l));
+  const plain = (l) => esc(l.replace(/^#+\s*/, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\[(.+?)\]\(.+?\)/g, "$1").trim());
+  let out = "", list = false;
+  for (const l of lines) {
+    const item = l.match(/^\s*[-*]\s+(.*)/);
+    if (!!item !== list) { out += item ? "<ul>" : "</ul>"; list = !!item; }
+    out += item ? `<li>${plain(item[1])}</li>` : `<p>${plain(l)}</p>`;
+  }
+  return out ? `<div class="notes-text">${out}${list ? "</ul>" : ""}</div>` : "";
+}
+
 async function renderUpdates(force = false) {
   const box = $("#updates-body");
   box.innerHTML = `<div class="card muted">Checking…</div>`;
@@ -362,7 +375,7 @@ async function renderUpdates(force = false) {
       <p class="${u.available ? "" : "muted"}">${u.available ? `<b>Orbit ${esc(u.latest)} is available.</b>`
         : u.error ? esc(u.error) : u.latest ? "You have the latest version." : "No releases found yet."}
         ${u.checked_at ? `<span class="small muted">Checked ${fmtDate(u.checked_at)}.</span>` : ""}</p>
-      ${u.available && u.notes ? `<details class="quiet" open><summary>What's new</summary><pre class="notes-text">${esc(u.notes)}</pre></details>` : ""}
+      ${u.available && releaseNotes(u.notes) ? `<details class="quiet" open><summary>What's new</summary>${releaseNotes(u.notes)}</details>` : ""}
       <div class="actions">
         ${u.available ? (u.can_install ? `<button type="button" class="primary" id="up-go">Update now</button>`
           : `<a class="btn primary" href="${esc(u.page || "#")}" target="_blank" rel="noopener noreferrer">Download it</a>`) : ""}
@@ -2071,7 +2084,7 @@ async function loadPrinters() { state.printers = await api("/api/printers"); }
 
 async function renderPrinters() {
   await loadPrinters();
-  try { state.spoolNames = Object.fromEntries((await api("/api/spools?include_done=true")).map((s) => [s.id, s.label])); } catch {}
+  try { state.spoolNames = Object.fromEntries((await api("/api/spools?include_done=true")).map((s) => [s.id, `Spool #${s.number} · ${spoolLeft(s)}`])); } catch {}
   const val = (p, k) => (p.data[k] != null && p.data[k] !== "" ? esc(p.data[k]) : null);
   $("#printer-list").innerHTML = state.printers.map((p) => `
     <div class="card printer">
@@ -3401,11 +3414,12 @@ async function showAlerts() {
   const box = $("#alerts");
   const list = state.alertCount ? await api("/api/alerts") : [];
   box.hidden = !list.length;
-  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${icon({ phone: "phone", phone_loaded: "phone", share: "box", new_filament: "spool", update: "spark" }[a.kind] || "alert")} ${esc(a.message)}</span>
+  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${icon({ phone: "phone", phone_loaded: "phone", share: "box", new_filament: "spool", update: "spark" }[a.kind] || "alert")} ${esc(a.message)}${a.kind === "fan" ? ` <span class="small muted nowrap">${fmtDate(a.created)}</span>` : ""}</span>
     <span>${a.kind === "phone" ? `<button type="button" class="primary" data-review="${a.id}">Review</button> ` : ""}
     ${a.kind === "new_filament" ? `<button type="button" class="primary" data-newfil="${a.id}">Yes</button>
       <button type="button" data-newfil-no="${a.id}">No</button>` : ""}
     ${a.kind === "share" ? `<button type="button" class="primary" data-open-friends="${a.id}">Open</button> ` : ""}
+    ${a.kind === "fan" ? `<button type="button" class="primary" data-open-printers>Open</button> ` : ""}
     ${a.kind === "update" ? `<button type="button" class="primary" data-update="${a.id}">Update now</button> ` : ""}
     ${a.kind === "new_filament" ? "" : `<button type="button" class="link" data-alert="${a.id}">dismiss</button>`}</span></div>`).join("");
   const done = () => { state.alertCount = Math.max(0, (state.alertCount || 1) - 1); showAlerts(); };
@@ -3422,6 +3436,7 @@ async function showAlerts() {
     toast(a.data.generic ? "OK. Generic presets ask again next time they're loaded." : "OK, won't ask about that one again");
     done();
   })));
+  $$("[data-open-printers]", box).forEach((b) => (b.onclick = () => show("printers")));
   $$("[data-open-friends]", box).forEach((b) => (b.onclick = guard(async () => {
     await api(`/api/alerts/${b.dataset.openFriends}/seen`, { json: {} });
     state.alertCount = Math.max(0, (state.alertCount || 1) - 1);
@@ -3526,13 +3541,14 @@ async function renderFriends() {
           <button type="button" class="link small" id="sh-username">change username</button></p>
         <p class="small muted" style="margin-top:0">Friends see what you share as "${esc(st.my_name || "Vlottiz")}'s Giantarm PLA Silk Silver".
           It's added as its own profile and never changes theirs.</p>
-        <div class="actions"><button type="button" id="sh-save">Save</button><button type="button" id="sh-sync">Check now</button></div>
+        <div class="actions"><button type="button" id="sh-sync">Check now</button></div>
         <details><summary class="small">How it works / relay</summary>
           <p class="small muted">Your app and your friend's talk through a relay (${esc(st.default_relay)} by default, free, no account).
             Everything is encrypted with a key that only the two of you have (it's in the friend link), so the relay only sees scrambled
             data. If your friend is offline the relay holds it for a while, and your app keeps re-sending every few hours until their app
             confirms it got it (up to a week). You can run your own ntfy relay and put its address here.</p>
-          <div class="row"><div><label>Relay address</label><input id="sh-relay" value="${esc(st.relay)}"></div></div>
+          <label>Relay address</label>
+          <div class="copyline"><input id="sh-relay" value="${esc(st.relay)}"><button type="button" id="sh-save">Save</button></div>
         </details>
       </div>
       <div class="card">
@@ -3579,7 +3595,7 @@ async function renderFriends() {
     relay: $("#sh-relay").value, ...extra } });
   $("#sh-username").onclick = () => usernameDialog(false, () => renderFriends());
   $("#sh-on").onchange = guard(async () => { await saveSettings({ enabled: $("#sh-on").checked }); toast($("#sh-on").checked ? "Sharing on" : "Sharing off"); renderFriends(); });
-  $("#sh-save").onclick = guard(async () => { await saveSettings(); toast("Saved"); });
+  $("#sh-save").onclick = guard(async () => { await saveSettings(); toast("Relay address saved"); });
   $("#sh-sync").onclick = guard(async () => {
     const r = await api("/api/share/sync", { json: {} });
     toast(r.ok ? "Up to date" : r.message || r.errors.join("; "), !r.ok); renderFriends();

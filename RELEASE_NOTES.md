@@ -1,0 +1,5 @@
+- New: a warning if your stepper driver fan stops turning, the drivers get too hot, or the fan drops off during a print.
+- Fixed: the Profiles list fills the window as soon as you open it.
+- Toolheads on the Printers page show how much is left on the spool.
+- Friends: the Save button sits next to the relay address it saves.
+- Updates: "What's new" says what changed in plain words.

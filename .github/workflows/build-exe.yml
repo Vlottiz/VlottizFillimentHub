@@ -125,6 +125,22 @@ jobs:
     needs: [build, linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # What people read before they update: RELEASE_NOTES.md, if this push wrote new ones.
+      - name: What's new
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if git diff --quiet "$BEFORE" HEAD -- RELEASE_NOTES.md 2>/dev/null; then
+            echo "Small fixes and improvements." > "$RUNNER_TEMP/notes.md"
+          else
+            cp RELEASE_NOTES.md "$RUNNER_TEMP/notes.md"
+          fi
+          cat "$RUNNER_TEMP/notes.md"
+
       - name: Version
         run: |
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="1.0.${{ github.run_number }}"; fi
@@ -145,4 +161,4 @@ jobs:
             dist/Orbit-Setup.exe
             dist/Orbit.exe
             dist/Orbit-x86_64.AppImage
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/notes.md

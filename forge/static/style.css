@@ -521,7 +521,7 @@ body.viewing { cursor: zoom-out; overflow: hidden; }
 .ai-card { margin-top: 14px; padding: 14px 16px; box-shadow: none; }
 
 /* updates */
-.notes-text { white-space: pre-wrap; font: 13px/1.5 var(--font); color: var(--muted); background: var(--glass); border: 1px solid var(--line);
+.notes-text { font: 13px/1.5 var(--font); color: var(--muted); background: var(--glass); border: 1px solid var(--line);
   border-radius: var(--r-md); padding: 12px 14px; max-height: 240px; overflow: auto; }
 .updating { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(5, 6, 15, .8); backdrop-filter: blur(10px); text-align: center; }
 .updating b { font: 600 22px var(--font-display); }
@@ -844,3 +844,4 @@ svg.chart .cross { stroke: rgba(255, 255, 255, .4); stroke-width: 1; }
 .tip-row { display: flex; align-items: center; gap: 8px; line-height: 20px; } .tip-row b { font-weight: 600; font-variant-numeric: tabular-nums; } .tip-row span { color: var(--muted); }
 .use-acts { display: flex; gap: 4px 14px; flex-wrap: wrap; }
 @media (max-width: 700px) { .upgrade-row .slide { margin-left: 0 !important; } }
+.notes-text > :first-child { margin-top: 0; } .notes-text > :last-child { margin-bottom: 0; } .notes-text ul { padding-left: 18px; } .notes-text li + li { margin-top: 4px; }
