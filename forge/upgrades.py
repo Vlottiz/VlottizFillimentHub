@@ -203,18 +203,27 @@ def change(kind: str, host: str, ch: dict, http=_http) -> dict:
 
 
 # ------------------------------------------------------------- the driver fan's graph
+def _mean(rows: list, k: int) -> float | None:
+    vals = [r[k] for r in rows if isinstance(r[k], (int, float))]
+    return round(sum(vals) / len(vals), 1) if vals else None
+
+
 class FanHistory:
-    """The last hours of each driver fan, kept in memory: [time, driver °C, chamber °C, fan %, rpm].
+    """Each driver fan's readings: [time, driver °C, chamber °C, fan %, rpm]. The last hours are kept in memory,
+    every one of them; whole minutes are averaged for the database, so the graph is still there after a restart.
 
     Read in the background, so the graph is already there when you open the Printers page."""
     EVERY = 5          # seconds between readings
-    HOURS = 6
+    HOURS = 6          # in memory
+    DAYS = 7           # in the database
     PAUSE = 30         # seconds to leave a fan alone that didn't answer
     BUCKETS = 240      # the most points a graph gets
 
     def __init__(self) -> None:
         self.rows: dict[tuple[str, str], deque] = {}
         self.pause: dict[tuple[str, str], float] = {}
+        self.minute: dict[str, tuple[int, list]] = {}   # printer id → the minute being filled, and its readings
+        self.done: list[tuple] = []                     # whole minutes waiting to be saved
         self.lock = threading.Lock()
 
     def sample(self, fans: dict[str, str], http=_http, now: float | None = None) -> dict[tuple[str, str], dict | None]:
@@ -223,6 +232,7 @@ class FanHistory:
         Returns what each fan said, or None if it didn't answer (fans being left alone for now aren't in it)."""
         now = time.time() if now is None else now
         keys, said = set(fans.items()), {}
+        self._close_minutes(int(now // 60))
         with self.lock:
             self.rows = {k: v for k, v in self.rows.items() if k in keys}
         for key in keys:
@@ -237,30 +247,53 @@ class FanHistory:
                 said[key] = None
                 continue
             f = said[key] = _read_fan(st, {}, key[1], http)
+            row = (now, f["driver_temp"], f["chamber_temp"], f["fan"], f["rpm"])
             with self.lock:
-                self.rows.setdefault(key, deque(maxlen=self.HOURS * 3600 // self.EVERY)).append(
-                    (now, f["driver_temp"], f["chamber_temp"], f["fan"], f["rpm"]))
+                self.rows.setdefault(key, deque(maxlen=self.HOURS * 3600 // self.EVERY)).append(row)
+                self.minute.setdefault(key[0], (int(now // 60), []))[1].append(row)
         return said
 
-    def points(self, pid: str, host: str, minutes: int, now: float | None = None) -> dict:
-        """Evenly spaced averages over the last minutes. Nothing was read: None, so the line has a gap."""
+    def _close_minutes(self, current: int | None) -> None:
+        with self.lock:
+            for pid, (m, rows) in list(self.minute.items()):
+                if m != current:
+                    self.done.append((int(pid), m * 60, *(_mean(rows, k) for k in range(1, 5))))
+                    del self.minute[pid]
+
+    def to_save(self, everything: bool = False) -> list[tuple]:
+        """The minutes that are finished since last time (everything: the one being filled too, when Orbit closes)."""
+        if everything:
+            self._close_minutes(None)
+        with self.lock:
+            out, self.done = self.done, []
+        return out
+
+    def points(self, pid: str, host: str, minutes: int, now: float | None = None, saved=None) -> dict:
+        """Evenly spaced averages over the last minutes. Nothing was read: None, so the line has a gap.
+
+        `saved(start, end)` gives the minutes in the database, for the time before the ones in memory."""
         now = time.time() if now is None else now
-        minutes = max(1, min(minutes, self.HOURS * 60))
+        minutes = max(1, min(minutes, self.DAYS * 1440))
         n = min(self.BUCKETS, minutes * 60 // (2 * self.EVERY))
         step, start = minutes * 60 / n, now - minutes * 60
         with self.lock:
-            rows = list(self.rows.get((pid, host), ()))
+            rows = [r for r in self.rows.get((pid, host), ()) if r[0] >= start]
+        split = rows[0][0] if rows else now
+        rows = (saved(start, split) if saved else []) + rows
         groups: list[list] = [[] for _ in range(n)]
         for r in rows:
             i = int((r[0] - start) / step)
             if 0 <= i <= n:
                 groups[min(i, n - 1)].append(r)
-
-        def mean(group: list, k: int):
-            vals = [r[k] for r in group if isinstance(r[k], (int, float))]
-            return round(sum(vals) / len(vals), 1) if vals else None
-        return {"start": start, "end": now, "minutes": minutes,
-                "points": [[round(start + (i + .5) * step, 1), *(mean(g, k) for k in range(1, 5))] for i, g in enumerate(groups)]}
+        points = [[round(start + (i + .5) * step, 1), *(_mean(g, k) for k in range(1, 5))] for i, g in enumerate(groups)]
+        filled = [i for i, g in enumerate(groups) if g]
+        for a, b in zip(filled, filled[1:]):  # saved minutes are a minute apart: that's a line, not a gap
+            if b - a > 1 and groups[a][-1][0] < split and groups[b][0][0] - groups[a][-1][0] <= 90:
+                for i in range(a + 1, b):
+                    w = (i - a) / (b - a)
+                    points[i][1:] = [None if p is None or q is None else round(p + (q - p) * w, 1)
+                                     for p, q in zip(points[a][1:], points[b][1:])]
+        return {"start": start, "end": now, "minutes": minutes, "points": points}
 
 
 # ------------------------------------------------------------- when the driver fan needs you

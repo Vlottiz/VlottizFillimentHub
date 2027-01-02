@@ -545,8 +545,8 @@ controls show on the printer's card. Not switched on: you never see it. You can 
 - **Stepper driver fan**: an ESP32 running the [TMC2240 fan controller](https://github.com/Korvix/esp32-tmc2240-fan-controller).
   Driver and chamber temperature, fan speed, a 10-second fan test, and its target temperature or fan curves (curves need the
   fan-curve version of the firmware; chamber temperature too).
-  Graphs of temperature, fan % and rpm for the last 10 minutes, hour or 6 hours; point at one to read all the values at
-  that moment. Orbit records them while it's running, and starts fresh when it restarts. Orbit warns you if the fan stops
+  Graphs of temperature, fan % and rpm for the last 10 minutes up to 7 days; point at one to read all the values at
+  that moment. Orbit records them while it's running and keeps a week of them. Orbit warns you if the fan stops
   turning, the drivers stay at 90 °C or hotter, or the fan stops answering during a print (while Orbit is open or in the tray).
 
 **Find it** looks for the upgrade on your home network. If it doesn't turn up, type its address instead.

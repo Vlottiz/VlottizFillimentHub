@@ -1,5 +1,2 @@
-- New: a warning if your stepper driver fan stops turning, the drivers get too hot, or the fan drops off during a print.
-- Fixed: the Profiles list fills the window as soon as you open it.
-- Toolheads on the Printers page show how much is left on the spool.
-- Friends: the Save button sits next to the relay address it saves.
-- Updates: "What's new" says what changed in plain words.
+- New: the driver fan graphs are saved, so they're still there after Orbit restarts or updates. You can look back 24 hours or 7 days.
+- Profiles: the filters moved behind one Filter button next to the search box, so more profiles fit in the list.
