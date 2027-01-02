@@ -230,7 +230,7 @@ details:not(.menu) > summary:hover { color: var(--text); }
 .split { display: grid; grid-template-columns: 320px 1fr; gap: 22px; align-items: start; }
 .split > *, .hero > * { min-width: 0; }
 .list { display: flex; flex-direction: column; gap: 8px; }
-.list .item { padding: 12px 14px; cursor: pointer; border-radius: var(--r-md); transition: border-color .2s, background .2s; }
+.list .item { backdrop-filter: none; -webkit-backdrop-filter: none; padding: 12px 14px; cursor: pointer; border-radius: var(--r-md); transition: border-color .2s, background .2s; }
 .list .item:hover { background: var(--glass-2); }
 .list .item.active { border-color: rgba(255, 163, 122, .6); background: rgba(255, 163, 122, .08);  }
 .list .item .name { font-weight: 550; display: flex; gap: 10px; align-items: center; }

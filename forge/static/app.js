@@ -4161,8 +4161,12 @@ function fitProfileList() {
   const a = document.querySelector("#view-profiles.active .split > aside");
   if (!a) return;
   if (getComputedStyle(a).position !== "sticky") { a.style.maxHeight = ""; return; }  // narrow screens: one column
-  const bottom = a.parentElement.getBoundingClientRect().bottom;
-  a.style.maxHeight = Math.max(240, Math.min(innerHeight - 96, bottom - 80)) + "px";
+  // Measured from the window and the open profile, never from the row they share: when the profile is short, the list
+  // itself sets that row's height, and it would only grow a few pixels per scroll.
+  const top = a.parentElement.getBoundingClientRect().top, room = innerHeight - 16 - (top + scrollY);
+  const d = $("#profile-detail").getBoundingClientRect();
+  const h = d.height <= room ? room : Math.min(innerHeight - 16 - Math.max(80, top), d.bottom - 80);
+  a.style.maxHeight = Math.max(240, h) + "px";
 }
 let fitQueued = false;
 const fitSoon = () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitProfileList(); }); } };
