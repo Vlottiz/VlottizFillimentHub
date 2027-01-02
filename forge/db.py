@@ -114,6 +114,12 @@ CREATE TABLE IF NOT EXISTS alerts (
     seen INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS fan_log (
+    printer_id INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    driver REAL, chamber REAL, fan REAL, rpm REAL,
+    PRIMARY KEY (printer_id, at)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS friends (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -251,6 +257,20 @@ class DB:
             (time.time() - days * 86400, keep))
         self.conn.commit()
         return cur.rowcount
+
+    @_locked
+    def log_fans(self, rows: list[tuple], keep_days: float) -> None:
+        """Driver fan readings, one row a minute: (printer id, time, driver °C, chamber °C, fan %, rpm)."""
+        have = {r[0] for r in self.conn.execute("SELECT id FROM printers")}
+        self.conn.executemany("INSERT OR REPLACE INTO fan_log VALUES (?, ?, ?, ?, ?, ?)", [r for r in rows if r[0] in have])
+        self.conn.execute("DELETE FROM fan_log WHERE at < ?", (time.time() - keep_days * 86400,))
+        self.conn.commit()
+
+    @_locked
+    def fan_rows(self, printer_id: int, start: float, end: float) -> list[tuple]:
+        return [tuple(r) for r in self.conn.execute(
+            "SELECT at + 30, driver, chamber, fan, rpm FROM fan_log WHERE printer_id = ? AND at >= ? AND at + 30 < ? ORDER BY at",
+            (printer_id, start - 60, end))]
 
     @_locked
     def delete(self, table: str, row_id: int) -> None:

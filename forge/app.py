@@ -97,6 +97,10 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
                 ai.stop()
                 phone_srv.stop()
                 share_stop.set()
+                try:
+                    app.state.save_fans(True)
+                except Exception:  # noqa: BLE001 - closing matters more than the last minute of a graph
+                    pass
 
     app = FastAPI(title="Orbit", lifespan=lifespan)
     app.state.db = db
@@ -3269,8 +3273,16 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
         fans = {pid: u["driver_fan"]["host"] for pid, u in db.get_setting("upgrades", {}).items()
                 if (u.get("driver_fan") or {}).get("host")}
         said = fan_history.sample(fans, **({"http": app.state.upgrade_http} if app.state.upgrade_http else {}))
+        save_fans()
         for pid, what, f in fan_watch.check(said, fans, mid_print):
             fan_alert(pid, what, f)
+
+    def save_fans(everything: bool = False) -> None:
+        rows = fan_history.to_save(everything)
+        if rows:
+            db.log_fans(rows, fan_history.DAYS)
+
+    app.state.save_fans = save_fans
 
     app.state.sample_fans = sample_fans
     fan_watch = upgrades.FanWatch()
@@ -3308,7 +3320,8 @@ def create_app(db_path: str | Path | None = None, manage_ai: bool = True) -> Fas
 
     @app.get("/api/printers/{pid}/upgrades/driver_fan/history")
     def fan_graph(pid: int, minutes: int = 10):
-        return fan_history.points(str(pid), upgrade_host(pid, "driver_fan"), minutes)
+        return fan_history.points(str(pid), upgrade_host(pid, "driver_fan"), minutes,
+                                  saved=lambda start, end: db.fan_rows(pid, start, end))
 
     @app.post("/api/printers/{pid}/upgrades/{kind}")
     def change_upgrade(pid: int, kind: str, body: dict):

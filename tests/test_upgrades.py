@@ -216,3 +216,33 @@ def test_fan_warning_reaches_you(client):
     st.fan_history.pause.clear()
     st.sample_fans()
     assert len(told) == 3 and "stopped answering during a print" in told[2][1]
+
+
+def test_fan_graph_survives_a_restart(client):
+    import time
+    net = Net(fan_local=FAN)
+    url, st = _fit(client, net, "driver_fan", "fan.local"), client.app.state
+    db, h = st.db, st.fan_history
+    t0 = (time.time() // 60 - 20) * 60
+    for i in range(120):  # ten minutes, ending ten minutes ago
+        net.hosts["fan.local"]["/api/status"]["pwm"] = 40 if i < 60 else 60
+        h.sample({"1": "fan.local"}, http=net, now=t0 + i * 5)
+    st.save_fans(True)
+    rows = db.all("SELECT * FROM fan_log ORDER BY at")
+    assert [r["fan"] for r in rows] == [40] * 5 + [60] * 5 and rows[0]["at"] == t0 and rows[0]["rpm"] == 1600
+    st.save_fans(True)
+    assert len(db.all("SELECT * FROM fan_log")) == 10
+    h.rows.clear()  # Orbit restarts
+    vals = [p[3] for p in client.get(url + "/history?minutes=60").json()["points"]]
+    got = [i for i, v in enumerate(vals) if v is not None]
+    assert got == list(range(got[0], got[-1] + 1)) and len(got) > 30        # one line, no holes between the minutes
+    assert vals[got[0]] == 40 and vals[got[-1]] == 60 and vals[-1] is None  # and a gap since
+    h.sample({"1": "fan.local"}, http=net, now=time.time())
+    vals = [p[3] for p in client.get(url + "/history?minutes=60").json()["points"]]
+    assert vals[-1] == 60 and vals[-10] is None and vals[got[0]] == 40      # running again: saved and new together
+    week = client.get(url + "/history?minutes=10080").json()
+    assert week["minutes"] == 10080 and len(week["points"]) == h.BUCKETS
+    db.log_fans([(1, int(time.time() - 8 * 86400), 1, 1, 1, 1), (999, int(time.time()), 1, 1, 1, 1)], h.DAYS)
+    assert len(db.all("SELECT * FROM fan_log")) == 10                       # too old, and a printer that's gone
+    client.delete("/api/printers/1")
+    assert db.all("SELECT * FROM fan_log") == []

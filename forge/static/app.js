@@ -63,6 +63,10 @@ function toast(msg, err = false) {
 }
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
 
+document.addEventListener("keydown", (ev) => {
+  const d = ev.key === "Escape" && $("details.menu[open]");
+  if (d) { d.open = false; $("summary", d).focus(); }
+});
 document.addEventListener("click", (ev) => $$("details.menu[open]").forEach((d) => { if (!d.contains(ev.target)) d.open = false; }));
 
 /* sliders: the coloured part follows the knob */
@@ -1047,14 +1051,32 @@ function drawProfileFilters() {
   const f = (state.profileFilter = state.profileFilter || { material: "", orca: "", hf: "" });
   const mats = [...new Set(state.profiles.map((p) => p.material).filter(Boolean))].sort();
   if (f.material && !mats.includes(f.material)) f.material = "";
-  const sel = (key, opts) => `<select data-pf="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${f[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-  box.innerHTML = sel("material", [["", "All materials"], ...mats.map((m) => [m, m])]) + sel("orca", PROFILE_FILTERS.orca) + sel("hf", PROFILE_FILTERS.hf);
+  const sel = (key, label, opts) => `<label>${label}</label><select data-pf="${key}" aria-label="${label}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${f[key] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  if (!box.closest("#profile-controls")) $("#profile-controls [data-l=q]").after(box);  // beside the search box
+  box.innerHTML = `<details class="menu" ${$("details", box)?.open ? "open" : ""}><summary class="btn"></summary><div class="menu-pop filter-pop">
+    ${sel("material", "Material", [["", "All materials"], ...mats.map((m) => [m, m])])}${sel("orca", "In Orca", PROFILE_FILTERS.orca)}${sel("hf", "High flow", PROFILE_FILTERS.hf)}
+    <button type="button" data-clear>Clear filters</button></div></details>`;
+  const count = () => {
+    const n = Object.values(f).filter(Boolean).length;
+    $("summary", box).textContent = n ? `Filter · ${n}` : "Filter";
+    $("summary", box).classList.toggle("on", !!n);
+    $("[data-clear]", box).disabled = !n;
+  };
+  count();
+  $("[data-clear]", box).onclick = clearProfileFilters;
   box.onchange = (ev) => {
     const k = ev.target.dataset.pf;
     if (!k) return;
     f[k] = ev.target.value; listPrefs("profiles").page = 1;
+    count();
     drawProfileList();
   };
+}
+function clearProfileFilters() {
+  state.profileFilter = null; listPrefs("profiles").page = 1;
+  const menu = $("#profile-filters details");
+  if (menu) menu.open = false;
+  drawProfileFilters(); drawProfileList();
 }
 function profileMatches(p) {
   const f = state.profileFilter || {}, o = state.orcaMap?.[p.id];
@@ -1075,7 +1097,12 @@ function drawProfileList() {
     el.innerHTML = `<div class="empty">No profiles yet.</div>`;
     return;
   }
-  if (!v.total) { el.innerHTML = `<div class="empty">Nothing matches that search${state.profileFilter?.material || state.profileFilter?.orca || state.profileFilter?.hf ? " and those filters" : ""}.</div>`; return; }
+  if (!v.total) {
+    const on = Object.values(state.profileFilter || {}).some(Boolean);
+    el.innerHTML = `<div class="empty">Nothing matches${listPrefs("profiles").q ? " that search" : ""}${listPrefs("profiles").q && on ? " with" : ""}${on ? " those filters" : ""}.${on ? ` <button type="button" class="link" data-clear>Clear filters</button>` : ""}</div>`;
+    if (on) $("[data-clear]", el).onclick = clearProfileFilters;
+    return;
+  }
   el.innerHTML = v.items.map((p) => {
     const o = state.orcaMap?.[p.id];
     const marks = o ? `${o.in_orca || o.hf_in_orca ? `<span class="in-orca" title="In Orca${o.in_orca && o.hf_in_orca ? " (normal + HF)" : o.hf_in_orca ? " (HF only)" : ""}">${icon("check")}</span>` : ""}${o.hf_in_orca ? nozzleIcon("high_flow", 16) : ""}` : "";
@@ -2244,7 +2271,7 @@ function fanHtml(f, label) {
 }
 
 /* The fan's last minutes or hours: temperatures, fan speed and rpm on the same time line, read together. */
-const FAN_RANGES = [[10, "10 min"], [60, "1 hour"], [360, "6 hours"]];
+const FAN_RANGES = [[10, "10 min"], [60, "1 h"], [360, "6 h"], [1440, "24 h"], [10080, "7 days"]];
 const FAN_CHARTS = [
   { title: "Temperature", unit: "°C", lines: [["Drivers", 1, "c1"], ["Chamber", 2, "c2"]] },
   { title: "Fan", unit: "%", lines: [["Fan", 3, "c3"]], max: 100 },
@@ -2257,6 +2284,8 @@ async function drawFanGraphs(p, box) {
   if (!mins) { try { mins = Number(localStorage.getItem("orbit-fan-range")); } catch {} }
   if (!FAN_RANGES.some(([m]) => m === mins)) mins = 10;
   state.fanMins = mins;
+  const was = (box.dataset.drawn || "").split(" ");  // a day or a week barely moves in 5 seconds: redraw it once a minute
+  if (mins >= 1440 && Number(was[0]) === mins && Date.now() - was[1] < 60000) return;
   const d = await api(`/api/printers/${p.id}/upgrades/driver_fan/history?minutes=${mins}`).catch(() => null);
   if (!d || box.dataset.hover || d.minutes !== state.fanMins || !box.isConnected) return;
   const read = d.points.filter((r) => r.slice(1).some((v) => v != null)).length;
@@ -2270,6 +2299,7 @@ async function drawFanGraphs(p, box) {
     }));
   }
   $$("[data-mins]", box).forEach((b) => b.classList.toggle("active", Number(b.dataset.mins) === mins));
+  box.dataset.drawn = `${mins} ${Date.now()}`;
   const row = $(".graph-row", box);
   if (read < 2) { row.innerHTML = `<p class="small muted graph-wait">Collecting readings… The graph fills in while Orbit is open.</p>`; return; }
   if (!$(".graph", row)) row.innerHTML = FAN_CHARTS.map(() => `<figure class="graph"></figure>`).join("");
@@ -2294,10 +2324,10 @@ function lineGraph(c, d, W) {
   };
   const path = (run) => `M${run.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join("L")}${run.length === 1 ? "h.1" : ""}`;
   const last = (k) => { for (let i = n - 1; i >= 0; i--) if (d.points[i][k] != null) return d.points[i][k]; return null; };
-  const ago = d.minutes >= 60 ? `${d.minutes / 60} h ago` : `${d.minutes} min ago`;
+  const ago = d.minutes > 1440 ? `${d.minutes / 1440} days ago` : d.minutes >= 60 ? `${d.minutes / 60} h ago` : `${d.minutes} min ago`;
   return `<figcaption><b>${c.title}</b> <span class="muted">${c.unit}</span>
       ${c.lines.length > 1 ? `<span class="graph-keys">${c.lines.map(([l, , cls]) => `<span><i class="key ${cls}"></i>${l}</span>`).join("")}</span>` : ""}</figcaption>
-    <svg class="chart line" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${c.title}, last ${d.minutes} minutes. Now: ${
+    <svg class="chart line" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${c.title}, from ${ago} to now. Now: ${
       c.lines.map(([l, k]) => `${l} ${last(k) ?? "unknown"} ${c.unit}`).join(", ")}">
       ${[lo, (lo + hi) / 2, hi].map((t) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>
         <text class="axis" x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${t.toLocaleString()}</text>`).join("")}
@@ -2317,7 +2347,7 @@ function wireGraphs(box, d) {
       const i = Math.max(0, Math.min(n - 1, Math.round((ev.clientX - b.left - L) / w * (n - 1)))), r = d.points[i];
       box.dataset.hover = "1";
       svgs.forEach((s) => { const c = $(".cross", s), W = s.viewBox.baseVal.width, x = L + (W - L - R) * (i / (n - 1)); c.removeAttribute("hidden"); c.setAttribute("x1", x); c.setAttribute("x2", x); });
-      tip.innerHTML = `<div class="tip-time">${esc(new Date(r[0] * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...(d.minutes < 60 ? { second: "2-digit" } : {}) }))}</div>
+      tip.innerHTML = `<div class="tip-time">${esc(new Date(r[0] * 1000).toLocaleString([], { ...(d.minutes >= 1440 ? { weekday: "short", month: "short", day: "numeric" } : {}), hour: "numeric", minute: "2-digit", ...(d.minutes < 60 ? { second: "2-digit" } : {}) }))}</div>
         ${FAN_CHARTS.flatMap((c) => c.lines.map(([l, k, cls]) => `<div class="tip-row"><i class="key ${cls}"></i><b>${r[k] == null ? "–" : `${Math.round(r[k]).toLocaleString()} ${c.unit}`}</b><span>${l}</span></div>`)).join("")}`;
       tip.hidden = false;
       tip.style.left = `${ev.clientX + 16 + tip.offsetWidth > innerWidth ? ev.clientX - 16 - tip.offsetWidth : ev.clientX + 16}px`;
