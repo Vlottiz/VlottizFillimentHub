@@ -2458,7 +2458,7 @@ async function drawLive(p) {
     ${camHtml}
     <div class="live-controls">
       ${live.lights.map((l) => `<button type="button" class="${l.on ? "on" : ""}" data-light="${esc(l.object)}" title="${esc(l.object)}">
-        ${icon("light")} ${esc(l.name.replace(/_/g, " "))}: ${l.on ? "on" : l.on === false ? "off" : "?"}</button>`).join("")}
+        ${icon("light")} ${esc(sentence(l.name.replace(/_/g, " ")))}: ${l.on ? "on" : l.on === false ? "off" : "?"}</button>`).join("")}
       <button type="button" data-ctl="home" ${printing || busy ? "disabled" : ""} title="${printing ? "Not while printing" : "Move every axis home (G28)"}">${icon("home")} Home</button>
       <button type="button" data-ctl="level" ${printing || busy || !live.level_steps.length ? "disabled" : ""}
         title="${!live.level_steps.length ? "No bed levelling in this printer's Klipper setup" : printing ? "Not while printing" : live.level_steps.join(" → ")}">${icon("level")} Level bed</button>
