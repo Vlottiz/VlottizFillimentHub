@@ -5,6 +5,24 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* One icon set: 24 px grid, 2 px round strokes, in the colour of the text beside it. */
+const ICONS = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  alert: '<path d="M12 4L2.8 19.5h18.4L12 4z"/><path d="M12 10v4.5M12 17v.01"/>',
+  info: '<path d="M12 11v8M12 5.5v.01"/>', bang: '<path d="M12 4.5v9M12 18.5v.01"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  plug: '<path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0V8zM12 17v4"/>',
+  coffee: '<path d="M4 9h12v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9zM16 10.5h1.5a2.75 2.75 0 0 1 0 5.5H16M8 3v2.5M12 3v2.5"/>',
+  light: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>',
+  home: '<path d="M4 11l8-7 8 7M6 9.5V20h12V9.5"/>', level: '<path d="M3 17l9 4 9-4M3 12.5l9 4 9-4M12 3L3 7.5l9 4 9-4L12 3z"/>',
+  expand: '<path d="M14.5 4H20v5.5M9.5 20H4v-5.5M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/>',
+  box: '<path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5v-9zM3.5 7.5L12 12l8.5-4.5M12 12v9"/>',
+  spool: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>',
+  spark: '<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2 2-7z"/>',
+  more: '<path stroke-width="3" d="M5.5 12h.01M12 12h.01M18.5 12h.01"/>', play: '<path d="M8 5l11 7-11 7V5z"/>',
+};
+const icon = (name, size = 16) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${ICONS[name]}</svg>`;
 const fmtDate = (t) => t ? new Date(t * 1000).toLocaleString() : "";
 const srcTag = (src) => {
   const [kind, conf] = String(src || "").split(":");
@@ -45,6 +63,14 @@ function toast(msg, err = false) {
 }
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
 
+document.addEventListener("click", (ev) => $$("details.menu[open]").forEach((d) => { if (!d.contains(ev.target)) d.open = false; }));
+
+/* sliders: the coloured part follows the knob */
+document.addEventListener("input", (ev) => { const r = ev.target; if (r.type === "range") r.style.setProperty("--at", `${100 * (r.value - r.min) / (r.max - r.min)}%`); });
+
+/* On a narrow window the tabs scroll sideways: keep the open one in sight. */
+const tabInSight = (b) => { if (b) b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - (b.parentElement.clientWidth - b.offsetWidth) / 2; };
+
 /* ---------- dialog ---------- */
 function openDialog(html, onSubmit) {
   const dlg = $("#dlg"), form = $("#dlg-form");
@@ -69,6 +95,7 @@ function show(view) {
   if (SETTINGS_TABS[view]) { state.settingsTab = view; view = "settings"; }  // old names: "backup", "ai"
   if (!$("#view-" + view)) view = "filaments";
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  tabInSight($("#tabs .active"));
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
   ({ filaments: renderFilaments, profiles: loadProfiles, calibrate: renderCalibrate, printers: renderPrinters,
     spools: renderSpools, friends: renderFriends, settings: renderSettings })[view]?.();
@@ -82,6 +109,7 @@ $("#brand").onclick = (ev) => { ev.preventDefault(); show("filaments"); };
 function renderSettings() {
   const tab = state.settingsTab || "health";
   $$("[data-stab]").forEach((b) => b.classList.toggle("active", b.dataset.stab === tab));
+  tabInSight($("#settings-tabs .active"));
   $$("[data-stab-pane]").forEach((x) => (x.hidden = x.dataset.stabPane !== tab));
   SETTINGS_TABS[tab]();
 }
@@ -297,15 +325,15 @@ async function renderHealth() {
   const box = $("#health-body");
   const h = await checkHealth();
   if (!h) return;
-  const icon = { ok: "✓", warn: "!", bad: "✕", info: "i" };
+  const mark = { ok: icon("check"), warn: icon("bang"), bad: icon("x"), info: icon("info") };
   box.innerHTML = `<div class="health-head ${h.worst}">
-      <div class="health-orb">${h.problems ? h.problems : "✓"}</div>
+      <div class="health-orb">${h.problems ? h.problems : icon("check", 24)}</div>
       <div><div class="title">${h.problems ? `${h.problems} thing${h.problems > 1 ? "s" : ""} to look at` : "All systems go"}</div>
         <div class="small muted">Orbit ${esc(h.version)} · checked just now</div></div>
       <button type="button" id="hc-again">Check again</button>
     </div>
     <div class="health-list">${h.checks.map((c) => `<div class="hc ${c.status}">
-      <span class="hc-icon">${icon[c.status]}</span>
+      <span class="hc-icon">${mark[c.status]}</span>
       <div class="hc-text"><b>${esc(c.title)}</b><div class="small muted">${esc(c.detail)}</div></div>
       ${c.fix ? `<button type="button" class="${c.status === "bad" || c.status === "warn" ? "primary" : ""}" data-fix="${esc(c.fix)}">${esc(c.fix_label || "Fix")}</button>` : ""}
     </div>`).join("")}</div>`;
@@ -349,7 +377,7 @@ async function renderUpdates(force = false) {
   renderAppCard(box);
   box.insertAdjacentHTML("beforeend", `<div class="card coffee-card"><div class="title">Enjoying Orbit?</div>
     <p class="muted">Orbit is free and made by one person. If it's saved you a spool or two, a coffee keeps the updates coming.</p>
-    <div class="actions"><a class="btn primary" href="https://buymeacoffee.com/reyobu" target="_blank" rel="noopener noreferrer">☕ Buy me a coffee</a></div></div>`);
+    <div class="actions"><a class="btn primary" href="https://buymeacoffee.com/reyobu" target="_blank" rel="noopener noreferrer">${icon("coffee")} Buy me a coffee</a></div></div>`);
 }
 
 /* Settings → Updates: start at login, and Quit (Linux desktops without a tray icon need it). */
@@ -358,7 +386,7 @@ async function renderAppCard(box) {
   if (!d.can_login && !d.can_quit) return;
   box.insertAdjacentHTML("beforeend", `<div class="card" id="app-card">
       <div class="title">Orbit on this computer</div>
-      ${d.can_login ? `<label class="opt"><input type="checkbox" id="app-login" ${d.login ? "checked" : ""}>
+      ${d.can_login ? `<label class="opt"><input type="checkbox" class="switch" id="app-login" ${d.login ? "checked" : ""}>
         <span>${esc(d.login_label)} <small class="muted">starts quietly in the background, so Orca's print counting always works</small></span></label>` : ""}
       ${d.can_quit ? `<div class="actions"><button type="button" class="danger" id="app-quit">Quit Orbit</button></div>
       <p class="small muted">Closing the window keeps Orbit running in the background (for Orca, your phone and backups).
@@ -387,7 +415,7 @@ async function renderLook() {
   const filter = state.bgFilter || "all";
   const shown = bg.items.filter((x) => filter === "all" || (filter === "fav" ? x.favourite : (x.kind || "space") === filter));
   const count = (k) => bg.items.filter((x) => (x.kind || "space") === k).length;
-  box.innerHTML = `<div class="card" style="margin-bottom:14px">
+  box.innerHTML = `<div class="card">
       <div class="title">Effects</div>
       <label class="opt"><input type="checkbox" class="switch" id="low-fx" ${document.body.classList.contains("low-fx") ? "checked" : ""}>
         <span><b>Reduce effects</b> <span class="small muted">No frosted glass or animations. Easier on older graphics cards
@@ -405,10 +433,12 @@ async function renderLook() {
           <label class="choice"><input type="radio" name="bg-mode" value="${k}" ${mode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
       </div>
       <div class="bg-kinds"><span class="small muted">Pictures to use:</span>
-        <label class="opt"><input type="checkbox" data-kind="space" ${bg.kinds.includes("space") ? "checked" : ""}> Deep space
-          <span class="small muted">(Hubble and Webb: galaxies, nebulae, star clusters)</span></label>
-        <label class="opt"><input type="checkbox" data-kind="launch" ${bg.kinds.includes("launch") ? "checked" : ""}> Rocket launches
-          <span class="small muted">(SpaceX Falcon 9, Falcon Heavy, Dragon, Starship)</span></label></div>
+        <label class="opt"><input type="checkbox" data-kind="space" ${bg.kinds.includes("space") ? "checked" : ""}>
+        <span>Deep space
+          <span class="small muted">(Hubble and Webb: galaxies, nebulae, star clusters)</span></span></label>
+        <label class="opt"><input type="checkbox" data-kind="launch" ${bg.kinds.includes("launch") ? "checked" : ""}>
+        <span>Rocket launches
+          <span class="small muted">(SpaceX Falcon 9, Falcon Heavy, Dragon, Starship)</span></span></label></div>
       ${random ? `<div class="bg-timer">
         <label>Change the picture <select id="bg-every">${bg.every_choices.map((s) =>
           `<option value="${s}" ${bg.every === s ? "selected" : ""}>${BG_EVERY[s] || `Every ${s} s`}</option>`).join("")}</select></label>
@@ -474,17 +504,17 @@ async function renderConnect() {
   const [ph, plug] = await Promise.all([api("/api/settings/phone"), api("/api/orca/plugin").catch(() => ({ connected: false }))]);
   $("#connect-body").innerHTML = `<div class="cards wide">
     <div class="card feature">
-      <div class="title">📱 Phone</div>
+      <div class="title">${icon("phone", 20)} Phone</div>
       <p class="muted">Scan swatches with your phone and load them into a toolhead from there.</p>
-      <p class="small">${ph.enabled ? (ph.running ? `<span class="ok-text">● On</span> at ${esc(ph.ip)}:${ph.port}` : `<span class="bad-text">● Couldn't start</span>`)
-        : `<span class="muted">○ Off</span>`}</p>
+      <p class="small">${ph.enabled ? (ph.running ? `<span class="ok-text"><span class="sdot ok"></span> On</span> at ${esc(ph.ip)}:${ph.port}` : `<span class="bad-text"><span class="sdot bad"></span> Couldn't start</span>`)
+        : `<span class="muted"><span class="sdot off"></span> Off</span>`}</p>
       <div class="actions"><button type="button" class="primary" id="cn-phone">${ph.enabled ? "Pair a phone / settings" : "Set up"}</button></div>
     </div>
     <div class="card feature">
-      <div class="title">🔌 Orca plugin</div>
+      <div class="title">${icon("plug", 20)} Orca plugin</div>
       <p class="muted">Puts the filament you pick for a toolhead straight into Orca's filament slot, without restarting Orca.</p>
-      <p class="small">${plug.connected ? `<span class="ok-text">● Connected</span> (plugin ${esc(plug.version || "")})`
-        : `<span class="muted">○ Not connected.</span> It starts with Orca once installed.`}
+      <p class="small">${plug.connected ? `<span class="ok-text"><span class="sdot ok"></span> Connected</span> (plugin ${esc(plug.version || "")})`
+        : `<span class="muted"><span class="sdot off"></span> Not connected.</span> It starts with Orca once installed.`}
         ${plug.outdated ? `<br><span class="warn-text" style="display:inline">An older version (${esc(plug.version)}) is installed: update it to start with Orca by itself.</span>` : ""}</p>
       <div class="actions"><button type="button" class="primary" id="cn-plugin">${plug.connected ? "Details" : "Set up"}</button></div>
     </div>
@@ -584,9 +614,9 @@ function drawFilaments() {
       </dl>
       ${f.notes ? `<p class="small muted">${esc(f.notes)}</p>` : ""}
       <div class="actions">
-        <button class="primary" data-act="profile" data-id="${f.id}">Make profile</button>
+        <button class="${f.profile_count ? "" : "primary"}" data-act="profile" data-id="${f.id}">Make profile</button>
         <button data-act="edit" data-id="${f.id}">Edit</button>
-        <button class="danger" data-act="del" data-id="${f.id}">Delete</button>
+        <button class="danger end" data-act="del" data-id="${f.id}">Delete</button>
       </div></div>`;
   }).join("") || `<p class="muted">Nothing matches.</p>`;
 }
@@ -624,24 +654,24 @@ function filamentForm(f = {}) {
         <span id="ai-msg" class="small muted" style="align-self:center"></span></div>
       <div id="ai-found"></div>
     </details>
-    <div class="row">
+    <div class="row fit">
       <div><label>Brand</label><input name="brand" value="${v(f.brand)}" placeholder="e.g. Polymaker"></div>
       <div><label>Name *</label><input name="name" required value="${v(f.name)}" placeholder="e.g. PolyTerra PLA"></div>
       <div><label>Material</label><select name="material">${mats}</select></div>
     </div>
-    <div class="row">
+    <div class="row fit">
       <div><label>Colour name</label><input name="colour_name" value="${v(f.colour_name)}"></div>
       <div><label>Colour</label><input type="color" name="colour_hex" value="${v(f.colour_hex || "#808080")}"></div>
       <div><label>Diameter (mm)</label><input type="number" step="0.01" name="diameter" value="${v(f.diameter ?? 1.75)}"></div>
       <div><label>Spool weight (g)</label><input type="number" name="weight_g" value="${v(f.weight_g ?? 1000)}"></div>
     </div>
-    <div class="row">
+    <div class="row fit">
       <div><label>Price</label><input type="number" step="0.01" name="price" value="${v(f.price)}"></div>
       <div><label>Currency</label><input name="currency" value="${v(f.currency)}" placeholder="USD"></div>
       <div><label>Bought on</label><input type="date" name="purchased_on" value="${v(f.purchased_on)}"></div>
       <div><label>Store</label><input name="store" value="${v(f.store)}"></div>
     </div>
-    <div class="row">
+    <div class="row fit">
       <div><label>Spools bought</label><input type="number" name="spools" min="0" value="${v(f.spools ?? 1)}"></div>
       <div><label>Spools left</label><input type="number" name="spools_left" min="0" value="${v(f.spools_left ?? f.spools ?? 1)}"></div>
     </div>
@@ -792,7 +822,7 @@ async function swatchCheck(link, fromPhone = null) {
   st.orca = c.orca.installed && c.orca.up_to_date;
 
   const step = (n, title, done, active, body) => `<div class="sc-step ${done ? "done" : ""} ${active ? "active" : ""}">
-    <div class="sc-head"><span class="num">${done ? "✓" : n}</span><b>${title}</b></div>${active || done ? `<div class="sc-body">${body}</div>` : ""}</div>`;
+    <div class="sc-head"><span class="num">${done ? icon("check") : n}</span><b>${title}</b></div>${active || done ? `<div class="sc-body">${body}</div>` : ""}</div>`;
 
   const draw = () => {
     const sw = c.swatch, a = c.app, o = c.orca;
@@ -817,8 +847,8 @@ async function swatchCheck(link, fromPhone = null) {
           <b>T${n}</b><span class="small">${v ? esc(v.name.split(" @")[0]) : "empty"}</span>
           ${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}</button>`).join("")}</div></div>`).join("");
     const phonePr = fromPhone?.toolhead ? c.printers.find((x) => x.id === fromPhone.printer_id) : null;
-    const thBody = st.done ? `<p>${esc(st.done)}</p>` : `${phonePr ? `<p>📱 Your phone chose <b>${esc(phonePr.name.split(" (")[0])} T${fromPhone.toolhead}</b>
-        (highlighted). Click it to confirm, or pick another.</p>` : fromPhone ? `<p>📱 Your phone said you're just adding it.</p>` : ""}
+    const thBody = st.done ? `<p>${esc(st.done)}</p>` : `${phonePr ? `<p>${icon("phone")} Your phone chose <b>${esc(phonePr.name.split(" (")[0])} T${fromPhone.toolhead}</b>
+        (highlighted). Click it to confirm, or pick another.</p>` : fromPhone ? `<p>${icon("phone")} Your phone said you're just adding it.</p>` : ""}
       <p>Which toolhead is it loaded in?</p>${printers}
         <div class="actions"><button type="button" data-sc="no-load">Just adding it, not loading it</button></div>`;
 
@@ -1035,11 +1065,11 @@ function drawProfileList() {
   if (!v.total) { el.innerHTML = `<div class="empty">Nothing matches that search${state.profileFilter?.material || state.profileFilter?.orca || state.profileFilter?.hf ? " and those filters" : ""}.</div>`; return; }
   el.innerHTML = v.items.map((p) => {
     const o = state.orcaMap?.[p.id];
-    const marks = o ? `${o.in_orca || o.hf_in_orca ? `<span class="in-orca" title="In Orca${o.in_orca && o.hf_in_orca ? " (normal + HF)" : o.hf_in_orca ? " (HF only)" : ""}">✓</span>` : ""}${o.hf_in_orca ? nozzleIcon("high_flow", 16) : ""}` : "";
+    const marks = o ? `${o.in_orca || o.hf_in_orca ? `<span class="in-orca" title="In Orca${o.in_orca && o.hf_in_orca ? " (normal + HF)" : o.hf_in_orca ? " (HF only)" : ""}">${icon("check")}</span>` : ""}${o.hf_in_orca ? nozzleIcon("high_flow", 16) : ""}` : "";
     return `
     <div class="item ${p.id === state.current ? "active" : ""}" data-id="${p.id}">
-      <div class="name"><span class="swatch" style="background:${esc(p.colour_hex || "#ccc")}"></span><span class="grow">${esc(p.name)}</span>${marks}</div>
-      <div class="small muted">${p.trial_of ? `<span class="tag trial">trial</span> ` : ""}${esc(p.material || "")} · ${esc(p.printer_name || "no printer")} · ${p.confidence}% confident</div>
+      <div class="name"><span class="swatch" style="background:${esc(p.colour_hex || "#ccc")}"></span><span class="grow" title="${esc(p.name)}">${esc(p.name.split(" @")[0])}</span>${marks}</div>
+      <div class="small muted">${p.trial_of ? `<span class="tag trial">trial</span> ` : ""}${esc(p.material || "")} · ${esc((p.printer_name || "no printer").split(" (")[0])} · ${p.confidence}% confident</div>
     </div>`;
   }).join("");
 }
@@ -1089,8 +1119,8 @@ function trialBanner(p) {
     <ol class="small"><li>Export or install it (or download the bundle) and print the same model again.</li>
       <li>Compare the two prints, then:</li></ol>
     <div class="actions">
-      <button class="primary" data-trial="better">✓ It's better: copy into the original</button>
-      <button data-trial="not_better">✗ Not better: delete the trial</button>
+      <button class="primary" data-trial="better">${icon("check")} It's better: copy into the original</button>
+      <button data-trial="not_better">${icon("x")} Not better: delete the trial</button>
       <button data-trial="keep">Keep as its own profile</button></div>
   </div>`;
 }
@@ -1108,11 +1138,13 @@ async function fixDialog(p) {
     <label style="margin-top:10px">What's wrong?</label>
     <textarea name="description" rows="2" placeholder="e.g. Lots of thin strings between the two towers, and the top looks a bit rough."></textarea>
     <div class="row two" style="margin-top:10px">
-      <label class="opt"><input type="radio" name="how" value="ai" ${aiReady ? "checked" : "disabled"}> Let the AI look at it</label>
-      <label class="opt"><input type="radio" name="how" value="me" ${aiReady ? "" : "checked"}> I'll pick the problem</label>
+      <label class="opt"><input type="radio" name="how" value="ai" ${aiReady ? "checked" : "disabled"}>
+        <span>Let the AI look at it</span></label>
+      <label class="opt"><input type="radio" name="how" value="me" ${aiReady ? "" : "checked"}>
+        <span>I'll pick the problem</span></label>
     </div>
-    <div id="fix-pick" class="issue-pick" ${aiReady ? "hidden" : ""}>${issues.map((i) => `<label class="opt">
-      <input type="checkbox" name="issue" value="${esc(i.id)}"> <span><b>${esc(i.title)}</b>
+    <div id="fix-pick" class="issue-pick" ${aiReady ? "hidden" : ""}>${issues.map((i) => `<label class="opt"><input type="checkbox" name="issue" value="${esc(i.id)}">
+        <span><b>${esc(i.title)}</b>
       <span class="small muted">${esc(i.looks_like)}</span></span></label>`).join("")}</div>
     <div class="actions"><button class="primary" type="button" id="fix-go">Find the problem</button>
       <button value="cancel" formnovalidate>Close</button></div>
@@ -1199,8 +1231,8 @@ function wallsCard(p) {
       <td><input data-wall="${esc(f.key)}" type="text" inputmode="decimal" value="${esc(v ?? "")}" data-orig="${esc(v ?? "")}"
         placeholder="not set"></td>
       <td>${src ? `<span class="src ${src[1]}">${esc(src[0])}</span>` : ""}</td>
-      <td class="small">${c ? (c.ok ? `<span style="color:var(--good)">✓ needs ${c.needs} of ${c.max ?? "?"} mm³/s</span>`
-        : `<span style="color:var(--bad)">⚠ ${esc(c.message)}</span>`) : ""}</td></tr>`;
+      <td class="small">${c ? (c.ok ? `<span style="color:var(--good)">${icon("check")} needs ${c.needs} of ${c.max ?? "?"} mm³/s</span>`
+        : `<span style="color:var(--bad)">${icon("alert")} ${esc(c.message)}</span>`) : ""}</td></tr>`;
   }).join("");
   return `<h2>Walls</h2>
     <div class="card walls-card">
@@ -1235,7 +1267,7 @@ function highFlowCard(p) {
   const todo = hf.rows.filter((r) => HF_TEST[r.key] && r.source !== "calibrated" && r.source !== "set");
   const todoHtml = todo.length ? `<div class="hf-todo"><b>Still to calibrate on a high-flow toolhead:</b>
       ${todo.map((r) => `<button type="button" class="chip-btn" data-hf-test="${HF_TEST[r.key]}">${esc(r.label)}${r.source === "estimate" ? " (estimate)" : ""} ›</button>`).join("")}</div>`
-    : `<p class="small hf-done">✓ Every High flow value is calibrated.</p>`;
+    : `<p class="small hf-done">${icon("check")} Every High flow value is calibrated.</p>`;
   const body = `
       ${using ? todoHtml : ""}
       <p class="small muted" style="margin-top:0">A high-flow hotend (like the Phaetus Liber) melts plastic faster, so this filament
@@ -1243,7 +1275,7 @@ function highFlowCard(p) {
         Printers page loads that one. Max flow starts as an estimate from the maker's lab results; calibrate on a high-flow
         toolhead (pick <b>High flow</b> on the Calibrate page) to replace the estimates. Leave a box empty to use the estimate
         or the standard value.</p>
-      ${hf.warning ? `<p class="note bad">⚠ ${esc(hf.warning)}</p>` : ""}
+      ${hf.warning ? `<p class="note bad">${icon("alert")} ${esc(hf.warning)}</p>` : ""}
       ${using ? `<p class="small">High-flow toolheads: ${hf.toolheads.map((t) => `<span class="chip">${esc(t.printer.split(" (")[0])} T${t.toolhead}</span>`).join(" ")}</p>` : ""}
       <table class="walls-table hf-table"><tr><th></th><th class="with-icon">${nozzleIcon("standard", 16)} Standard</th><th class="with-icon">${nozzleIcon("high_flow", 16)} High flow</th><th></th></tr>${rows}</table>
       <div class="actions"><button type="button" id="pf-hf-save">Save high flow values</button></div>`;
@@ -1419,10 +1451,10 @@ function todoPanel(p) {
       ${t.test
         ? `<button class="link" data-run-test="${esc(t.test)}">Run ${esc(testTitle(t.test))}</button>
            <span class="muted small">or</span> <button class="link" data-confirm="${esc(t.key)}">it's proven in a print</button>`
-        : `<button class="link" data-confirm="${esc(t.key)}">✓ It worked in a print</button>
+        : `<button class="link" data-confirm="${esc(t.key)}">${icon("check")} It worked in a print</button>
            ${t.tip ? `<div class="small muted">${esc(t.tip)}</div>` : ""}`}
     </li>`).join("")}</ul>
-    ${confirmable.length > 1 ? `<button data-confirm="${esc(confirmable.join(","))}">✓ All of these worked in a real print</button>` : ""}
+    ${confirmable.length > 1 ? `<button data-confirm="${esc(confirmable.join(","))}">${icon("check")} All of these worked in a real print</button>` : ""}
   </div>`;
 }
 
@@ -1890,7 +1922,7 @@ const renderCalTest = guard(async () => {
     <div class="steps">${tests.map((x) => `<div class="step ${x.id === t.id ? "active" : ""} ${done.has(x.id) ? "done" : ""}" data-test="${x.id}">
       <div class="n">${x.alt ? esc(x.alt) : "Step " + x.order}</div><div>${esc(x.title)}</div></div>`).join("")}</div>
     <div class="detail">
-      <h2 style="margin-top:0">${esc(t.title)}</h2>
+      <h2>${esc(t.title)}</h2>
       ${hfOn ? `<div class="hf-pick"><label>Printed on</label>
         <div class="seg">${[["standard", "Standard hotend"], ["high_flow", "High flow hotend"]].map(([v, l]) =>
           `<button type="button" data-cal-nozzle="${v}" class="with-icon ${(state.calNozzle || "standard") === v ? "active" : ""}">${nozzleIcon(v, 20)} ${l}</button>`).join("")}</div>
@@ -1927,8 +1959,8 @@ const renderCalTest = guard(async () => {
           <div id="cal-ai" class="small"></div>` : ""}
         <label style="margin-top:10px">Notes</label>
         <textarea name="notes" rows="2" placeholder="What you saw, which toolhead, anything odd…"></textarea>
-        <label style="margin-top:10px;display:flex;gap:8px;align-items:center;color:var(--text)">
-          <input type="checkbox" name="unsure"> Not sure: log it with the photos but don't change the profile yet</label>
+        <label class="opt"><input type="checkbox" name="unsure">
+        <span>Not sure: log it with the photos but don't change the profile yet</span></label>
         <div class="actions"><button class="primary" type="submit">Save result</button></div>
       </form>
     </div>
@@ -1958,7 +1990,7 @@ const renderCalTest = guard(async () => {
       box.innerHTML = (r.setting
         ? `New ${esc(label)}: <b>${esc(r.new)}</b> <span class="muted">(was ${esc(r.old ?? "not set")})</span><br><span class="small muted">${esc(r.explanation)}</span>`
         : esc(r.explanation)) +
-        (r.extra?._warning ? `<div class="small" style="color:var(--bad);margin-top:6px">⚠ ${esc(r.extra._warning)}</div>` : "");
+        (r.extra?._warning ? `<div class="small" style="color:var(--bad);margin-top:6px">${icon("alert")} ${esc(r.extra._warning)}</div>` : "");
     } catch (e) { box.className = "result"; box.innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; }
   };
   let timer;
@@ -2044,23 +2076,24 @@ async function renderPrinters() {
   $("#printer-list").innerHTML = state.printers.map((p) => `
     <div class="card printer">
       <div class="title">${esc(p.name)} ${p.data.orca_link ? `<span class="tag live" title="Settings and loaded filaments follow Orca">Linked to Orca</span>` : ""}</div>
+      <div class="p-cols"><div class="p-side">
       <div class="stats compact">
         <div><small>Toolheads</small><b>${val(p, "toolheads") ?? "1"}</b></div>
         <div><small>Nozzle</small><b>${val(p, "nozzle_diameter") ?? "?"} mm</b></div>
-        <div><small>Max speed</small><b>${val(p, "max_velocity") ?? "?"}</b></div>
+        <div><small>Max speed</small><b>${val(p, "max_velocity") ?? "?"}${val(p, "max_velocity") ? " mm/s" : ""}</b></div>
         <div><small>Bed</small><b>${val(p, "bed_x") ?? "?"}×${val(p, "bed_y") ?? "?"}</b></div>
       </div>
-      ${(p.data.toolheads || 0) > 0 ? `<h3>Loaded now <span class="small muted" style="text-transform:none;letter-spacing:0">· click a toolhead to change it</span></h3><div class="toolheads">${
+      ${(p.data.toolheads || 0) > 0 ? `<h3>Loaded now <span class="hint">Click a toolhead to change it</span></h3><div class="toolheads">${
         [...Array(Number(p.data.toolheads)).keys()].map((i) => { const v = (p.data.loaded || {})[String(i + 1)];
           return `<div class="toolhead static pickable" data-pick-th="${p.id}:${i + 1}" title="Choose what's in T${i + 1}">
-            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : ""}T${i + 1}${nozzleIcon((p.data.nozzles || {})[String(i + 1)] || "standard", 20)}</b>
+            <b>${v?.colour ? `<span class="swatch" style="background:${esc(v.colour)}"></span>` : `<span class="swatch none"></span>`}T${i + 1}${nozzleIcon((p.data.nozzles || {})[String(i + 1)] || "standard", 20)}</b>
             <span class="small">${v ? esc(v.name.split(" @")[0]) : `<span class="muted">empty</span>`}</span>
             ${v?.spool_id ? `<span class="small muted">${esc(state.spoolNames?.[v.spool_id] || "")}</span>` : ""}
             ${v?.source === "orca" ? `<span class="small muted">from Orca${v.profile_id ? "" : " · not in Orbit"}</span>` : ""}
-            ${v && (p.data.nozzles || {})[String(i + 1)] === "high_flow" && hfNotFor(v.name) ? `<span class="small hf-warn" title="${esc(hfNotFor(v.name))}">⚠ not for high flow</span>` : ""}
-            ${v ? `<button type="button" class="link small" data-unload="${p.id}:${i + 1}">unload</button>` : ""}</div>`; }).join("")}</div>` : ""}
+            ${v && (p.data.nozzles || {})[String(i + 1)] === "high_flow" && hfNotFor(v.name) ? `<span class="small hf-warn" title="${esc(hfNotFor(v.name))}">${icon("alert")} not for high flow</span>` : ""}
+            ${v ? `<button type="button" class="link small" data-unload="${p.id}:${i + 1}">Unload</button>` : ""}</div>`; }).join("")}</div>` : ""}
       <div class="print-sync" data-sync="${p.id}"><span class="muted small">Checking the printer…</span></div>
-      <div class="live" data-live="${p.id}" hidden></div>
+      </div><div class="live" data-live="${p.id}" hidden></div></div>
       <div class="upgrades" data-upgrades="${p.id}" hidden></div>
       <details class="quiet"><summary>All printer details</summary>
         <dl class="kv">${PRINTER_FIELDS.map(([k, l]) => `<dt>${esc(l)}</dt><dd>${val(p, k) ?? `<span class="muted">not set</span>`}</dd>`).join("")}</dl>
@@ -2071,7 +2104,7 @@ async function renderPrinters() {
         ${p.data.orca_link ? `<button data-act="unlink" data-id="${p.id}">Unlink from Orca</button>`
           : `<button data-act="link" data-id="${p.id}">Link to Orca</button>`}
         <button data-act="cfg" data-id="${p.id}" title="Read temperature and speed limits from a Klipper printer.cfg">Import printer.cfg</button>
-        <button class="danger link" data-act="del" data-id="${p.id}">Delete</button>
+        <button class="danger end" data-act="del" data-id="${p.id}">Delete</button>
       </div></div>`).join("") || `<div class="empty"><b>No printers yet.</b> Link one from Orca, or add it by hand.</div>`;
   state.printers.forEach((p) => drawPrintSync(p));
   drawUpgrades();
@@ -2125,7 +2158,12 @@ async function drawUpgrade(p, kind, live) {
     finally { delete el.dataset.busy; }
     drawUpgrade(p, kind, live);
   });
+  const graphs = $("[data-graphs]", el);  // the graphs stay as they are: only the readings around them change
   el.innerHTML = (kind === "status_bar" ? barHtml : fanHtml)(live, label);
+  if (kind === "driver_fan") {
+    if (graphs) $("[data-graphs]", el).replaceWith(graphs);
+    drawFanGraphs(p, $("[data-graphs]", el));
+  }
   (kind === "status_bar" ? barWire : fanWire)(el, live, send, p);
 }
 
@@ -2139,9 +2177,11 @@ function barHtml(b, label) {
   return `<div class="live-head"><span class="sdot ${b.link ? "ok" : "off"}"></span><b>${esc(label)}</b>
       <span class="small muted">${b.link ? esc(BAR_STATE[String(b.state).toLowerCase()] || sentence(b.state)) : "The bar can't see the printer"}</span>${ownPage(b)}</div>
     <div class="upgrade-row">
-      <label class="opt"><input type="checkbox" class="switch" data-on ${b.on ? "checked" : ""}> Light</label>
-      ${b.night == null ? "" : `<label class="opt"><input type="checkbox" class="switch" data-night ${b.night ? "checked" : ""}> Night mode</label>`}
-      <label class="slide">Brightness <input type="range" min="1" max="100" value="${esc(b.master)}" data-master><output>${esc(b.master)}%</output></label>
+      <label class="opt"><input type="checkbox" class="switch" data-on ${b.on ? "checked" : ""}>
+        <span>Light</span></label>
+      ${b.night == null ? "" : `<label class="opt"><input type="checkbox" class="switch" data-night ${b.night ? "checked" : ""}>
+        <span>Night mode</span></label>`}
+      <label class="slide">Brightness <input type="range" min="1" max="100" value="${esc(b.master)}" style="--at:${esc(b.master)}%" data-master><output>${esc(b.master)}%</output></label>
     </div>
     <div class="upgrade-row">
       <select data-manual aria-label="What the bar shows"><option value="0" ${b.manual ? "" : "selected"}>Follow the printer</option>
@@ -2150,7 +2190,7 @@ function barHtml(b, label) {
           groups.length > 1 ? groups.map((g) => `<optgroup label="${esc(g)}">${opts(b.effects.filter((e) => e.group === g))}</optgroup>`).join("") : opts(b.effects)}</select>
         ${b.triple ? "" : `${(fx?.colours ?? 2) > 0 ? `<input type="color" data-colour="c1" value="#${esc(b.look.c1)}" aria-label="First colour">` : ""}
         ${(fx?.colours ?? 2) > 1 ? `<input type="color" data-colour="c2" value="#${esc(b.look.c2)}" aria-label="Second colour">` : ""}
-        <label class="slide">Speed <input type="range" min="1" max="100" value="${esc(b.look.speed)}" data-speed></label>`}`}
+        <label class="slide">Speed <input type="range" min="1" max="100" value="${esc(b.look.speed)}" style="--at:${esc(b.look.speed)}%" data-speed></label>`}`}
     </div>`;
 }
 
@@ -2182,11 +2222,96 @@ function fanHtml(f, label) {
       <div><small>Chamber</small><b>${deg(f.chamber_temp)}</b></div>
       <div><small>Fan</small><b>${Math.round(f.fan ?? 0)}%</b></div>
       <div><small>Speed</small><b>${esc(f.rpm ?? "–")} rpm</b></div></div>
+    <div class="fan-graphs" data-graphs></div>
     <div class="live-controls">
       <button type="button" data-tune>${f.curves ? "Fan curves" : "Target temperature"}</button>
       ${f.testing ? `<button type="button" data-test="0">Stop test</button>`
         : [30, 50, 100].map((n) => `<button type="button" data-test="${n}" title="Run the fan at ${n}% for 10 seconds">Test ${n}%</button>`).join("")}
     </div>`;
+}
+
+/* The fan's last minutes or hours: temperatures, fan speed and rpm on the same time line, read together. */
+const FAN_RANGES = [[10, "10 min"], [60, "1 hour"], [360, "6 hours"]];
+const FAN_CHARTS = [
+  { title: "Temperature", unit: "°C", lines: [["Drivers", 1, "c1"], ["Chamber", 2, "c2"]] },
+  { title: "Fan", unit: "%", lines: [["Fan", 3, "c3"]], max: 100 },
+  { title: "Speed", unit: "rpm", lines: [["Speed", 4, "c3"]] },
+];
+
+async function drawFanGraphs(p, box) {
+  if (!box || box.dataset.hover) return;  // you're reading a value: leave the graph still
+  let mins = state.fanMins;
+  if (!mins) { try { mins = Number(localStorage.getItem("orbit-fan-range")); } catch {} }
+  if (!FAN_RANGES.some(([m]) => m === mins)) mins = 10;
+  state.fanMins = mins;
+  const d = await api(`/api/printers/${p.id}/upgrades/driver_fan/history?minutes=${mins}`).catch(() => null);
+  if (!d || box.dataset.hover || d.minutes !== state.fanMins || !box.isConnected) return;
+  const read = d.points.filter((r) => r.slice(1).some((v) => v != null)).length;
+  if (!box.firstChild) {
+    box.innerHTML = `<div class="graph-bar"><span class="graph-heading">History</span><div class="seg small-seg">${FAN_RANGES.map(([m, l]) =>
+      `<button type="button" data-mins="${m}">${l}</button>`).join("")}</div></div><div class="graph-row"></div>`;
+    $$("[data-mins]", box).forEach((b) => (b.onclick = () => {
+      state.fanMins = Number(b.dataset.mins);
+      try { localStorage.setItem("orbit-fan-range", b.dataset.mins); } catch {}
+      drawFanGraphs(p, box);
+    }));
+  }
+  $$("[data-mins]", box).forEach((b) => b.classList.toggle("active", Number(b.dataset.mins) === mins));
+  const row = $(".graph-row", box);
+  if (read < 2) { row.innerHTML = `<p class="small muted graph-wait">Collecting readings… The graph fills in while Orbit is open.</p>`; return; }
+  if (!$(".graph", row)) row.innerHTML = FAN_CHARTS.map(() => `<figure class="graph"></figure>`).join("");
+  $$(".graph", row).forEach((el, i) => (el.innerHTML = lineGraph(FAN_CHARTS[i], d, el.clientWidth || 320)));
+  wireGraphs(box, d);
+}
+
+function lineGraph(c, d, W) {
+  const H = 132, L = 38, R = 6, T = 8, B = 22, n = d.points.length;
+  const vals = d.points.flatMap((r) => c.lines.map(([, k]) => r[k])).filter((v) => v != null);
+  let lo = 0, hi = c.max || niceMax(Math.max(...vals, 1));
+  if (c.lines.length > 1) {  // temperatures: the part of the scale that's in use, in whole tens
+    lo = Math.floor((Math.min(...vals) - 2) / 10) * 10; hi = Math.ceil((Math.max(...vals) + 2) / 10) * 10;
+    if ((hi - lo) % 20) hi += 10;
+  }
+  const x = (i) => L + (W - L - R) * (i / (n - 1)), y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const runs = (k) => {  // unbroken stretches: a gap in the readings is a gap in the line
+    const out = []; let run = [];
+    d.points.forEach((r, i) => { if (r[k] != null) run.push([x(i), y(r[k])]); else if (run.length) { out.push(run); run = []; } });
+    if (run.length) out.push(run);
+    return out;
+  };
+  const path = (run) => `M${run.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join("L")}${run.length === 1 ? "h.1" : ""}`;
+  const last = (k) => { for (let i = n - 1; i >= 0; i--) if (d.points[i][k] != null) return d.points[i][k]; return null; };
+  const ago = d.minutes >= 60 ? `${d.minutes / 60} h ago` : `${d.minutes} min ago`;
+  return `<figcaption><b>${c.title}</b> <span class="muted">${c.unit}</span>
+      ${c.lines.length > 1 ? `<span class="graph-keys">${c.lines.map(([l, , cls]) => `<span><i class="key ${cls}"></i>${l}</span>`).join("")}</span>` : ""}</figcaption>
+    <svg class="chart line" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${c.title}, last ${d.minutes} minutes. Now: ${
+      c.lines.map(([l, k]) => `${l} ${last(k) ?? "unknown"} ${c.unit}`).join(", ")}">
+      ${[lo, (lo + hi) / 2, hi].map((t) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>
+        <text class="axis" x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${t.toLocaleString()}</text>`).join("")}
+      <text class="axis" x="${L}" y="${H - 4}">${ago}</text><text class="axis" x="${W - R}" y="${H - 4}" text-anchor="end">Now</text>
+      ${c.lines.map(([, k, cls]) => runs(k).map((run) => `${c.lines.length === 1 && run.length > 1
+        ? `<path class="wash ${cls}" d="${path(run)}V${y(lo)}H${run[0][0].toFixed(1)}Z"/>` : ""}<path class="series ${cls}" d="${path(run)}"/>`).join("")).join("")}
+      <line class="cross" y1="${T}" y2="${H - B}" hidden/></svg>`;
+}
+
+function wireGraphs(box, d) {
+  wireTips(box);  // makes the shared tooltip
+  const tip = $("#chart-tip"), svgs = $$("svg.line", box), n = d.points.length;
+  const off = () => { delete box.dataset.hover; tip.hidden = true; svgs.forEach((s) => $(".cross", s).setAttribute("hidden", "")); };
+  svgs.forEach((svg) => {
+    svg.onpointermove = (ev) => {
+      const b = svg.getBoundingClientRect(), L = 38, R = 6, w = b.width - L - R;
+      const i = Math.max(0, Math.min(n - 1, Math.round((ev.clientX - b.left - L) / w * (n - 1)))), r = d.points[i];
+      box.dataset.hover = "1";
+      svgs.forEach((s) => { const c = $(".cross", s), W = s.viewBox.baseVal.width, x = L + (W - L - R) * (i / (n - 1)); c.removeAttribute("hidden"); c.setAttribute("x1", x); c.setAttribute("x2", x); });
+      tip.innerHTML = `<div class="tip-time">${esc(new Date(r[0] * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...(d.minutes < 60 ? { second: "2-digit" } : {}) }))}</div>
+        ${FAN_CHARTS.flatMap((c) => c.lines.map(([l, k, cls]) => `<div class="tip-row"><i class="key ${cls}"></i><b>${r[k] == null ? "–" : `${Math.round(r[k]).toLocaleString()} ${c.unit}`}</b><span>${l}</span></div>`)).join("")}`;
+      tip.hidden = false;
+      tip.style.left = `${ev.clientX + 16 + tip.offsetWidth > innerWidth ? ev.clientX - 16 - tip.offsetWidth : ev.clientX + 16}px`;
+      tip.style.top = `${Math.min(ev.clientY + 16, innerHeight - tip.offsetHeight - 8)}px`;
+    };
+    svg.onpointerleave = svg.onpointercancel = off;
+  });
 }
 
 function fanWire(el, f, send, p) {
@@ -2209,7 +2334,8 @@ function fanDialog(p, f) {
       <div data-when="0"><h3>While the drivers are on</h3>${points("d", c.driver)}
         <div><label>Fan off below (°C)</label><input name="driver_off" type="number" step="1" required value="${esc(c.driver_off)}"></div></div>
       <h3>After a print</h3>
-      <label class="opt"><input type="checkbox" class="switch" name="cooldown" ${c.cooldown ? "checked" : ""}> Keep cooling, by chamber temperature</label>
+      <label class="opt"><input type="checkbox" class="switch" name="cooldown" ${c.cooldown ? "checked" : ""}>
+        <span>Keep cooling, by chamber temperature</span></label>
       <div data-cool>${points("c", c.chamber)}
         <div class="row"><div><label>Stop below (°C)</label><input name="chamber_off" type="number" step="1" required value="${esc(c.chamber_off)}"></div>
           <div><label>Stop after (minutes)</label><input name="cooldown_min" type="number" step="1" min="1" max="240" required value="${esc(c.cooldown_min)}"></div></div></div>
@@ -2248,10 +2374,11 @@ async function findUpgrade(p, kind, btn) {
 async function renderUpgrades() {
   await Promise.all([loadPrinters(), loadUpgrades()]);
   const kinds = Object.entries(state.upgrades.kinds);
-  $("#upgrades-body").innerHTML = state.printers.map((p) => `<div class="card"><h2>${esc(p.name)}</h2>
+  $("#upgrades-body").innerHTML = state.printers.map((p) => `<div class="card"><div class="title">${esc(p.name)}</div>
     <p class="small muted">Switch on what this printer has. Its controls then show on the Printers page.</p>
     ${kinds.map(([k, d]) => { const mine = hasUpgrade(p.id, k); return `<div class="upgrade-set" data-p="${p.id}" data-k="${k}">
-      <label class="opt"><input type="checkbox" class="switch" ${mine ? "checked" : ""}><span><b>${esc(d.label)}</b>
+      <label class="opt"><input type="checkbox" class="switch" ${mine ? "checked" : ""}>
+        <span><b>${esc(d.label)}</b>
         <span class="small muted" style="display:block">${esc(d.about)}</span></span></label>
       <div class="upgrade-row" ${mine ? "" : "hidden"}>
         <input type="text" placeholder="Address, e.g. 192.168.1.60" aria-label="${esc(d.label)} address" value="${esc(mine?.host || "")}">
@@ -2313,14 +2440,14 @@ async function drawLive(p) {
   const flip = cam ? [cam.flip_h ? "scaleX(-1)" : "", cam.flip_v ? "scaleY(-1)" : "", cam.rotation ? `rotate(${cam.rotation}deg)` : ""].join(" ").trim() : "";
   const camHtml = !cam && live.still ? `<div class="cam" data-cam><img alt="Camera" data-still>
         <span class="cam-name">Camera picture</span><span class="cam-age" hidden></span>
-        <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`
+        <button type="button" class="cam-full" data-cam-full title="Full screen">${icon("expand")} Full screen</button></div>`
     : !cam ? `<div class="cam none"><span class="small muted">No camera found on the printer.</span></div>`
     : cam.service === "iframe" ? `<div class="cam" data-cam><iframe src="${esc(cam.stream)}" title="${esc(cam.name)}" loading="lazy"></iframe>
-        <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`
+        <button type="button" class="cam-full" data-cam-full title="Full screen">${icon("expand")} Full screen</button></div>`
     : `<div class="cam" data-cam><img alt="${esc(cam.name)}" ${flip ? `style="transform:${flip}"` : ""}
           src="${esc(cam.service.startsWith("mjpeg") || !cam.snapshot ? cam.stream || cam.snapshot : cam.snapshot)}">
         <span class="cam-name">${esc(cam.name)}</span>
-        <button type="button" class="cam-full" data-cam-full title="Full screen">⤢ Full screen</button></div>`;
+        <button type="button" class="cam-full" data-cam-full title="Full screen">${icon("expand")} Full screen</button></div>`;
   box.hidden = false;
   box.innerHTML = `
     <div class="live-head"><b>${esc(PRINT_STATE[live.state] || live.state)}</b>
@@ -2331,10 +2458,10 @@ async function drawLive(p) {
     ${camHtml}
     <div class="live-controls">
       ${live.lights.map((l) => `<button type="button" class="${l.on ? "on" : ""}" data-light="${esc(l.object)}" title="${esc(l.object)}">
-        💡 ${esc(l.name.replace(/_/g, " "))}: ${l.on ? "on" : l.on === false ? "off" : "?"}</button>`).join("")}
-      <button type="button" data-ctl="home" ${printing || busy ? "disabled" : ""} title="${printing ? "Not while printing" : "Move every axis home (G28)"}">⌂ Home</button>
+        ${icon("light")} ${esc(sentence(l.name.replace(/_/g, " ")))}: ${l.on ? "on" : l.on === false ? "off" : "?"}</button>`).join("")}
+      <button type="button" data-ctl="home" ${printing || busy ? "disabled" : ""} title="${printing ? "Not while printing" : "Move every axis home (G28)"}">${icon("home")} Home</button>
       <button type="button" data-ctl="level" ${printing || busy || !live.level_steps.length ? "disabled" : ""}
-        title="${!live.level_steps.length ? "No bed levelling in this printer's Klipper setup" : printing ? "Not while printing" : live.level_steps.join(" → ")}">▦ Level bed</button>
+        title="${!live.level_steps.length ? "No bed levelling in this printer's Klipper setup" : printing ? "Not while printing" : live.level_steps.join(" → ")}">${icon("level")} Level bed</button>
     </div>`;
   const img = box.querySelector(".cam img:not([data-still])");
   if (img && cam && !cam.service.startsWith("mjpeg") && cam.snapshot) {  // no live stream: a fresh snapshot every second
@@ -2483,11 +2610,10 @@ async function toolheadDialog(pr, n) {
     </select></div></div>
     <p id="th-hf" class="small" hidden></p>
     <div id="th-spool" style="margin-top:10px"></div>
-    <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:10px">
-      <input type="checkbox" name="push" checked>
-      Also put it in Orca's filament slot ${n} <span class="small muted">${plug.connected ? "(right away: the Orca plugin is connected)"
+    <label class="opt"><input type="checkbox" name="push" checked>
+        <span>Also put it in Orca's filament slot ${n} <span class="small muted">${plug.connected ? "(right away: the Orca plugin is connected)"
         : pr.data.orca_link ? "(if Orca is closed, it's set for when you open it; if Orca is open, it needs the Orca plugin)"
-        : "(link this printer to Orca first: Link to Orca)"}</span></label>
+        : "(link this printer to Orca first: Link to Orca)"}</span></span></label>
     ${cur?.source === "orca" ? `<p class="small muted">Right now this comes from Orca${cur.profile_id ? "" : ` ("${esc(cur.name)}", which isn't in this app)`}.
       What you pick here stays until you change that slot in Orca again.</p>` : ""}
     <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`}`,
@@ -2529,7 +2655,7 @@ async function toolheadDialog(pr, n) {
     box.hidden = !hf;
     $("#th-noz-icon", form).innerHTML = nozzleIcon(form.elements.nozzle.value, 22);
     box.className = why ? "small note bad" : "small muted";
-    box.innerHTML = why ? `⚠ ${esc(why)}`
+    box.innerHTML = why ? `${icon("alert")} ${esc(why)}`
       : `A high-flow toolhead gets this filament's <b>High flow</b> values (its own preset in Orca, starting with "HF").
          Calibrate on this toolhead and pick <b>High flow</b> on the Calibrate page to fine-tune them.`;
   };
@@ -2565,8 +2691,8 @@ function hfNotFor(text) {
 async function pluginDialog() {
   const st = await api("/api/orca/plugin");
   openDialog(`<h2>Orca plugin: Orbit Link</h2>
-    <p>${st.connected ? `<b style="color:var(--good)">● Connected</b> (plugin ${esc(st.version || "")}${st.how === "auto" ? ", started with Orca" : ""}).`
-      : `<b class="muted">○ Not connected.</b> Is Orca open? (Install it with the steps below.)`}</p>
+    <p>${st.connected ? `<b style="color:var(--good)"><span class="sdot ok"></span> Connected</b> (plugin ${esc(st.version || "")}${st.how === "auto" ? ", started with Orca" : ""}).`
+      : `<b class="muted"><span class="sdot off"></span> Not connected.</b> Is Orca open? (Install it with the steps below.)`}</p>
     ${st.outdated ? `<p class="note">Orca has an older Orbit Link (${esc(st.version)}). Version ${esc(st.latest)} starts by itself when Orca
       opens, so there's no ▶ to click. Download it below, remove the old one in Orca's Plugins window, and install the new one.</p>` : ""}
     <p class="muted">With it running, choosing a toolhead here (after scanning a swatch, or from your phone) also puts that filament
@@ -2592,11 +2718,11 @@ async function pluginDialog() {
 
 async function phoneDialog() {
   const s = await api("/api/settings/phone");
-  const form = openDialog(`<h2>📱 Phone</h2>
+  const form = openDialog(`<h2>Phone</h2>
     <p class="muted">Scan swatches with your phone, pick the toolhead on the phone, and confirm here. Your phone and this PC must be on
       the same Wi-Fi. Only the phone page is reachable from the network, and only with your pairing code.</p>
-    <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="on" ${s.enabled ? "checked" : ""}>
-      Let my phone connect</label>
+    <label class="opt"><input type="checkbox" class="switch" name="on" ${s.enabled ? "checked" : ""}>
+        <span>Let my phone connect</span></label>
     ${s.enabled ? (s.running ? `<p class="small" style="color:var(--good)">On, at ${esc(s.ip)}:${s.port}.</p>`
       : `<p class="small" style="color:var(--bad)">Couldn't open port ${s.port}${s.error ? `: ${esc(s.error)}` : ""}.</p>`) : ""}
     ${s.enabled && !s.ip ? `<p class="small" style="color:var(--bad)">This PC doesn't seem to be on a network.</p>` : ""}
@@ -2777,9 +2903,9 @@ async function printerSetupDialog(first = false) {
         <h3>Upgrades</h3>
         <p class="small muted">Tick what it has to control it from Orbit. You can change this later in Settings → Upgrades.</p>
         ${Object.entries(state.upgrades.kinds).map(([k, d]) => `<label class="opt"><input type="checkbox" data-upg="${k}" ${st.upgrades.has(k) ? "checked" : ""}>
-          <span>${esc(d.label)} <span class="small muted">${esc(d.about)}</span></span></label>`).join("")}
-        ${status.example_id ? `<label class="toggle" style="margin-top:12px"><input type="checkbox" id="ps-rm-example" ${(st.fields.orca_printer || "").startsWith("Snapmaker U1") ? "" : "checked"}>
-          Remove the example Snapmaker U1 that Orbit starts with</label>` : ""}
+        <span>${esc(d.label)} <span class="small muted">${esc(d.about)}</span></span></label>`).join("")}
+        ${status.example_id ? `<label class="opt" style="margin-top:12px"><input type="checkbox" id="ps-rm-example" ${(st.fields.orca_printer || "").startsWith("Snapmaker U1") ? "" : "checked"}>
+        <span>Remove the example Snapmaker U1 that Orbit starts with</span></label>` : ""}
         <div class="actions"><button type="button" class="primary" id="ps-save">Save printer</button>
           <button type="button" class="link" id="ps-back">Back</button></div>`;
       const read = () => {
@@ -3048,7 +3174,7 @@ function spoolCard(sp) {
         <div class="title"><span class="swatch" style="background:${esc(sp.colour || "#ccc")}"></span> ${esc(sp.name)} <span class="muted">#${sp.number}</span>
           ${sp.status !== "active" ? `<span class="tag">${esc(sp.status)}</span>` : ""}</div>
         <div class="small muted">${esc(sp.material || "")}${sp.loaded_in.length ? ` · in ${sp.loaded_in.map((l) => `${esc(l.printer.split(" (")[0])} T${l.toolhead}`).join(", ")}` : ""}</div>
-        <div style="margin:8px 0">${spoolBar(sp)}</div>
+        ${spoolBar(sp)}
         <div class="small muted">${sp.prints ? `${sp.prints} print${sp.prints > 1 ? "s" : ""}, ${sp.printed_g} g${sp.printed_cost != null ? ` (${money(sp.printed_cost, sp.currency)})` : ""}` : "No prints counted yet"}${sp.notes ? ` · ${esc(sp.notes)}` : ""}</div>
         <div class="small ${sp.dry.due ? "dry-due" : "muted"}">${dryLine(sp)}</div>
         <div class="actions">
@@ -3056,9 +3182,10 @@ function spoolCard(sp) {
           <button type="button" data-spool="tag" data-id="${sp.id}" title="Print a tag with this spool's number and QR code">Tag</button>
           <button type="button" data-spool="dry" data-id="${sp.id}">Dried</button>
           <button type="button" data-spool="edit" data-id="${sp.id}">Edit</button>
-          ${sp.status === "active" ? `<button type="button" data-spool="empty" data-id="${sp.id}">Used up</button>`
-            : `<button type="button" data-spool="active" data-id="${sp.id}">Back in use</button>`}
-          <button type="button" class="danger" data-spool="del" data-id="${sp.id}">Delete</button>
+          <details class="menu"><summary class="btn icon-only" aria-label="More for ${esc(sp.label)}" title="More">${icon("more")}</summary><div class="menu-pop">
+            ${sp.status === "active" ? `<button type="button" data-spool="empty" data-id="${sp.id}">Used up</button>`
+              : `<button type="button" data-spool="active" data-id="${sp.id}">Back in use</button>`}
+            <button type="button" class="danger" data-spool="del" data-id="${sp.id}">Delete</button></div></details>
         </div></div>`;
 }
 
@@ -3115,7 +3242,7 @@ async function renderSpools() {
             `<option value="${sp.id}" ${sp.id === u.spool_id ? "selected" : ""}>${esc(sp.label)}</option>`).join("")}</select></div></td>
         <td class="nowrap"><b>${u.counted_g.toFixed(1)} g</b>${u.counted_g !== u.grams ? `<div class="small muted">of ${u.grams.toFixed(1)} g</div>` : ""}
           ${u.cost != null ? `<div class="small">${money(u.cost, u.currency)}</div>` : ""}</td>
-        <td class="nowrap small">${esc(USE_STATUS[u.status])}${u.status === "failed" ? ` at ${esc(u.data.percent)}%` : ""}<div>
+        <td class="nowrap small">${esc(USE_STATUS[u.status])}${u.status === "failed" ? ` at ${esc(u.data.percent)}%` : ""}<div class="use-acts">
           ${u.status !== "not_printed" ? `<button type="button" class="link small" data-use="not_printed" data-id="${u.id}">didn't print</button>` : ""}
           ${u.status !== "failed" ? `<button type="button" class="link small" data-use="failed" data-id="${u.id}">failed part way</button>` : ""}
           ${u.status !== "counted" ? `<button type="button" class="link small" data-use="counted" data-id="${u.id}">printed fully</button>` : ""}</div></td>
@@ -3138,8 +3265,8 @@ async function renderSpools() {
     <div class="card">
       <p class="small" style="margin-top:0">Orca can run Orbit after every slice you <b>export or send to the printer</b>. It reads how many grams
         each filament slot uses and takes them off the spool loaded in that toolhead. It only reads the G-code, never changes it.</p>
-      <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="hook-auto" ${hook.auto ? "checked" : ""}>
-        <b>Keep it in all my Orca process presets</b> <span class="small muted">(checks every 30 s, and adds it to new ones)</span></label>
+      <label class="opt"><input type="checkbox" class="switch" id="hook-auto" ${hook.auto ? "checked" : ""}>
+        <span><b>Keep it in all my Orca process presets</b> <span class="small muted">(checks every 30 s, and adds it to new ones)</span></span></label>
       ${hook.auto ? `<p class="small" style="margin:6px 0">${hook.presets.length
         ? `${hook.presets.filter((x) => x.has_hook).length} of ${hook.presets.length} of your process presets have it.
            ${hook.presets.some((x) => !x.has_hook) ? "The rest get it within 30 seconds." : ""}`
@@ -3149,8 +3276,8 @@ async function renderSpools() {
         process presets, which can't be changed. In Orca, save it as your own (the save icon next to the process), and it gets the line.</p>` : ""}
       <p class="small muted">Orca reads presets when it starts: if you just made a new process preset, restart Orca once for it to
         pick up the line.</p>` : ""}
-      <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:10px"><input type="checkbox" id="hook-ask" ${hook.ask_when_short ? "checked" : ""}>
-        <b>Ask "Print anyway?" when a spool won't last the print</b> <span class="small muted">(answering No stops Orca sending it)</span></label>
+      <label class="opt"><input type="checkbox" class="switch" id="hook-ask" ${hook.ask_when_short ? "checked" : ""}>
+        <span><b>Ask "Print anyway?" when a spool won't last the print</b> <span class="small muted">(answering No stops Orca sending it)</span></span></label>
       <details class="small"><summary>Or add it by hand</summary>
       <ol class="small">
         <li>In Orca, open the <b>process</b> (print settings) and turn on <b>Advanced</b> view.</li>
@@ -3253,8 +3380,8 @@ async function newFilamentDialog(a, after) {
     </div>
     <p class="small muted">With a weight, it's also added to your <b>Spools</b> (filament level) and set as the spool in ${esc(where)}.
       It goes into your <b>Filaments</b> log either way.</p>
-    <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" name="profile" checked>
-      Also make a profile ${info.found && !info.generic ? `with Orca's ${info.settings_count} settings for it` : "(from the material's starting values)"}</label>
+    <label class="opt"><input type="checkbox" name="profile" checked>
+        <span>Also make a profile ${info.found && !info.generic ? `with Orca's ${info.settings_count} settings for it` : "(from the material's starting values)"}</span></label>
     <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Not now</button></div>`,
   async (fd) => {
     const num = (k) => { const v = String(fd.get(k) || "").trim().replace(",", "."); return v ? Number(v) : null; };
@@ -3274,7 +3401,7 @@ async function showAlerts() {
   const box = $("#alerts");
   const list = state.alertCount ? await api("/api/alerts") : [];
   box.hidden = !list.length;
-  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${{ phone: "📱", phone_loaded: "📱", share: "📦", new_filament: "🧵", update: "✨", low: "⚠" }[a.kind] || "⚠"} ${esc(a.message)}</span>
+  box.innerHTML = list.map((a) => `<div class="alert ${esc(a.kind)}"><span>${icon({ phone: "phone", phone_loaded: "phone", share: "box", new_filament: "spool", update: "spark" }[a.kind] || "alert")} ${esc(a.message)}</span>
     <span>${a.kind === "phone" ? `<button type="button" class="primary" data-review="${a.id}">Review</button> ` : ""}
     ${a.kind === "new_filament" ? `<button type="button" class="primary" data-newfil="${a.id}">Yes</button>
       <button type="button" data-newfil-no="${a.id}">No</button>` : ""}
@@ -3391,8 +3518,8 @@ async function renderFriends() {
     <div class="cards wide">
       <div class="card">
         <div class="title">Sharing</div>
-        <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:6px"><input type="checkbox" id="sh-on" ${st.enabled ? "checked" : ""}>
-          <b>File sharing on</b></label>
+        <label class="opt"><input type="checkbox" class="switch" id="sh-on" ${st.enabled ? "checked" : ""}>
+        <span><b>File sharing on</b></span></label>
         <p class="small muted">While on and the app is open, it checks for profiles from friends every 30 seconds and sends yours.
           Off: nothing is sent or received; things you share wait until you turn it back on.</p>
         <p style="margin:8px 0 2px">Sharing as <b>${esc(st.my_name || "(no username yet)")}</b>
@@ -3575,13 +3702,15 @@ async function renderBackup() {
         <p class="small muted">Presets exported from this app are grouped under your own name, so they're easy to find in Orca's filament list.</p>
         <form id="group-form">
           <div class="row">
-            <div><label>Your username (your group name in Orca)</label><input name="name" value="${esc(group.name)}" readonly></div>
+            <div><label>Username (group in Orca)</label><input name="name" value="${esc(group.name)}" readonly></div>
             <div style="align-self:end"><button type="button" id="change-username">Change username</button></div>
           </div>
-          <label style="display:flex;gap:8px;align-items:center;color:var(--text)" ${place.in_bundle ? "hidden" : ""}><input type="checkbox" name="prefix_names"
-            ${group.prefix_names ? "checked" : ""}> Start preset names with it, so they sort together in Orca's filament list</label>
-          <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:6px"><input type="checkbox" name="as_vendor"
-            ${group.as_vendor ? "checked" : ""}> Use it as the vendor (Orca groups presets by vendor when you add or manage filaments)</label>
+          <label class="opt" ${place.in_bundle ? "hidden" : ""}><input type="checkbox" name="prefix_names"
+            ${group.prefix_names ? "checked" : ""}>
+        <span>Start preset names with it, so they sort together in Orca's filament list</span></label>
+          <label class="opt"><input type="checkbox" name="as_vendor"
+            ${group.as_vendor ? "checked" : ""}>
+        <span>Use it as the vendor (Orca groups presets by vendor when you add or manage filaments)</span></label>
           <p class="small" style="margin-top:8px">Example: <b id="group-example"></b></p>
           <p class="small muted">The real brand stays in this app and in the preset name. Friends' filaments keep their name
           ("Vlottiz's …"), not yours.</p>
@@ -3719,7 +3848,7 @@ function drawAIStatus(st) {
   if (!box) return;
   const pct = st.progress != null ? Math.round(st.progress * 100) : null;
   box.innerHTML = `
-    <div class="title">${st.state === "ready" ? "✅ Ready" : st.state === "error" ? "⚠️ Problem" : BUSY.has(st.state) ? "Working…" : "Off"}</div>
+    <div class="title">${st.state === "ready" ? `${icon("check", 20)} Ready` : st.state === "error" ? `${icon("alert", 20)} Problem` : BUSY.has(st.state) ? "Working…" : "Off"}</div>
     <p>${esc(st.message)}</p>
     ${BUSY.has(st.state) ? `<div class="progress ${pct == null ? "indeterminate" : ""}"><div style="width:${pct ?? 0}%"></div></div>
       <p class="small muted">${pct != null ? pct + "% " : ""}${esc(st.detail || "")}</p>` : ""}
@@ -3882,7 +4011,7 @@ async function drawSpec() {
   let r;
   try { r = await api("/api/ai/system"); } catch { box.innerHTML = `<div class="title">What your computer needs</div><p class="small muted">Couldn't check this computer.</p>`; return; }
   const i = r.info, g = (n, u) => (n == null ? "unknown" : `${n} ${u}`);
-  const MARK = { ok: ["ok", "✓", "Great"], fine: ["fine", "✓", "Enough"], low: ["low", "!", "Too low"], unknown: ["unknown", "?", "Couldn't tell"] };
+  const MARK = { ok: ["ok", icon("check", 12), "Great"], fine: ["fine", icon("check", 12), "Enough"], low: ["low", icon("bang", 12), "Too low"], unknown: ["unknown", "?", "Couldn't tell"] };
   const rows = [
     ["os", "System", "Windows 10/11, Linux or macOS 12+ (64-bit)", "Same", `${i.os} (${i.arch})`],
     ["ram", "Memory (RAM)", "8 GB", "16 GB or more", g(i.ram_gb, "GB")],
@@ -3927,8 +4056,8 @@ async function usernameDialog(first, after) {
     <p>${first ? "Pick a username. " : ""}It's the name your filaments get in OrcaSlicer, and the name friends see when you share.</p>
     <div><label>Username</label><input name="username" value="${esc(start)}" maxlength="40" required placeholder="e.g. Vlottiz" autofocus></div>
     <p class="small" style="margin-top:8px">In Orca: <b id="un-example"></b><br>Friends see: <b id="un-friend"></b></p>
-    ${u.in_orca && !u.in_bundle ? `<label style="display:flex;gap:8px;align-items:center;color:var(--text)" id="un-move-row" hidden><input type="checkbox" name="move" checked>
-      Rename the ${u.in_orca} preset${u.in_orca === 1 ? "" : "s"} already in Orca to the new name (restart Orca afterwards)</label>` : ""}
+    ${u.in_orca && !u.in_bundle ? `<label class="opt" id="un-move-row" hidden><input type="checkbox" name="move" checked>
+        <span>Rename the ${u.in_orca} preset${u.in_orca === 1 ? "" : "s"} already in Orca to the new name (restart Orca afterwards)</span></label>` : ""}
     <p class="small muted">Letters, numbers, spaces and . + & - (up to 40). You can change it later.</p>
     <div class="actions"><button class="primary" value="save">Save</button>${first ? "" : `<button value="cancel" formnovalidate>Cancel</button>`}</div>`,
   async (fd) => {
@@ -4013,7 +4142,8 @@ async function linkDialog(p) {
         <input type="checkbox" name="m" value="${x.id}" ${linked.has(x.id) ? "checked" : ""}>
         <span><b>${esc(x.name)}</b><span class="small muted" style="display:block">${esc(x.material || "")}${same(x) ? " · same material and printer" : ""}${linked.has(x.id) ? " · linked now" : ""}</span></span></label>`).join("")}</div>`
       : `<p class="muted">No other profiles yet.</p>`}
-    ${calibrated ? `<label class="opt"><input type="checkbox" name="copy"> Also copy this profile's ${calibrated} calibrated value${calibrated === 1 ? "" : "s"} to them now</label>` : ""}
+    ${calibrated ? `<label class="opt"><input type="checkbox" name="copy">
+        <span>Also copy this profile's ${calibrated} calibrated value${calibrated === 1 ? "" : "s"} to them now</span></label>` : ""}
     <p class="small muted">Linking only shares calibrations from now on (and now, if ticked). Untick everything to unlink.
       Install them into Orca again afterwards so Orca gets the new values.</p>
     <div class="actions"><button class="primary" value="save">Save</button><button value="cancel" formnovalidate>Cancel</button></div>`,

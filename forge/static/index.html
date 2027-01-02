@@ -68,7 +68,7 @@
   <section id="view-spools" class="view">
     <div class="bar">
       <div class="heading"><h1>Spools</h1><p>What's left on each spool, and what each print used.</p></div>
-      <label class="toggle"><input type="checkbox" id="spool-all"> Show empty</label>
+      <label class="opt"><input type="checkbox" class="switch" id="spool-all"><span>Show empty</span></label>
       <button id="count-gcode" title="Count the filament a G-code file uses">Count a G-code</button>
       <input type="file" id="count-gcode-file" accept=".gcode,.gco,.g,.bgcode" hidden>
       <button class="primary" id="add-spool">Add spool</button>
@@ -129,7 +129,7 @@
     <div class="stab" data-stab-pane="updates" id="updates-body" hidden></div>
   </section>
   <footer class="foot">Orbit is free. If it saves you filament, you can
-    <a href="https://buymeacoffee.com/reyobu" target="_blank" rel="noopener noreferrer">☕ buy me a coffee</a>.</footer>
+    <a href="https://buymeacoffee.com/reyobu" target="_blank" rel="noopener noreferrer"><svg class="ic" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9h12v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9zM16 10.5h1.5a2.75 2.75 0 0 1 0 5.5H16M8 3v2.5M12 3v2.5"/></svg> buy me a coffee</a>.</footer>
 </main>
 
 <dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>

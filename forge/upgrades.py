@@ -11,9 +11,12 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 TIMEOUT = 4
@@ -197,6 +200,63 @@ def change(kind: str, host: str, ch: dict, http=_http) -> dict:
         raise UpgradeError("Nothing to change")
     _call(http, "POST", host, "/api/config", body)
     return read(kind, host, http)
+
+
+# ------------------------------------------------------------- the driver fan's graph
+class FanHistory:
+    """The last hours of each driver fan, kept in memory: [time, driver °C, chamber °C, fan %, rpm].
+
+    Read in the background, so the graph is already there when you open the Printers page."""
+    EVERY = 5          # seconds between readings
+    HOURS = 6
+    PAUSE = 30         # seconds to leave a fan alone that didn't answer
+    BUCKETS = 240      # the most points a graph gets
+
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, str], deque] = {}
+        self.pause: dict[tuple[str, str], float] = {}
+        self.lock = threading.Lock()
+
+    def sample(self, fans: dict[str, str], http=_http, now: float | None = None) -> None:
+        """Take one reading of every fan ({printer id: address}), and forget fans you no longer have."""
+        now = time.time() if now is None else now
+        keys = set(fans.items())
+        with self.lock:
+            self.rows = {k: v for k, v in self.rows.items() if k in keys}
+        for key in keys:
+            if self.pause.get(key, 0) > now:
+                continue
+            try:
+                st = _get(http, key[1], "/api/status")
+                if kind_of(st) != "driver_fan":
+                    raise NoAnswer(key[1])
+            except UpgradeError:
+                self.pause[key] = now + self.PAUSE
+                continue
+            f = _read_fan(st, {}, key[1], http)
+            with self.lock:
+                self.rows.setdefault(key, deque(maxlen=self.HOURS * 3600 // self.EVERY)).append(
+                    (now, f["driver_temp"], f["chamber_temp"], f["fan"], f["rpm"]))
+
+    def points(self, pid: str, host: str, minutes: int, now: float | None = None) -> dict:
+        """Evenly spaced averages over the last minutes. Nothing was read: None, so the line has a gap."""
+        now = time.time() if now is None else now
+        minutes = max(1, min(minutes, self.HOURS * 60))
+        n = min(self.BUCKETS, minutes * 60 // (2 * self.EVERY))
+        step, start = minutes * 60 / n, now - minutes * 60
+        with self.lock:
+            rows = list(self.rows.get((pid, host), ()))
+        groups: list[list] = [[] for _ in range(n)]
+        for r in rows:
+            i = int((r[0] - start) / step)
+            if 0 <= i <= n:
+                groups[min(i, n - 1)].append(r)
+
+        def mean(group: list, k: int):
+            vals = [r[k] for r in group if isinstance(r[k], (int, float))]
+            return round(sum(vals) / len(vals), 1) if vals else None
+        return {"start": start, "end": now, "minutes": minutes,
+                "points": [[round(start + (i + .5) * step, 1), *(mean(g, k) for k in range(1, 5))] for i, g in enumerate(groups)]}
 
 
 # ------------------------------------------------------------- finding it

@@ -141,3 +141,29 @@ def test_find(client):
     net = Net()
     assert upgrades.find("status_bar", ["8.8.8.8", "127.0.0.1", None], net) == []
     assert net.asked == {"pulsar.local", "popstatus.local"}  # never scans outside a home network
+
+
+def test_fan_graph(client):
+    """Readings are averaged into even steps; time without readings is a gap, not a made-up line."""
+    net = Net(fan_local=FAN)
+    url = _fit(client, net, "driver_fan", "fan.local")
+    h = client.app.state.fan_history
+    for i in range(24):  # two minutes, one reading every 5 s, ending at t=1000
+        net.hosts["fan.local"]["/api/status"]["pwm"] = 40 if i < 12 else 60
+        h.sample({"1": "fan.local"}, http=net, now=882.5 + i * 5)
+    g = h.points("1", "fan.local", 10, now=1000)
+    assert len(g["points"]) == 60 and g["points"][0][1:] == [None] * 4
+    assert g["points"][-1][1:] == [64.5, 48.0, 60.0, 1600.0] and g["points"][-12][3] == 40
+    assert len(h.points("1", "fan.local", 9999, now=1000)["points"]) == h.BUCKETS
+    # the endpoint, a fan that stops answering (left alone for a while), and one that was removed
+    client.app.state.sample_fans()
+    assert client.get(url + "/history?minutes=10").json()["points"][-1][1] == 64.5
+    gone = Net()
+    h.sample({"1": "fan.local"}, http=gone, now=2000)
+    h.sample({"1": "fan.local"}, http=net, now=2010)
+    assert h.rows[("1", "fan.local")][-1][0] not in (2000, 2010)
+    h.sample({"1": "fan.local"}, http=net, now=2031)
+    assert h.rows[("1", "fan.local")][-1][0] == 2031
+    client.put(url, json={"installed": False})
+    client.app.state.sample_fans()
+    assert h.rows == {} and client.get(url + "/history").status_code == 409
